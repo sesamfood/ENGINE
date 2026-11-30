@@ -145,6 +145,13 @@ async function authorizedRequest(
   return response;
 }
 
+/** The item count in a unit description such as "ca 22 stk" or "10 x 1 ltr". */
+function descriptionCount(description: string) {
+  const match = /(\d+(?:,\d+)?)\s*(?:stk\b|x\s*\d)/i.exec(description);
+  const count = match ? Number(match[1].replace(",", ".")) : 0;
+  return count > 0 ? count : null;
+}
+
 /** One catalog item per product and order unit, so each unit can be linked and ordered. */
 function parseProduct(value: unknown): CatalogItem[] {
   if (!value || typeof value !== "object") return [];
@@ -162,14 +169,16 @@ function parseProduct(value: unknown): CatalogItem[] {
     const price = amount(record.unitPrice);
     if (!/^[\p{L}\d]{1,20}$/u.test(unitName) || price === null) return [];
     const unitDescription = text(record.description);
-    // Base units (kg, l or pieces) per order unit.
+    // Items per order unit. amountPerUnit counts the base unit, which is kg or
+    // litres for weight-priced products, so a count in the description wins.
     const perUnit = amount(record.amountPerUnit);
     const unitAmount =
-      perUnit && perUnit > 0
+      descriptionCount(unitDescription) ??
+      (perUnit && perUnit > 0
         ? perUnit
         : basePrice && basePrice > 0
           ? Math.round((price / basePrice) * 1000) / 1000
-          : (amount(record.netWeight) ?? 0);
+          : (amount(record.netWeight) ?? 0));
     return [
       {
         productNumber: `${productId} ${unitName}`,
