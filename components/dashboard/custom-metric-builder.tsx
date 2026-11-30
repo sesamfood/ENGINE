@@ -322,6 +322,103 @@ function queryValidation(query: QueryDraft, label: string) {
   return null;
 }
 
+const MAX_VISIBLE_SUGGESTIONS = 8;
+
+function FilterValueSuggestions({
+  query,
+  field,
+  value,
+  scope,
+  range,
+  now,
+  onChange,
+}: {
+  query: QueryDraft;
+  field: string;
+  value: string;
+  scope: DashboardScope;
+  range: DashboardRange;
+  now: number;
+  onChange: (value: string) => void;
+}) {
+  const convex = useConvex();
+  const [options, setOptions] = useState<{ value: string; label: string }[]>(
+    [],
+  );
+  const { dataset, measure } = query;
+
+  useEffect(() => {
+    if (!field) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void convex
+        .query(api.customMetrics.listFilterValues, {
+          spec: {
+            kind: "single",
+            query: { dataset, measure, filters: [] },
+            bucket: "day",
+          },
+          field,
+          scope,
+          range,
+          now,
+        })
+        .then((result) => {
+          if (active) setOptions(result);
+        })
+        // Suggestions are optional; the field still accepts typed values.
+        .catch(() => {
+          if (active) setOptions([]);
+        });
+    }, 300);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [convex, dataset, field, measure, now, range, scope]);
+
+  const parts = value.split(",");
+  const typed = parts.at(-1)?.trim().toLocaleLowerCase("da") ?? "";
+  const chosen = new Set(
+    parts.slice(0, -1).map((part) => part.trim().toLocaleLowerCase("da")),
+  );
+  const visible = options
+    .filter(
+      (option) =>
+        !option.value.includes(",") &&
+        !chosen.has(option.value.toLocaleLowerCase("da")) &&
+        option.value.toLocaleLowerCase("da") !== typed &&
+        (!typed || option.label.toLocaleLowerCase("da").includes(typed)),
+    )
+    .slice(0, MAX_VISIBLE_SUGGESTIONS);
+  if (!visible.length) return null;
+
+  function choose(option: string) {
+    const kept = parts
+      .slice(0, -1)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    onChange([...kept, option].join(", ") + ", ");
+  }
+
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Forslag">
+      {visible.map((option) => (
+        <Button
+          key={option.value}
+          type="button"
+          variant="outline"
+          size="sm"
+          className="min-h-11 max-w-full"
+          onClick={() => choose(option.value)}
+        >
+          <span className="truncate">{option.label}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function ProductFilterField({
   mode,
   values,
@@ -880,8 +977,20 @@ export function CustomMetricBuilder({
                           })
                         }
                       />
+                      <FilterValueSuggestions
+                        query={query}
+                        field={filter.field}
+                        value={filter.values}
+                        scope={scope}
+                        range={range}
+                        now={now}
+                        onChange={(values) =>
+                          updateFilter(which, index, { values })
+                        }
+                      />
                       <FieldDescription>
-                        Flere værdier adskilles med komma.
+                        Flere værdier adskilles med komma. Tryk på et forslag
+                        for at tilføje det.
                       </FieldDescription>
                     </Field>
                     <Button

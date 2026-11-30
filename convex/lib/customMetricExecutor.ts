@@ -116,10 +116,39 @@ function rounded(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+type FilterValues = Map<string, { label: string; count: number }>;
+
+// Filter suggestions pass an empty filters array registered here, so every
+// loader reports the values it would filter on without changing its code.
+const filterValueCollectors = new WeakMap<
+  CustomMetricQuerySpec["filters"],
+  { field: string; values: FilterValues }
+>();
+
+function collectFilterValue(
+  filters: CustomMetricQuerySpec["filters"],
+  fields: Record<string, string>,
+  labels: Record<string, string> = {},
+) {
+  const collector = filterValueCollectors.get(filters);
+  if (!collector) return;
+  const value = fields[collector.field];
+  if (!value) return;
+  const current = collector.values.get(value);
+  if (current) current.count += 1;
+  else
+    collector.values.set(value, {
+      label: labels[collector.field] ?? value,
+      count: 1,
+    });
+}
+
 function matchesFilters(
   fields: Record<string, string>,
   filters: CustomMetricQuerySpec["filters"],
+  labels?: Record<string, string>,
 ) {
+  collectFilterValue(filters, fields, labels);
   return filters.every((filter) => {
     const included = filter.values.includes(fields[filter.field] ?? "");
     return filter.op === "in" ? included : !included;
@@ -925,10 +954,9 @@ async function woltOrderItemRows(
         : row.name;
       if (
         !matchesFilters(
-          {
-            product: productId ?? row.normalizedName,
-          },
+          { product: productKey },
           spec.filters,
+          { product: productLabel },
         )
       ) {
         return [];
@@ -1221,6 +1249,7 @@ async function salesLineRows(
     truncated: result.truncated || mappingsTruncated,
     rows: result.rows.flatMap((row) => {
       // The product filter is typed by hand, so accept the POS name as well as the id.
+      collectFilterValue(spec.filters, { product: row.productName });
       const name = row.productName.toLocaleLowerCase("da");
       const matches = spec.filters.every((filter) => {
         const included = filter.values.some(
@@ -1505,6 +1534,29 @@ async function singleResult(
       : {}),
     truncated: loaded.truncated || undefined,
   };
+}
+
+const MAX_FILTER_SUGGESTIONS = 50;
+
+export async function listCustomMetricFilterValues(
+  ctx: QueryCtx,
+  query: CustomMetricQuerySpec,
+  field: string,
+  params: DashboardMetricParams,
+) {
+  const filters: CustomMetricQuerySpec["filters"] = [];
+  const values: FilterValues = new Map();
+  filterValueCollectors.set(filters, { field, values });
+  // The field as dimension keeps salesLines off the salesDaily shortcut, which has no products.
+  await loadRows(ctx, { ...query, filters }, field, {
+    ...params,
+    previousFrom: params.from,
+    previousTo: params.from,
+  });
+  return [...values]
+    .sort(([, a], [, b]) => b.count - a.count)
+    .slice(0, MAX_FILTER_SUGGESTIONS)
+    .map(([value, { label }]) => ({ value, label }));
 }
 
 export async function listCustomMetricProductOptions(
