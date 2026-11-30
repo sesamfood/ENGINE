@@ -20,7 +20,13 @@ The system should support practical customization without becoming a general-pur
 - Make frequent and important actions prominent, direct, and easy to understand.
 - Minimize the number of taps or clicks required to complete important actions.
 - Put supplementary settings guidance in the existing question-mark help tooltip pattern when the field label is clear on its own.
-- Check every UI change visually in a browser before calling it done: phone, tablet, and desktop widths, with no horizontal page scroll. Typecheck and lint passing is not a visual check.
+
+## Visual checks
+
+- Check every change that affects the UI visually in a browser before calling it done: phone, tablet, and desktop widths, with no horizontal page scroll. Typecheck and lint passing is not a visual check.
+- Push to the dev Convex deployment (the one in `.env.local`) whenever a visual check needs your backend changes, with `npx convex dev --once`. You don't need to ask first. Production deploys still need explicit approval.
+- Sign in with the test login in `~/.config/engine-test/email` and `~/.config/engine-test/password`. Read the files only inside commands (`$(cat ...)`) or a login form, so their contents stay out of chat, logs, and commits. Sign in from `localhost:3000`; Better Auth rejects other origins.
+- If those files are missing, ask the user for the login with a secure secret-request tool. Never ask for it in a chat message.
 
 ## App terminology
 
