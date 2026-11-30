@@ -9,12 +9,27 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { toBranchDeploymentRef } from "./lib/convex-branch-ref";
+import {
+  getDeployment,
+  listDeployments,
+  parseEnvLocalConvexDeployment,
+  parseEnvValue,
+  readLocalConvexAccessToken,
+  updateDeployment,
+} from "./lib/convex-api";
+import {
+  isTemporaryT3Branch,
+  isTemporaryT3DeploymentRef,
+  PROTECTED_BRANCHES,
+  toBranchDeploymentRef,
+} from "./lib/convex-branch-ref";
 
 type Options = {
   name?: string;
   source: string;
+  region?: string;
   expiration: string;
+  waitRenameMs: number;
   includeFileStorage: boolean;
   skipData: boolean;
   skipPush: boolean;
@@ -24,6 +39,9 @@ type Options = {
   help: boolean;
 };
 
+const DEFAULT_WAIT_RENAME_MS = 15_000;
+const RENAME_POLL_INTERVAL_MS = 400;
+
 function printHelp() {
   console.log(`Usage: bun run convex:branch [name] [options]
 
@@ -32,22 +50,25 @@ copy Convex environment variables from the source deployment, push backend code,
 and seed it with a snapshot export.
 
 Options:
-  --name <slug>         Explicit deployment name (default: derived from git branch)
-  --source <ref>        Source deployment to clone from (default: dev)
-  --expiration <value>  Deployment expiration (default: "in 5 days"; use "none" to keep)
-  --no-files            Skip file storage when exporting/importing snapshot
-  --no-data             Skip data export/import (create deployment + env + push only)
-  --no-push             Skip \`convex dev --once\` push
-  --reseed              Re-copy env vars and re-import data even if deployment exists
-  --worktree-only       Exit cleanly when run in the main checkout instead of a worktree
-  --skip-install        Skip automatic \`bun install\` when node_modules is missing
-  -h, --help            Show this help message`);
+  --name <slug>          Explicit deployment name (default: derived from git branch)
+  --source <ref>         Source deployment to clone from (default: dev)
+  --region <region>      Deployment region (default: matches source deployment region)
+  --expiration <value>   Deployment expiration (default: "in 5 days"; use "none" to keep)
+  --wait-rename-ms <ms>  Max ms to wait when started on a temporary T3 branch (default: 15000)
+  --no-files             Skip file storage when exporting/importing snapshot
+  --no-data              Skip data export/import (create deployment + env + push only)
+  --no-push              Skip \`convex dev --once\` push
+  --reseed               Re-copy env vars and re-import data even if deployment exists
+  --worktree-only        Exit cleanly when run in the main checkout instead of a worktree
+  --skip-install         Skip automatic \`bun install\` when node_modules is missing
+  -h, --help             Show this help message`);
 }
 
 function parseArgs(argv: string[]): Options {
   const options: Options = {
     source: "dev",
     expiration: "in 5 days",
+    waitRenameMs: DEFAULT_WAIT_RENAME_MS,
     includeFileStorage: true,
     skipData: false,
     skipPush: false,
@@ -65,8 +86,17 @@ function parseArgs(argv: string[]): Options {
       options.name = requireValue(argv, ++i, "--name");
     } else if (arg === "--source") {
       options.source = requireValue(argv, ++i, "--source");
+    } else if (arg === "--region") {
+      options.region = requireValue(argv, ++i, "--region");
     } else if (arg === "--expiration") {
       options.expiration = requireValue(argv, ++i, "--expiration");
+    } else if (arg === "--wait-rename-ms") {
+      const raw = requireValue(argv, ++i, "--wait-rename-ms");
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --wait-rename-ms value: "${raw}"`);
+      }
+      options.waitRenameMs = Math.floor(parsed);
     } else if (arg === "--no-files") {
       options.includeFileStorage = false;
     } else if (arg === "--no-data") {
@@ -97,6 +127,10 @@ function requireValue(argv: string[], index: number, flag: string): string {
     throw new Error(`Missing value for ${flag}`);
   }
   return value;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function convexChildEnv(): NodeJS.ProcessEnv {
@@ -153,10 +187,9 @@ function runConvexInherit(args: string[]) {
   return runInherit("bunx", ["convex", ...args], { env: convexChildEnv() });
 }
 
-function getGitContext(): {
+function getGitRepoContext(): {
   isWorktree: boolean;
   mainRepoRoot: string;
-  branchName: string;
 } {
   const gitDirRes = runCapture("git", ["rev-parse", "--git-dir"]);
   const commonDirRes = runCapture("git", ["rev-parse", "--git-common-dir"]);
@@ -169,23 +202,46 @@ function getGitContext(): {
   const isWorktree = gitDir !== commonDir;
   const mainRepoRoot = path.dirname(commonDir);
 
-  const branchRes = runCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
-  const rawBranch = branchRes.status === 0 ? branchRes.stdout.trim() : "";
-  const branchName =
-    rawBranch && rawBranch !== "HEAD" ? rawBranch : path.basename(process.cwd());
-
-  return { isWorktree, mainRepoRoot, branchName };
+  return { isWorktree, mainRepoRoot };
 }
 
-function unquoteEnvValue(value: string): string {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
+function getCurrentGitBranch(): string {
+  const branchRes = runCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const rawBranch = branchRes.status === 0 ? branchRes.stdout.trim() : "";
+  return rawBranch && rawBranch !== "HEAD"
+    ? rawBranch
+    : path.basename(process.cwd());
+}
+
+async function resolveBranchName(waitRenameMs: number): Promise<string> {
+  const initialBranch = getCurrentGitBranch();
+  if (!isTemporaryT3Branch(initialBranch) || waitRenameMs <= 0) {
+    return initialBranch;
   }
-  return trimmed;
+
+  console.log(
+    `Detected temporary T3 branch "${initialBranch}"; waiting up to ${Math.ceil(waitRenameMs / 1000)}s for branch rename...`,
+  );
+  const deadline = Date.now() + waitRenameMs;
+  while (Date.now() < deadline) {
+    await sleep(RENAME_POLL_INTERVAL_MS);
+    const currentBranch = getCurrentGitBranch();
+    if (currentBranch !== initialBranch && !isTemporaryT3Branch(currentBranch)) {
+      console.log(`Branch renamed to "${currentBranch}".`);
+      return currentBranch;
+    }
+  }
+
+  const finalBranch = getCurrentGitBranch();
+  if (finalBranch !== initialBranch) {
+    console.log(`Branch renamed to "${finalBranch}".`);
+    return finalBranch;
+  }
+
+  console.log(
+    `Branch is still "${initialBranch}"; continuing and will re-check after setup.`,
+  );
+  return initialBranch;
 }
 
 function syncConvexSiteUrl(envLocalPath: string): {
@@ -201,7 +257,7 @@ function syncConvexSiteUrl(envLocalPath: string): {
   for (const line of lines) {
     const match = line.match(/^NEXT_PUBLIC_CONVEX_URL=(.*)$/);
     if (match) {
-      convexUrl = unquoteEnvValue(match[1]);
+      convexUrl = parseEnvValue(match[1]);
       break;
     }
   }
@@ -253,12 +309,153 @@ function bootstrapWorktree(mainRepoRoot: string, skipInstall: boolean) {
   }
 }
 
+async function detectSourceRegion(
+  mainRepoRoot: string,
+  source: string,
+  accessToken: string | null,
+): Promise<string | undefined> {
+  if (!accessToken || source !== "dev") return undefined;
+
+  const mainEnvDep = parseEnvLocalConvexDeployment(
+    path.join(mainRepoRoot, ".env.local"),
+  );
+  if (!mainEnvDep || mainEnvDep.type !== "dev") return undefined;
+
+  try {
+    const deployment = await getDeployment(mainEnvDep.name, accessToken);
+    return deployment?.region ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function maybeRenameExistingTemporaryDeployment(
+  envLocalPath: string,
+  targetRef: string,
+  accessToken: string | null,
+): Promise<boolean> {
+  if (!accessToken || isTemporaryT3DeploymentRef(targetRef)) return false;
+
+  const localDep = parseEnvLocalConvexDeployment(envLocalPath);
+  if (!localDep || localDep.type !== "dev") return false;
+
+  try {
+    const current = await getDeployment(localDep.name, accessToken);
+    if (
+      !current ||
+      current.isDefault ||
+      current.deploymentType !== "dev" ||
+      !isTemporaryT3DeploymentRef(current.reference) ||
+      current.reference === targetRef
+    ) {
+      return false;
+    }
+
+    if (current.projectId !== undefined) {
+      const existing = await listDeployments(current.projectId, accessToken, {
+        isDefault: false,
+      });
+      if (existing.some((dep) => dep.reference === targetRef)) {
+        return false;
+      }
+    }
+
+    console.log(
+      `Renaming existing worktree Convex deployment "${current.name}" from "${current.reference}" to "${targetRef}"...`,
+    );
+    await updateDeployment(current.name, accessToken, { reference: targetRef });
+    return true;
+  } catch (error) {
+    console.warn(
+      `Warning: could not rename temporary deployment "${localDep.name}": ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return false;
+  }
+}
+
+async function maybeSyncReferenceAfterLateRename(
+  envLocalPath: string,
+  currentRef: string,
+  source: string,
+  accessToken: string | null,
+): Promise<string> {
+  if (!accessToken) return currentRef;
+
+  const latestBranch = getCurrentGitBranch();
+  if (
+    PROTECTED_BRANCHES.has(latestBranch.toLowerCase()) ||
+    isTemporaryT3Branch(latestBranch)
+  ) {
+    return currentRef;
+  }
+
+  let latestRef: string;
+  try {
+    latestRef = toBranchDeploymentRef(latestBranch);
+  } catch {
+    return currentRef;
+  }
+
+  if (latestRef === currentRef || latestRef === source) {
+    return currentRef;
+  }
+
+  const localDep = parseEnvLocalConvexDeployment(envLocalPath);
+  if (!localDep || localDep.type !== "dev") {
+    return currentRef;
+  }
+
+  try {
+    const deployment = await getDeployment(localDep.name, accessToken);
+    if (
+      !deployment ||
+      deployment.isDefault ||
+      deployment.deploymentType !== "dev" ||
+      deployment.reference === latestRef
+    ) {
+      return currentRef;
+    }
+
+    if (deployment.projectId !== undefined) {
+      const existing = await listDeployments(deployment.projectId, accessToken, {
+        isDefault: false,
+      });
+      if (existing.some((dep) => dep.reference === latestRef)) {
+        console.warn(
+          `Warning: branch renamed to "${latestBranch}" during setup, but "${latestRef}" already exists. Keeping "${deployment.reference}".`,
+        );
+        return currentRef;
+      }
+    }
+
+    console.log(
+      `Branch renamed to "${latestBranch}" during setup; updating Convex deployment "${deployment.name}" reference from "${deployment.reference}" to "${latestRef}"...`,
+    );
+    await updateDeployment(deployment.name, accessToken, {
+      reference: latestRef,
+    });
+    return latestRef;
+  } catch (error) {
+    console.warn(
+      `Warning: failed to update Convex deployment reference after branch rename: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return currentRef;
+  }
+}
+
 function createOrSelectDeployment(
   ref: string,
   expiration: string,
+  region?: string,
 ): { created: boolean } {
-  console.log(`Creating Convex deployment "${ref}" (expiration: ${expiration})...`);
-  const createRes = runConvexCapture([
+  console.log(
+    `Creating Convex deployment "${ref}" (expiration: ${expiration}${region ? `, region: ${region}` : ""})...`,
+  );
+  const createArgs = [
     "deployment",
     "create",
     ref,
@@ -267,7 +464,12 @@ function createOrSelectDeployment(
     "--select",
     "--expiration",
     expiration,
-  ]);
+  ];
+  if (region) {
+    createArgs.push("--region", region);
+  }
+
+  const createRes = runConvexCapture(createArgs);
 
   if (createRes.status === 0) {
     if (createRes.stdout.trim()) process.stdout.write(createRes.stdout);
@@ -343,14 +545,14 @@ function cloneSnapshotData(
   ]);
 }
 
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
     printHelp();
     return;
   }
 
-  const git = getGitContext();
+  const git = getGitRepoContext();
   if (options.worktreeOnly && !git.isWorktree) {
     console.log(
       "Skipping Convex branch setup: current directory is the main checkout, not a worktree.",
@@ -358,7 +560,12 @@ function main() {
     return;
   }
 
-  const targetRef = toBranchDeploymentRef(options.name ?? git.branchName);
+  bootstrapWorktree(git.mainRepoRoot, options.skipInstall);
+
+  const branchName = options.name
+    ? options.name
+    : await resolveBranchName(options.waitRenameMs);
+  const targetRef = toBranchDeploymentRef(branchName);
 
   if (targetRef === options.source) {
     throw new Error(
@@ -366,12 +573,25 @@ function main() {
     );
   }
 
-  bootstrapWorktree(git.mainRepoRoot, options.skipInstall);
+  const envLocalPath = path.resolve(".env.local");
+  const accessToken = readLocalConvexAccessToken();
 
-  const { created } = createOrSelectDeployment(targetRef, options.expiration);
-  const { convexUrl, convexSiteUrl } = syncConvexSiteUrl(
-    path.resolve(".env.local"),
+  await maybeRenameExistingTemporaryDeployment(
+    envLocalPath,
+    targetRef,
+    accessToken,
   );
+
+  const region =
+    options.region ??
+    (await detectSourceRegion(git.mainRepoRoot, options.source, accessToken));
+
+  const { created } = createOrSelectDeployment(
+    targetRef,
+    options.expiration,
+    region,
+  );
+  const { convexUrl, convexSiteUrl } = syncConvexSiteUrl(envLocalPath);
 
   const shouldSeed = created || options.reseed;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "convex-branch-"));
@@ -402,19 +622,26 @@ function main() {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  const finalRef = options.name
+    ? targetRef
+    : await maybeSyncReferenceAfterLateRename(
+        envLocalPath,
+        targetRef,
+        options.source,
+        accessToken,
+      );
+
   console.log("");
-  console.log(`Convex branch ready: ${targetRef}`);
+  console.log(`Convex branch ready: ${finalRef}`);
   if (convexUrl) console.log(`  NEXT_PUBLIC_CONVEX_URL:      ${convexUrl}`);
   if (convexSiteUrl)
     console.log(`  NEXT_PUBLIC_CONVEX_SITE_URL: ${convexSiteUrl}`);
   console.log("  Next: run `bunx convex dev` and `bun dev`");
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error(
     error instanceof Error ? `Error: ${error.message}` : String(error),
   );
   process.exit(1);
-}
+});
