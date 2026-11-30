@@ -21,6 +21,7 @@ import {
 import {
   customMetricIsSensitive,
   executeCustomMetric,
+  listCustomMetricFilterValues,
   listCustomMetricProductOptions,
   validateCustomMetricSpec,
 } from "./lib/customMetricExecutor";
@@ -333,6 +334,51 @@ export const listProductOptions = query({
       },
     );
     return await listCustomMetricProductOptions(ctx, args.spec, params);
+  },
+});
+
+export const listFilterValues = query({
+  args: {
+    spec: customMetricSpecValidator,
+    field: v.string(),
+    scope: scopeValidator,
+    range: rangeValidator,
+    now: v.number(),
+  },
+  returns: v.array(v.object({ value: v.string(), label: v.string() })),
+  handler: async (ctx, args) => {
+    const auth = await requireDashboardManager(ctx);
+    const integrations = await getIntegrationState(ctx, auth.organizationId);
+    if (args.spec.kind !== "single") {
+      throw new ConvexError("Vælg ét datasæt");
+    }
+    const { query } = args.spec;
+    if (
+      !dashboardDatasets[query.dataset].filters.some(
+        (field) => field.id === args.field,
+      )
+    ) {
+      throw new ConvexError("Vælg et gyldigt filterfelt");
+    }
+    validateCustomMetricSpec(args.spec, auth.granularity);
+    requireDatasetPermissions(auth, args.spec, integrations);
+    const human = requireHumanPrincipal(auth);
+    const params = await resolveMetricParams(
+      ctx,
+      auth.organizationId,
+      args.scope,
+      args.range,
+      args.now,
+      auth.locationScope,
+      {
+        granularity: auth.granularity,
+        anonymousSeed: human.sessionId,
+        salesDetailAllowed:
+          hasPermission(auth.role, auth.permissions, "dashboard.viewSales") ||
+          hasPermission(auth.role, auth.permissions, "sales.viewDetail"),
+      },
+    );
+    return await listCustomMetricFilterValues(ctx, query, args.field, params);
   },
 });
 

@@ -32,6 +32,8 @@ import { MAX_PRODUCT_CATEGORIES } from "./productCategories";
 import { resolveWoltMapping } from "../integrations/wolt/lib/mappings";
 
 const MAX_ROWS = 5_000;
+// Rollup rows are small: one per product per location per day.
+const MAX_PRODUCT_DAILY_ROWS = 20_000;
 const MAX_TRANSFER_DETAILS = 500;
 const MAX_PRODUCT_LABELS = 500;
 const MAX_DIMENSION_FILTER_VALUES = 500;
@@ -114,10 +116,39 @@ function rounded(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+type FilterValues = Map<string, { label: string; count: number }>;
+
+// Filter suggestions pass an empty filters array registered here, so every
+// loader reports the values it would filter on without changing its code.
+const filterValueCollectors = new WeakMap<
+  CustomMetricQuerySpec["filters"],
+  { field: string; values: FilterValues }
+>();
+
+function collectFilterValue(
+  filters: CustomMetricQuerySpec["filters"],
+  fields: Record<string, string>,
+  labels: Record<string, string> = {},
+) {
+  const collector = filterValueCollectors.get(filters);
+  if (!collector) return;
+  const value = fields[collector.field];
+  if (!value) return;
+  const current = collector.values.get(value);
+  if (current) current.count += 1;
+  else
+    collector.values.set(value, {
+      label: labels[collector.field] ?? value,
+      count: 1,
+    });
+}
+
 function matchesFilters(
   fields: Record<string, string>,
   filters: CustomMetricQuerySpec["filters"],
+  labels?: Record<string, string>,
 ) {
+  collectFilterValue(filters, fields, labels);
   return filters.every((filter) => {
     const included = filter.values.includes(fields[filter.field] ?? "");
     return filter.op === "in" ? included : !included;
@@ -155,12 +186,13 @@ async function locationRows<Table extends GenericTableInfo>(
   params: DashboardMetricParams,
   dataset: string,
   load: (locationId: Id<"locations">) => OrderedQuery<Table>,
+  maxRows = MAX_ROWS,
 ) {
   return await cached(params, rawCacheKey(params, dataset), async () => {
     const rows: DocumentByInfo<Table>[] = [];
     let truncated = false;
     for (const location of params.locations) {
-      const remaining = MAX_ROWS - rows.length;
+      const remaining = maxRows - rows.length;
       if (remaining <= 0) {
         truncated = true;
         break;
@@ -922,10 +954,9 @@ async function woltOrderItemRows(
         : row.name;
       if (
         !matchesFilters(
-          {
-            product: productId ?? row.normalizedName,
-          },
+          { product: productKey },
           spec.filters,
+          { product: productLabel },
         )
       ) {
         return [];
@@ -1043,27 +1074,133 @@ async function salesOrderRows(
   };
 }
 
+// salesProductDaily can replace raw lines when every location's rollup covers the
+// whole range. It has no line count, so the lines measure always reads raw lines.
+async function productDailyCovers(
+  ctx: QueryCtx,
+  spec: CustomMetricQuerySpec,
+  params: DashboardMetricParams,
+) {
+  if (spec.measure === "lines") return false;
+  for (const location of params.locations) {
+    const status = await cached(
+      params,
+      `custom-onlinepos-status:${location.id}`,
+      async () => {
+        await readBudget(ctx);
+        return await ctx.db
+          .query("onlinePosSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", location.id),
+          )
+          .unique();
+      },
+    );
+    if (
+      status?.productDailyFrom === undefined ||
+      status.productDailyFrom > params.previousFrom
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function salesProductDailyLines(
+  ctx: QueryCtx,
+  params: DashboardMetricParams,
+  needNames: boolean,
+) {
+  const result = await locationRows(
+    ctx,
+    params,
+    "salesProductDailyRows",
+    (locationId) =>
+      ctx.db
+        .query("salesProductDaily")
+        .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+          q
+            .eq("organizationId", params.organizationId)
+            .eq("locationId", locationId)
+            .gte("dayStart", params.previousFrom)
+            .lt("dayStart", params.to),
+        ),
+    MAX_PRODUCT_DAILY_ROWS,
+  );
+  const names = new Map<string, string>();
+  if (needNames) {
+    for (const row of result.rows) {
+      const key = `${row.locationId}:${row.externalProductId}`;
+      const productId = Number(row.externalProductId);
+      if (names.has(key) || !Number.isSafeInteger(productId)) continue;
+      const master = await cached(
+        params,
+        `custom-onlinepos-master:${row.locationId}`,
+        () =>
+          getOnlinePosLocationMaster(ctx, params.organizationId, row.locationId),
+      );
+      if (!master) continue;
+      const sold = await cached(
+        params,
+        `custom-onlinepos-sold:${master._id}:${productId}`,
+        async () => {
+          await readBudget(ctx);
+          return await ctx.db
+            .query("onlinePosSoldProducts")
+            .withIndex(
+              "by_organizationId_and_integrationId_and_onlinePosProductId",
+              (q) =>
+                q
+                  .eq("organizationId", params.organizationId)
+                  .eq("integrationId", master._id)
+                  .eq("onlinePosProductId", productId),
+            )
+            .unique();
+        },
+      );
+      if (sold) names.set(key, sold.name);
+    }
+  }
+  return {
+    truncated: result.truncated,
+    rows: result.rows.map((row) => ({
+      locationId: row.locationId,
+      occurredAt: row.dayStart,
+      externalProductId: row.externalProductId,
+      productName:
+        names.get(`${row.locationId}:${row.externalProductId}`) ??
+        row.externalProductId,
+      quantity: row.quantity,
+      revenue: row.revenue,
+    })),
+  };
+}
+
 async function salesLineRows(
   ctx: QueryCtx,
   spec: CustomMetricQuerySpec,
   dimensionId: string | undefined,
   params: DashboardMetricParams,
 ): Promise<RowResult> {
-  const result = await locationRows(
-    ctx,
-    params,
-    "salesLineRows",
-    (locationId) =>
-      ctx.db
-        .query("salesLines")
-        .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
-          q
-            .eq("organizationId", params.organizationId)
-            .eq("locationId", locationId)
-            .gte("occurredAt", params.previousFrom)
-            .lt("occurredAt", params.to),
-        ),
-  );
+  const result = (await productDailyCovers(ctx, spec, params))
+    ? await salesProductDailyLines(
+        ctx,
+        params,
+        dimensionId === "product" || spec.filters.length > 0,
+      )
+    : await locationRows(ctx, params, "salesLineRows", (locationId) =>
+        ctx.db
+          .query("salesLines")
+          .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", locationId)
+              .gte("occurredAt", params.previousFrom)
+              .lt("occurredAt", params.to),
+          ),
+      );
   const locationNames = new Map(
     params.locations.map((location) => [location.id, location.name]),
   );
@@ -1111,9 +1248,18 @@ async function salesLineRows(
   return {
     truncated: result.truncated || mappingsTruncated,
     rows: result.rows.flatMap((row) => {
-      if (!matchesFilters({ product: row.externalProductId }, spec.filters)) {
-        return [];
-      }
+      // The product filter is typed by hand, so accept the POS name as well as the id.
+      collectFilterValue(spec.filters, { product: row.productName });
+      const name = row.productName.toLocaleLowerCase("da");
+      const matches = spec.filters.every((filter) => {
+        const included = filter.values.some(
+          (value) =>
+            value === row.externalProductId ||
+            value.trim().toLocaleLowerCase("da") === name,
+        );
+        return filter.op === "in" ? included : !included;
+      });
+      if (!matches) return [];
       const selected = dimension(dimensionId, {
         product: {
           key:
@@ -1388,6 +1534,29 @@ async function singleResult(
       : {}),
     truncated: loaded.truncated || undefined,
   };
+}
+
+const MAX_FILTER_SUGGESTIONS = 50;
+
+export async function listCustomMetricFilterValues(
+  ctx: QueryCtx,
+  query: CustomMetricQuerySpec,
+  field: string,
+  params: DashboardMetricParams,
+) {
+  const filters: CustomMetricQuerySpec["filters"] = [];
+  const values: FilterValues = new Map();
+  filterValueCollectors.set(filters, { field, values });
+  // The field as dimension keeps salesLines off the salesDaily shortcut, which has no products.
+  await loadRows(ctx, { ...query, filters }, field, {
+    ...params,
+    previousFrom: params.from,
+    previousTo: params.from,
+  });
+  return [...values]
+    .sort(([, a], [, b]) => b.count - a.count)
+    .slice(0, MAX_FILTER_SUGGESTIONS)
+    .map(([value, { label }]) => ({ value, label }));
 }
 
 export async function listCustomMetricProductOptions(
