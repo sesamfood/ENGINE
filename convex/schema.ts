@@ -781,6 +781,8 @@ export default defineSchema({
     categoryId: v.id("categories"),
     categoryIds: v.optional(v.array(v.id("categories"))),
     amount: v.number(),
+    // Primary category ids of other groups in the same tier this group's picks can be spent on.
+    swapCategoryIds: v.optional(v.array(v.id("categories"))),
   })
     .index("by_organizationId_and_tierId", ["organizationId", "tierId"])
     .index("by_organizationId_and_tierId_and_categoryId", [
@@ -1622,6 +1624,14 @@ export default defineSchema({
     editedAt: v.optional(v.number()),
     // Internal orders: the Prepplan day the order is for. Missing means an extra order.
     planDate: v.optional(v.string()),
+    // Supermarket purchases recorded directly in Ordering.
+    orderType: v.optional(v.literal("supermarket")),
+    storeName: v.optional(v.string()),
+    purchasedAt: v.optional(v.string()),
+    totalPriceMinor: v.optional(v.number()),
+    currency: v.optional(v.string()),
+    receiptStorageId: v.optional(v.id("_storage")),
+    addedToStock: v.optional(v.boolean()),
   })
     .index("by_organizationId_and_locationId_and_createdAt", [
       "organizationId",
@@ -1644,7 +1654,8 @@ export default defineSchema({
       "organizationId",
       "fulfillingLocationId",
       "planDate",
-    ]),
+    ])
+    .index("by_receiptStorageId", ["receiptStorageId"]),
 
   orderLines: defineTable({
     organizationId: v.string(),
@@ -1657,6 +1668,8 @@ export default defineSchema({
     unitName: v.string(),
     quantity: v.number(),
     supplierProductNumber: v.optional(v.string()),
+    // Optional price for the line in minor currency units (supermarket purchases).
+    linePriceMinor: v.optional(v.number()),
   }).index("by_organizationId_and_orderId", ["organizationId", "orderId"]),
 
   goodsReceiptSettings: defineTable({

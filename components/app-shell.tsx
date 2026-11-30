@@ -673,23 +673,16 @@ function FeatureLockBoundary({ children }: { children: React.ReactNode }) {
     ) {
       return;
     }
-    const refresh = () => setQueryNow(minuteTimestamp());
-    const timeout = window.setTimeout(
-      refresh,
-      Math.max(0, nextTransitionAt - Date.now()) + 100,
-    );
-    const onVisibilityChange = () => {
-      if (
-        document.visibilityState === "visible" &&
-        Date.now() >= nextTransitionAt
-      ) {
-        refresh();
-      }
+    // Safari pauses timers while the iPad sleeps and resumes them with their remaining
+    // delay, so one long timeout fires hours late. Poll the clock instead.
+    const check = () => {
+      if (Date.now() >= nextTransitionAt) setQueryNow(minuteTimestamp());
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const interval = window.setInterval(check, 30_000);
+    document.addEventListener("visibilitychange", check);
     return () => {
-      window.clearTimeout(timeout);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", check);
     };
   }, [currentLockState?.nextTransitionAt, lockEnabled]);
 
@@ -1407,9 +1400,15 @@ function useDayTaskShortcut() {
   const countLocked = useContext(FeatureLockContext);
   const onLinkedPage = useOnLinkedDayTaskPage();
   if (countLocked || pathname === KIOSK_DAY_PATH) return null;
-  if (onLinkedPage) return { label: "Tilbage til opgaverne", Icon: ListChecksIcon };
+  // Only carry the view-transition name once the closing popup is dismissed, so the
+  // popup and an already-visible linked-page shortcut never share the name at once.
+  const viewTransition =
+    day?.phase === "endOfDay" && day.endOfDayDismissed ? "end-of-day" : undefined;
+  if (onLinkedPage) {
+    return { label: "Tilbage til opgaverne", Icon: ListChecksIcon, viewTransition };
+  }
   if (day?.phase === "endOfDay" && day.endOfDayDismissed) {
-    return { label: "Gå til lukning", Icon: MoonIcon };
+    return { label: "Gå til lukning", Icon: MoonIcon, viewTransition };
   }
   if (day?.startOfDayLeft) return { label: "Gå til åbning", Icon: SunIcon };
   return null;
@@ -1426,6 +1425,7 @@ function SidebarAccount({
   const access = useAccess();
   const shortcut = useDayTaskShortcut();
   const day = useKioskDay();
+  const { isMobile } = useSidebar();
   const kioskModeControl = <KioskModeControl />;
   const accountMenu = (
     <SidebarMenu appearance="spaced">
@@ -1450,7 +1450,7 @@ function SidebarAccount({
             variant="primary"
             appearance="icon"
             tooltip={shortcut.label}
-            data-view-transition="end-of-day"
+            data-view-transition={!isMobile ? shortcut.viewTransition : undefined}
             className="group-data-[collapsible=icon]:size-12! group-data-[collapsible=icon]:justify-center"
             render={<Link href={KIOSK_DAY_PATH} />}
           >
@@ -1488,13 +1488,14 @@ function MobileAccount({
   const kiosk = useKiosk();
   const access = useAccess();
   const shortcut = useDayTaskShortcut();
+  const { isMobile } = useSidebar();
   return (
     <div className="flex items-center gap-1">
       {shortcut ? (
         <Button
           size="icon-lg"
           aria-label={shortcut.label}
-          data-view-transition="end-of-day"
+          data-view-transition={isMobile ? shortcut.viewTransition : undefined}
           render={<Link href={KIOSK_DAY_PATH} />}
           nativeButton={false}
         >

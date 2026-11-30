@@ -7,6 +7,17 @@ export const PROTECTED_BRANCHES = new Set([
   "production",
 ]);
 
+const TEMPORARY_T3_BRANCH_PATTERN = /^(?:t3code|t3)\/[0-9a-f]{8}(?:-[0-9a-f]+)?$/i;
+const TEMPORARY_T3_REF_PATTERN = /^dev\/[0-9a-f]{8}(?:-[0-9a-f]+)?$/i;
+
+export function isTemporaryT3Branch(branchName: string): boolean {
+  return TEMPORARY_T3_BRANCH_PATTERN.test(branchName.trim());
+}
+
+export function isTemporaryT3DeploymentRef(reference: string): boolean {
+  return TEMPORARY_T3_REF_PATTERN.test(reference.trim());
+}
+
 export function sanitizeBranchSlug(raw: string): string {
   const stripped = raw
     .trim()

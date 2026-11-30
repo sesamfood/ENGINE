@@ -22,11 +22,13 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  ShoppingBasketIcon,
   ShoppingCartIcon,
   StoreIcon,
   TruckIcon,
   XIcon,
 } from "lucide-react";
+import { SupermarketOrderForm } from "./supermarket-order-form";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DraftRestoredNotice } from "@/components/draft-restored-notice";
 import { toast } from "sonner";
@@ -134,6 +136,7 @@ const priceFormatter = new Intl.NumberFormat("da-DK", {
   maximumFractionDigits: 2,
 });
 const NO_SUPPLIER = "none";
+const SUPERMARKET = "supermarket";
 const NO_PLAN_DATE = "none";
 const planDayFormatter = dateTimeFormatter("da-DK", {
   weekday: "long",
@@ -227,7 +230,8 @@ function Planner({
   const [catalogInputs, setCatalogInputs] = useState<Record<string, string>>(
     {},
   );
-  const busy = exporting || placing || placed;
+  const [supermarketBusy, setSupermarketBusy] = useState(false);
+  const busy = exporting || placing || placed || supermarketBusy;
   const submitting = useRef(false);
   const restoredDraftFor = useRef<string | null>(null);
   const draftAppliedFor = useRef<string | null>(null);
@@ -332,15 +336,16 @@ function Planner({
     [internalSupplier],
   );
   const supplierName = supplier?.name ?? internalSupplier?.name;
+  const supermarket = !editing && supplierValue === SUPERMARKET;
   const maxLines = internalSupplier ? 200 : 500;
   // An internal supplier may not be offered to the newly chosen location.
   const choosingSupplier =
     supplierValue !== NO_SUPPLIER &&
+    !supermarket &&
     !supplier &&
     !internalSupplier &&
     settings !== undefined &&
-    settings.chooseSupplierFirst !== false &&
-    (suppliers?.length ?? 0) + (internalSuppliers?.length ?? 0) > 0;
+    settings.chooseSupplierFirst !== false;
   const supplierCatalog = supplier?.catalog
     ? supplierCatalogs[supplier.catalog]
     : null;
@@ -401,7 +406,7 @@ function Planner({
   );
   const consumption = useCompleteCatalog(
     api.ordering.listConsumption,
-    canPlan && locationId && context
+    canPlan && locationId && context && !supermarket
       ? {
           locationId,
           from: context.historyStartAt,
@@ -411,7 +416,7 @@ function Planner({
   );
   const staffFood = useCompleteCatalog(
     api.ordering.listOperationalConsumption,
-    canPlan && locationId && context
+    canPlan && locationId && context && !supermarket
       ? {
           locationId,
           from: context.historyStartAt,
@@ -422,7 +427,7 @@ function Planner({
   );
   const waste = useCompleteCatalog(
     api.ordering.listOperationalConsumption,
-    canPlan && locationId && context
+    canPlan && locationId && context && !supermarket
       ? {
           locationId,
           from: context.historyStartAt,
@@ -760,6 +765,7 @@ function Planner({
       value: item.locationId,
       label: `${item.name} (intern)`,
     })),
+    { value: SUPERMARKET, label: "Supermarked" },
   ];
 
   const planDayItems = [
@@ -784,15 +790,19 @@ function Planner({
   const header = (
     <div
       className={cn(
-        "grid gap-5 sm:items-center",
+        "grid gap-5 lg:items-center",
         planDays.length
-          ? "sm:grid-cols-(--grid-cols-page-header-wide)"
-          : "sm:grid-cols-(--grid-cols-page-header)",
+          ? "lg:grid-cols-(--grid-cols-page-header-wide)"
+          : "lg:grid-cols-(--grid-cols-page-header)",
       )}
     >
       <div className="flex min-w-0 flex-col gap-2">
         <PageTitle>
-          {editing ? "Redigér bestilling" : "Bestilling"}
+          {editing
+            ? "Redigér bestilling"
+            : supermarket
+              ? "Supermarked"
+              : "Bestilling"}
         </PageTitle>
       </div>
       {canPlan ? (
@@ -802,7 +812,11 @@ function Planner({
               <FieldLabel htmlFor="ordering-supplier">Leverandør</FieldLabel>
               <Select
                 items={supplierItems}
-                value={supplier?.id ?? internalSupplier?.locationId ?? NO_SUPPLIER}
+                value={
+                  supermarket
+                    ? SUPERMARKET
+                    : (supplier?.id ?? internalSupplier?.locationId ?? NO_SUPPLIER)
+                }
                 onValueChange={(value) => {
                   setDismissedExistingKey(null);
                   setSupplierValue(value ?? NO_SUPPLIER);
@@ -1296,6 +1310,13 @@ function Planner({
                 Icon: StoreIcon,
               })),
               {
+                value: SUPERMARKET,
+                label: "Supermarked",
+                description:
+                  "Registrér varer købt i supermarked med pris og kvittering",
+                Icon: ShoppingBasketIcon,
+              },
+              {
                 value: NO_SUPPLIER,
                 label: "Alle produkter",
                 description: "Uden leverandørpriser",
@@ -1336,6 +1357,16 @@ function Planner({
             ))}
           </div>
         </section>
+      ) : supermarket ? (
+        <SupermarketOrderForm
+          key={locationId}
+          locationId={locationId}
+          today={context?.today}
+          currency={context?.currency ?? "DKK"}
+          products={products}
+          navigation={navigation}
+          onBusyChange={setSupermarketBusy}
+        />
       ) : (
         <div className="flex flex-col gap-5 pb-72 sm:pb-56 lg:pb-40">
           {existingWindowOrder && internalSupplier ? (

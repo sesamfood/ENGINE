@@ -1,22 +1,14 @@
+import { deleteDeployment, listDeployments } from "./lib/convex-api";
 import {
   PROTECTED_BRANCHES,
   toBranchDeploymentRef,
 } from "./lib/convex-branch-ref";
-
-type ConvexDeployment = {
-  name: string;
-  deploymentType: string;
-  isDefault: boolean;
-  reference: string;
-};
 
 type Options = {
   branch?: string;
   dryRun: boolean;
   help: boolean;
 };
-
-const CONVEX_API_BASE = "https://api.convex.dev/v1";
 
 function printHelp() {
   console.log(`Usage: bun scripts/cleanup-convex-branch.ts [options]
@@ -69,61 +61,6 @@ function warn(message: string) {
   }
 }
 
-function isDeploymentRecord(value: unknown): value is ConvexDeployment {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.name === "string" &&
-    typeof record.deploymentType === "string" &&
-    typeof record.isDefault === "boolean" &&
-    typeof record.reference === "string"
-  );
-}
-
-async function listNonDefaultDeployments(
-  projectId: string,
-  token: string,
-): Promise<ConvexDeployment[]> {
-  const url = `${CONVEX_API_BASE}/projects/${encodeURIComponent(projectId)}/list_deployments?isDefault=false`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(
-      `Convex list_deployments failed (${response.status} ${response.statusText}): ${body}`,
-    );
-  }
-
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) {
-    throw new Error("Unexpected response from Convex list_deployments (expected array).");
-  }
-
-  return payload.filter(isDeploymentRecord);
-}
-
-async function deleteDeployment(deploymentName: string, token: string) {
-  const url = `${CONVEX_API_BASE}/deployments/${encodeURIComponent(deploymentName)}/delete`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(
-      `Convex delete deployment "${deploymentName}" failed (${response.status} ${response.statusText}): ${body}`,
-    );
-  }
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -133,7 +70,9 @@ async function main() {
 
   const branchName = (options.branch ?? process.env.BRANCH_NAME ?? "").trim();
   if (!branchName) {
-    throw new Error("Missing branch name (pass --branch <name> or set BRANCH_NAME).");
+    throw new Error(
+      "Missing branch name (pass --branch <name> or set BRANCH_NAME).",
+    );
   }
 
   if (PROTECTED_BRANCHES.has(branchName.toLowerCase())) {
@@ -158,10 +97,14 @@ async function main() {
 
   const expectedRef = toBranchDeploymentRef(branchName);
   if (!expectedRef.startsWith("dev/") || expectedRef === "dev/") {
-    throw new Error(`Refusing to operate on invalid reference "${expectedRef}".`);
+    throw new Error(
+      `Refusing to operate on invalid reference "${expectedRef}".`,
+    );
   }
 
-  const deployments = await listNonDefaultDeployments(projectId, token);
+  const deployments = await listDeployments(projectId, token, {
+    isDefault: false,
+  });
 
   // Defense in depth: only ever match an explicit non-default `dev` deployment
   // whose exact reference matches the branch. Default dev and prod deployments
@@ -177,6 +120,16 @@ async function main() {
     console.log(
       `No branched Convex dev deployment found for "${expectedRef}" (branch "${branchName}"). Nothing to delete.`,
     );
+    const nonDefaultDevs = deployments.filter(
+      (deployment) =>
+        deployment.deploymentType === "dev" && deployment.isDefault === false,
+    );
+    if (nonDefaultDevs.length > 0) {
+      const refs = nonDefaultDevs
+        .map((dep) => `${dep.reference} (${dep.name})`)
+        .join(", ");
+      console.log(`Existing non-default Convex dev deployments: ${refs}`);
+    }
     return;
   }
 
