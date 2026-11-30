@@ -6,10 +6,12 @@ import type { FunctionReturnType } from "convex/server";
 import {
   BanIcon,
   DownloadIcon,
+  ExternalLinkIcon,
   HistoryIcon,
   PencilIcon,
   RotateCcwIcon,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -83,6 +85,7 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { authClient } from "@/lib/auth-client";
 import { dateKey, DEFAULT_TIME_ZONE, inclusiveDateRangeDays } from "@/lib/date";
 import { downloadCsv } from "@/lib/download-csv";
+import { formatExpenseAmount } from "@/lib/expenses";
 import { selectedLocationId } from "@/lib/location-preference";
 import { downloadOrderCsv } from "@/lib/ordering-csv";
 import { setOrderingLocation, useOrderingLocation } from "@/lib/ordering-prefs";
@@ -210,38 +213,90 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
     );
   }
 
+  const isSupermarket = order.orderType === "supermarket";
+  const currency = order.currency ?? "DKK";
+  const hasLinePrices = order.rows.some(
+    (row) => row.linePriceMinor !== undefined,
+  );
+
   return (
     <>
       <DialogHeader>
         <DialogTitle>
-          Bestilling fra {timestampFormatter.format(order.createdAt)}
+          {isSupermarket ? "Supermarkedsindkøb" : "Bestilling"} fra{" "}
+          {timestampFormatter.format(order.createdAt)}
         </DialogTitle>
         <DialogDescription>{order.locationName}</DialogDescription>
       </DialogHeader>
       <div className="flex min-h-0 flex-col gap-5 overflow-y-auto">
         <dl className="grid gap-4 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-muted-foreground">Dækker perioden</dt>
-            <dd>{formatPeriod(order.fromDate, order.toDate)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Afgivet af</dt>
-            <dd>{order.createdByName}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Buffer</dt>
-            <dd>{numberFormatter.format(order.bufferPercent)} %</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Produkter</dt>
-            <dd>{numberFormatter.format(order.itemCount)}</dd>
-          </div>
-          {order.supplierName ? (
-            <div>
-              <dt className="text-muted-foreground">Leverandør</dt>
-              <dd>{order.supplierName}</dd>
-            </div>
-          ) : null}
+          {isSupermarket ? (
+            <>
+              <div>
+                <dt className="text-muted-foreground">Indkøbsdato</dt>
+                <dd>
+                  {dateFormatter.format(
+                    new Date(`${order.purchasedAt ?? order.fromDate}T00:00:00Z`),
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Registreret af</dt>
+                <dd>{order.createdByName}</dd>
+              </div>
+              {order.storeName ? (
+                <div>
+                  <dt className="text-muted-foreground">Butik</dt>
+                  <dd>{order.storeName}</dd>
+                </div>
+              ) : null}
+              {order.totalPriceMinor !== undefined ? (
+                <div>
+                  <dt className="text-muted-foreground">Samlet pris</dt>
+                  <dd>
+                    {formatExpenseAmount(order.totalPriceMinor, currency)}
+                  </dd>
+                </div>
+              ) : null}
+              <div>
+                <dt className="text-muted-foreground">Produkter</dt>
+                <dd>{numberFormatter.format(order.itemCount)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Lagerbeholdning</dt>
+                <dd>
+                  {order.addedToStock
+                    ? "Tilføjet til lagerbeholdning"
+                    : "Ikke tilføjet til lagerbeholdning"}
+                </dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <dt className="text-muted-foreground">Dækker perioden</dt>
+                <dd>{formatPeriod(order.fromDate, order.toDate)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Afgivet af</dt>
+                <dd>{order.createdByName}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Buffer</dt>
+                <dd>{numberFormatter.format(order.bufferPercent)} %</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Produkter</dt>
+                <dd>{numberFormatter.format(order.itemCount)}</dd>
+              </div>
+              {order.supplierName ? (
+                <div>
+                  <dt className="text-muted-foreground">Leverandør</dt>
+                  <dd>{order.supplierName}</dd>
+                </div>
+              ) : null}
+            </>
+          )}
           {order.fulfillmentStatus ? (
             <div>
               <dt className="text-muted-foreground">Intern bestilling</dt>
@@ -287,6 +342,38 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
             </div>
           ) : null}
         </dl>
+        {order.receiptUrl ? (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm text-muted-foreground">Kvittering</span>
+              <Button
+                variant="outline"
+                size="sm"
+                render={
+                  <a
+                    href={order.receiptUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                }
+                nativeButton={false}
+              >
+                <ExternalLinkIcon data-icon="inline-start" />
+                Åbn billede
+              </Button>
+            </div>
+            <div className="overflow-hidden rounded-lg border bg-muted">
+              <Image
+                src={order.receiptUrl}
+                alt="Kvittering for supermarkedsindkøb"
+                width={800}
+                height={600}
+                unoptimized
+                className="max-h-72 w-full object-contain"
+              />
+            </div>
+          </div>
+        ) : null}
         <div className="shrink-0 overflow-hidden rounded-lg border">
           <Table>
             <TableHeader>
@@ -294,6 +381,9 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
                 <TableHead>Produkt</TableHead>
                 <TableHead className="text-right">Mængde</TableHead>
                 <TableHead>Enhed</TableHead>
+                {hasLinePrices ? (
+                  <TableHead className="text-right">Pris</TableHead>
+                ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -316,6 +406,13 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
                     {numberFormatter.format(row.quantity)}
                   </TableCell>
                   <TableCell>{row.unitName}</TableCell>
+                  {hasLinePrices ? (
+                    <TableCell appearance="numeric" className="text-right">
+                      {row.linePriceMinor !== undefined
+                        ? formatExpenseAmount(row.linePriceMinor, currency)
+                        : "–"}
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               ))}
             </TableBody>
@@ -399,9 +496,14 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
 
 function FulfillmentBadge({
   status,
+  orderType,
 }: {
   status: Doc<"orders">["fulfillmentStatus"];
+  orderType?: Doc<"orders">["orderType"];
 }) {
+  if (orderType === "supermarket") {
+    return <Badge variant="secondary">Supermarked</Badge>;
+  }
   if (status === "open") return <Badge variant="outline">Afventer transfer</Badge>;
   if (status === "cancelled") return <Badge variant="destructive">Annulleret</Badge>;
   if (status === "transferred") return <Badge variant="success">Transfer oprettet</Badge>;
@@ -477,17 +579,36 @@ function HistoryList({
                       {timestampFormatter.format(order.createdAt)}
                     </TableCell>
                     <TableCell>
-                      {formatPeriod(order.fromDate, order.toDate)}
+                      {order.orderType === "supermarket"
+                        ? dateFormatter.format(
+                            new Date(
+                              `${order.purchasedAt ?? order.fromDate}T00:00:00Z`,
+                            ),
+                          )
+                        : formatPeriod(order.fromDate, order.toDate)}
                     </TableCell>
                     <TableCell className="max-w-60 whitespace-normal break-words">
                       {order.createdByName}
                     </TableCell>
                     <TableCell className="max-w-60 whitespace-normal break-words">
-                      {order.supplierName ?? "Ingen"}
-                      {order.fulfillingLocationId ? " (intern)" : ""}
+                      <div>
+                        {order.supplierName ?? "Ingen"}
+                        {order.fulfillingLocationId ? " (intern)" : ""}
+                      </div>
+                      {order.totalPriceMinor !== undefined ? (
+                        <div className="text-xs text-muted-foreground">
+                          {formatExpenseAmount(
+                            order.totalPriceMinor,
+                            order.currency ?? "DKK",
+                          )}
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
-                      <FulfillmentBadge status={order.fulfillmentStatus} />
+                      <FulfillmentBadge
+                        status={order.fulfillmentStatus}
+                        orderType={order.orderType}
+                      />
                     </TableCell>
                     <TableCell appearance="numeric" className="text-right">
                       {numberFormatter.format(order.itemCount)}
@@ -519,20 +640,36 @@ function HistoryList({
                     <CardTitle>
                       {timestampFormatter.format(order.createdAt)}
                     </CardTitle>
-                    {order.fulfillmentStatus ? (
+                    {order.fulfillmentStatus ||
+                    order.orderType === "supermarket" ? (
                       <CardAction>
-                        <FulfillmentBadge status={order.fulfillmentStatus} />
+                        <FulfillmentBadge
+                          status={order.fulfillmentStatus}
+                          orderType={order.orderType}
+                        />
                       </CardAction>
                     ) : null}
                     <CardDescription>
-                      Dækker {formatPeriod(order.fromDate, order.toDate)}
+                      {order.orderType === "supermarket"
+                        ? `Indkøbsdato ${dateFormatter.format(
+                            new Date(
+                              `${order.purchasedAt ?? order.fromDate}T00:00:00Z`,
+                            ),
+                          )}`
+                        : `Dækker ${formatPeriod(order.fromDate, order.toDate)}`}
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
                     <div className="flex flex-col gap-1">
                       <p>
                         {numberFormatter.format(order.itemCount)} produkter
-                        {order.supplierName ? ` hos ${order.supplierName}` : ""}
+                        {order.supplierName ? ` · ${order.supplierName}` : ""}
+                        {order.totalPriceMinor !== undefined
+                          ? ` · ${formatExpenseAmount(
+                              order.totalPriceMinor,
+                              order.currency ?? "DKK",
+                            )}`
+                          : ""}
                       </p>
                       <p className="break-words text-muted-foreground">
                         Afgivet af {order.createdByName}

@@ -40,6 +40,10 @@ import {
   requirePermission,
 } from "./lib/auth";
 import { recordAudit } from "./lib/audit";
+import { requireOtherFeaturesUnlocked } from "./lib/countLock";
+import { resolveLocationCurrency } from "./lib/masterData";
+import { addStock, normalizeStock } from "./lib/stock";
+import { claimStorageForOrganization } from "./lib/storageOwnership";
 import schema from "./schema";
 import {
   getLocationProductAccess,
@@ -205,6 +209,7 @@ export const getContext = query({
     today: v.string(),
     historyFrom: v.string(),
     timeZone: v.string(),
+    currency: v.string(),
     historyStartAt: v.number(),
     historyEndAt: v.number(),
     warning: v.union(v.string(), v.null()),
@@ -222,11 +227,10 @@ export const getContext = query({
     );
     if (!Number.isFinite(args.asOf) || Math.abs(args.asOf) > 8e12)
       throw new ConvexError("Datoen er ugyldig");
-    const timeZone = await resolveTimeZone(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
+    const [timeZone, currency] = await Promise.all([
+      resolveTimeZone(ctx, organizationId, args.locationId),
+      resolveLocationCurrency(ctx, organizationId, location),
+    ]);
     const today = orderDate(args.asOf, timeZone);
     const historyFrom = shiftOrderDate(today, -ORDER_HISTORY_DAYS);
     const [status, integration, connection] = await Promise.all([
@@ -283,6 +287,7 @@ export const getContext = query({
       today,
       historyFrom,
       timeZone,
+      currency,
       openingDays: openingHours.days,
       environment: {
         conditions,
@@ -476,6 +481,16 @@ export const listOperationalConsumption = query({
 });
 
 const MAX_COMMENT_LENGTH = 500;
+const MAX_STORE_NAME_LENGTH = 120;
+const MAX_SUPERMARKET_LINES = 200;
+const MAX_PRICE_MINOR = 1_000_000_000;
+const MAX_RECEIPT_PHOTO_SIZE = 10 * 1024 * 1024;
+const RECEIPT_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+]);
 const MAX_WINDOW_ORDERS = 500;
 
 const orderInputValidator = v.object({
@@ -511,6 +526,7 @@ const orderRowValidator = schema
     "unitName",
     "quantity",
     "supplierProductNumber",
+    "linePriceMinor",
   );
 const historySummaryValidator = schema
   .doc("orders")
@@ -529,9 +545,16 @@ const historySummaryValidator = schema
     "fulfillingLocationId",
     "fulfillmentStatus",
     "comment",
+    "orderType",
+    "storeName",
+    "purchasedAt",
+    "totalPriceMinor",
+    "currency",
+    "addedToStock",
   );
 const historyDetailValidator = historySummaryValidator.extend({
   locationId: v.id("locations"),
+  receiptUrl: v.union(v.string(), v.null()),
   rows: v.array(orderRowValidator),
 });
 
@@ -965,6 +988,12 @@ function historySummary(order: Doc<"orders">) {
     fulfillingLocationId: order.fulfillingLocationId,
     fulfillmentStatus: order.fulfillmentStatus,
     comment: order.comment,
+    orderType: order.orderType,
+    storeName: order.storeName,
+    purchasedAt: order.purchasedAt,
+    totalPriceMinor: order.totalPriceMinor,
+    currency: order.currency,
+    addedToStock: order.addedToStock,
   };
 }
 
@@ -1155,15 +1184,19 @@ async function readHistory(ctx: QueryCtx, orderId: Id<"orders">) {
   const order = await ctx.db.get("orders", orderId);
   if (!order || order.organizationId !== auth.organizationId) return null;
   requireLocationAccess(auth, order.locationId);
-  const lines = await ctx.db
-    .query("orderLines")
-    .withIndex("by_organizationId_and_orderId", (q) =>
-      q.eq("organizationId", auth.organizationId).eq("orderId", orderId),
-    )
-    .take(500);
+  const [lines, receiptUrl] = await Promise.all([
+    ctx.db
+      .query("orderLines")
+      .withIndex("by_organizationId_and_orderId", (q) =>
+        q.eq("organizationId", auth.organizationId).eq("orderId", orderId),
+      )
+      .take(500),
+    order.receiptStorageId ? ctx.storage.getUrl(order.receiptStorageId) : null,
+  ]);
   return {
     ...historySummary(order),
     locationId: order.locationId,
+    receiptUrl,
     rows: lines.map(
       ({
         productId,
@@ -1171,12 +1204,14 @@ async function readHistory(ctx: QueryCtx, orderId: Id<"orders">) {
         unitName,
         quantity,
         supplierProductNumber,
+        linePriceMinor,
       }) => ({
         productId,
         productName,
         unitName,
         quantity,
         supplierProductNumber,
+        linePriceMinor,
       }),
     ),
   };
@@ -1407,5 +1442,230 @@ export const exportHistory = query({
     const order = await readHistory(ctx, args.orderId);
     if (!order) throw new ConvexError("Bestillingen blev ikke fundet");
     return order;
+  },
+});
+
+export const generateReceiptUploadUrl = mutation({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => {
+    const auth = await requirePermission(ctx, "ordering.place");
+    await requireKioskDestination(ctx, auth, ["ordering.new"]);
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+export const placeSupermarketOrder = mutation({
+  args: {
+    locationId: v.id("locations"),
+    storeName: v.optional(v.string()),
+    purchasedAt: v.string(),
+    totalPriceMinor: v.number(),
+    receiptStorageId: v.optional(v.id("_storage")),
+    comment: v.optional(v.string()),
+    addToStock: v.boolean(),
+    lines: v.array(
+      v.object({
+        productId: v.id("products"),
+        unitId: v.id("units"),
+        quantity: v.number(),
+        linePriceMinor: v.optional(v.number()),
+      }),
+    ),
+  },
+  returns: v.id("orders"),
+  handler: async (ctx, args) => {
+    await requirePermission(ctx, "ordering.place");
+    const auth = await requirePlanner(ctx, args.locationId);
+    const { organizationId, location } = auth;
+
+    const storeName = args.storeName?.trim() || undefined;
+    if (
+      storeName &&
+      (storeName.length > MAX_STORE_NAME_LENGTH || /[\r\n]/.test(storeName))
+    ) {
+      throw new ConvexError(
+        `Butiksnavnet må højst være ${MAX_STORE_NAME_LENGTH} tegn på én linje`,
+      );
+    }
+
+    try {
+      parseDateKey(args.purchasedAt);
+    } catch {
+      throw new ConvexError("Indkøbsdatoen er ugyldig");
+    }
+
+    if (
+      !Number.isSafeInteger(args.totalPriceMinor) ||
+      args.totalPriceMinor <= 0 ||
+      args.totalPriceMinor > MAX_PRICE_MINOR
+    ) {
+      throw new ConvexError("Angiv en gyldig samlet pris større end 0");
+    }
+
+    const comment = orderComment(args.comment);
+
+    if (
+      args.lines.length === 0 ||
+      args.lines.length > MAX_SUPERMARKET_LINES ||
+      new Set(args.lines.map((line) => `${line.productId}:${line.unitId}`))
+        .size !== args.lines.length
+    ) {
+      throw new ConvexError(
+        `Vælg mellem 1 og ${MAX_SUPERMARKET_LINES} forskellige produktlinjer`,
+      );
+    }
+
+    if (args.receiptStorageId) {
+      const file = await ctx.db.system.get("_storage", args.receiptStorageId);
+      if (
+        !file ||
+        !file.contentType ||
+        !RECEIPT_IMAGE_TYPES.has(file.contentType) ||
+        file.size <= 0 ||
+        file.size > MAX_RECEIPT_PHOTO_SIZE
+      ) {
+        throw new ConvexError(
+          "Kvitteringen skal være et JPEG-, PNG-, WebP- eller AVIF-billede på højst 10 MB",
+        );
+      }
+      const existingOrder = await ctx.db
+        .query("orders")
+        .withIndex("by_receiptStorageId", (q) =>
+          q.eq("receiptStorageId", args.receiptStorageId),
+        )
+        .first();
+      if (existingOrder) {
+        throw new ConvexError("Kvitteringsbilledet er allerede brugt");
+      }
+      await claimStorageForOrganization(
+        ctx,
+        organizationId,
+        args.receiptStorageId,
+      );
+    }
+
+    const shouldAddToStock =
+      args.addToStock && !auth.disabledFeatures.has("count");
+    if (shouldAddToStock) {
+      await requireOtherFeaturesUnlocked(ctx, organizationId, location._id);
+    }
+
+    const [access, currency] = await Promise.all([
+      getLocationProductAccess(ctx, organizationId, location._id),
+      resolveLocationCurrency(ctx, organizationId, location),
+    ]);
+
+    const resolvedLines = await Promise.all(
+      args.lines.map(async (line) => {
+        if (
+          !Number.isFinite(line.quantity) ||
+          line.quantity <= 0 ||
+          line.quantity > MAX_ORDER_QUANTITY ||
+          Number(line.quantity.toFixed(6)) !== line.quantity
+        ) {
+          throw new ConvexError("Mængden er ugyldig");
+        }
+        if (
+          line.linePriceMinor !== undefined &&
+          (!Number.isSafeInteger(line.linePriceMinor) ||
+            line.linePriceMinor < 0 ||
+            line.linePriceMinor > MAX_PRICE_MINOR)
+        ) {
+          throw new ConvexError("En produktlinjes pris er ugyldig");
+        }
+        const product = await ctx.db.get("products", line.productId);
+        if (
+          !product ||
+          product.organizationId !== organizationId ||
+          product.status !== "active" ||
+          !locationHasProduct(access, product._id)
+        ) {
+          throw new ConvexError(
+            "Et produkt er ikke længere tilgængeligt på lokationen. Opdatér siden.",
+          );
+        }
+        const factor = await getProductUnitFactor(ctx, product, line.unitId);
+        if (factor === null) {
+          throw new ConvexError(
+            `${product.name} kan ikke registreres i den valgte enhed. Opdatér siden.`,
+          );
+        }
+        const unit = await ctx.db.get("units", line.unitId);
+        if (!unit || unit.organizationId !== organizationId) {
+          throw new ConvexError("Produktets enhed blev ikke fundet");
+        }
+        return {
+          productId: product._id,
+          productName: product.name,
+          unitId: unit._id,
+          unitName: unit.name,
+          quantity: line.quantity,
+          defaultQuantity: normalizeStock(line.quantity * factor),
+          ...(line.linePriceMinor !== undefined
+            ? { linePriceMinor: line.linePriceMinor }
+            : {}),
+        };
+      }),
+    );
+
+    const supplierName = storeName ? `Supermarked (${storeName})` : "Supermarked";
+    const orderId = await ctx.db.insert("orders", {
+      organizationId,
+      locationId: location._id,
+      locationName: location.name,
+      createdAt: Date.now(),
+      createdBy: auth.userIdentifier,
+      createdByName: auth.userName,
+      fromDate: args.purchasedAt,
+      toDate: args.purchasedAt,
+      bufferPercent: 0,
+      itemCount: resolvedLines.length,
+      supplierName,
+      orderType: "supermarket",
+      ...(storeName ? { storeName } : {}),
+      purchasedAt: args.purchasedAt,
+      totalPriceMinor: args.totalPriceMinor,
+      currency,
+      ...(args.receiptStorageId
+        ? { receiptStorageId: args.receiptStorageId }
+        : {}),
+      ...(comment ? { comment } : {}),
+      addedToStock: shouldAddToStock,
+    });
+
+    for (const line of resolvedLines) {
+      await ctx.db.insert("orderLines", {
+        organizationId,
+        orderId,
+        productId: line.productId,
+        productName: line.productName,
+        unitId: line.unitId,
+        unitName: line.unitName,
+        quantity: line.quantity,
+        ...(line.linePriceMinor !== undefined
+          ? { linePriceMinor: line.linePriceMinor }
+          : {}),
+      });
+      if (shouldAddToStock) {
+        await addStock(
+          ctx,
+          organizationId,
+          location._id,
+          line.productId,
+          line.defaultQuantity,
+        );
+      }
+    }
+
+    await recordAudit(ctx, auth, {
+      action: "ordering.supermarket",
+      entityTable: "orders",
+      entityId: orderId,
+      locationId: location._id,
+      summary: `Supermarkedsindkøb registreret med ${resolvedLines.length} ${resolvedLines.length === 1 ? "produkt" : "produkter"}${storeName ? ` hos ${storeName}` : ""}`,
+    });
+
+    return orderId;
   },
 });
