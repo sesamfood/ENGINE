@@ -33,7 +33,12 @@ To spin up an isolated Convex dev deployment seeded with a snapshot of your `dev
 bun run convex:branch
 ```
 
-By default, the deployment name is derived from the current git branch (as `dev/<branch>`), expires in 5 days, updates `.env.local` (including `NEXT_PUBLIC_CONVEX_SITE_URL`), pushes the backend, and imports a snapshot from `dev`. Run `bun run convex:branch --help` for options (`--name`, `--expiration`, `--no-files`, `--no-data`, `--reseed`).
+By default, the deployment name is derived from the current git branch (as `dev/<branch>`), matches your `dev` deployment's region, expires in 5 days, updates `.env.local` (including `NEXT_PUBLIC_CONVEX_SITE_URL`), pushes the backend, and imports a snapshot from `dev`. When started in a newly created worktree on a temporary `t3/<id>` branch, it waits briefly for the branch rename (and updates the Convex deployment reference if the rename happens during setup) so local worktrees, Vercel previews, and cleanup all target the same `dev/<branch>` reference. Run `bun run convex:branch --help` for options (`--name`, `--region`, `--expiration`, `--no-files`, `--no-data`, `--reseed`).
+
+Vercel builds run `bun run vercel:build` (configured in `vercel.json`):
+
+- **Production** runs `bunx convex deploy --cmd "bun run build"` with your Production `CONVEX_DEPLOY_KEY`.
+- **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists, or creating and seeding it from `dev` on demand) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
 
 When a pull request is merged, `.github/workflows/cleanup-convex-branch.yml` automatically deletes the matching non-default `dev/<branch>` deployment (if one exists) and leaves default `dev` and `prod` deployments untouched. To enable it, configure `CONVEX_ACCESS_TOKEN` (Repository secret — Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (Repository variable — numeric Convex project ID) in GitHub repository settings.
 
