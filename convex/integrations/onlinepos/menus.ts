@@ -11,7 +11,11 @@ import { action, internalMutation, mutation, query } from "../../_generated/serv
 import { requireHumanPrincipal, requireIntegrationManager } from "../../lib/auth";
 import { recordAudit } from "../../lib/audit";
 import { invalidateSalesStockMappings } from "../../lib/salesStock";
-import { menuGroupInputValidator, menuGroups } from "../../lib/menuGroups";
+import {
+  menuGroupInputValidator,
+  menuGroups,
+  menuOnlinePosProductIds,
+} from "../../lib/menuGroups";
 import type { Infer } from "convex/values";
 import { requestMappableProducts } from "./salesAlerts";
 import {
@@ -44,6 +48,9 @@ const menuValidator = v.object({
   onlinePosProductId: v.number(),
   name: v.string(),
   onlinePosProductName: v.string(),
+  extraOnlinePosProducts: v.array(
+    v.object({ onlinePosProductId: v.number(), name: v.string() }),
+  ),
   groupName: v.string(),
   groups: v.array(menuGroupInputValidator),
   products: v.array(menuProductValidator),
@@ -212,6 +219,7 @@ export const list = query({
           onlinePosProductId: menu.onlinePosProductId,
           name: menu.name,
           onlinePosProductName: menu.onlinePosProductName ?? menu.name,
+          extraOnlinePosProducts: menu.extraOnlinePosProducts ?? [],
           groupName: menu.groupName,
           groups: menuGroups(menu),
           products: menu.products.map((product) => ({
@@ -322,7 +330,16 @@ export const saveConfiguration = internalMutation({
     if (menus.length > MAX_MENUS || (!current && menus.length === MAX_MENUS)) {
       throw new ConvexError("Der kan højst oprettes 100 OnlinePOS-menuer");
     }
-    if (duplicateMenus.some((menu) => menu._id !== args.menuId)) {
+    if (
+      duplicateMenus.some((menu) => menu._id !== args.menuId) ||
+      menus.some(
+        (menu) =>
+          menu._id !== args.menuId &&
+          menuOnlinePosProductIds(menu).includes(
+            args.menuProduct.onlinePosProductId,
+          ),
+      )
+    ) {
       throw new ConvexError("OnlinePOS-produktet bruges allerede som menu");
     }
     const groupByProductId = new Map(
@@ -356,9 +373,11 @@ export const saveConfiguration = internalMutation({
     const menuProductIds = new Set(
       menus
         .filter((menu) => menu._id !== args.menuId)
-        .map((menu) => menu.onlinePosProductId),
+        .flatMap(menuOnlinePosProductIds),
     );
     menuProductIds.add(args.menuProduct.onlinePosProductId);
+    for (const extra of current?.extraOnlinePosProducts ?? [])
+      menuProductIds.add(extra.onlinePosProductId);
     if (
       productIds.some((productId) => {
         const mapping = mappingByProductId.get(productId);
@@ -383,6 +402,14 @@ export const saveConfiguration = internalMutation({
         quantity,
       })),
       products: menuProducts,
+      ...(current?.extraOnlinePosProducts
+        ? {
+            extraOnlinePosProducts: current.extraOnlinePosProducts.filter(
+              (extra) =>
+                extra.onlinePosProductId !== args.menuProduct.onlinePosProductId,
+            ),
+          }
+        : {}),
       updatedAt,
     };
     const menuId: Id<"onlinePosMenus"> = current
@@ -542,6 +569,128 @@ export const remove = mutation({
       entityTable: "onlinePosMenus",
       entityId: menu._id,
       summary: `OnlinePOS-menuen ${menu.name} blev fjernet`,
+    });
+    return null;
+  },
+});
+
+const MAX_EXTRA_MENU_PRODUCTS = 20;
+
+// Adds a sold POS product to an existing menu beside the POS products it has.
+export const linkSoldProduct = mutation({
+  args: {
+    integrationId: v.id("onlinePosIntegrations"),
+    menuId: v.id("onlinePosMenus"),
+    onlinePosProductId: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
+    const master = await getOnlinePosMaster(
+      ctx,
+      auth.organizationId,
+      args.integrationId,
+    );
+    const catalogId = onlinePosCatalogId(master);
+    const [menu, sold, mapping, menus] = await Promise.all([
+      ctx.db.get("onlinePosMenus", args.menuId),
+      ctx.db
+        .query("onlinePosSoldProducts")
+        .withIndex(
+          "by_organizationId_and_integrationId_and_onlinePosProductId",
+          (q) =>
+            q
+              .eq("organizationId", auth.organizationId)
+              .eq("integrationId", args.integrationId)
+              .eq("onlinePosProductId", args.onlinePosProductId),
+        )
+        .unique(),
+      ctx.db
+        .query("onlinePosProductMappings")
+        .withIndex(
+          "by_organizationId_and_integrationId_and_onlinePosProductId",
+          (q) =>
+            q
+              .eq("organizationId", auth.organizationId)
+              .eq("integrationId", catalogId)
+              .eq("onlinePosProductId", args.onlinePosProductId),
+        )
+        .first(),
+      ctx.db
+        .query("onlinePosMenus")
+        .withIndex("by_organizationId_and_integrationId", (q) =>
+          q.eq("organizationId", auth.organizationId).eq("integrationId", catalogId),
+        )
+        .take(MAX_MENUS + 1),
+    ]);
+    if (
+      !menu ||
+      menu.organizationId !== auth.organizationId ||
+      menu.integrationId !== catalogId
+    ) {
+      throw new ConvexError("Menuen blev ikke fundet");
+    }
+    if (!sold) throw new ConvexError("Salgsproduktet blev ikke fundet");
+    if (mapping) {
+      throw new ConvexError("OnlinePOS-produktet er allerede koblet til et produkt");
+    }
+    if (
+      menus.some((row) =>
+        menuOnlinePosProductIds(row).includes(args.onlinePosProductId),
+      )
+    ) {
+      throw new ConvexError("OnlinePOS-produktet bruges allerede som menu");
+    }
+    const extras = menu.extraOnlinePosProducts ?? [];
+    if (extras.length >= MAX_EXTRA_MENU_PRODUCTS) {
+      throw new ConvexError(
+        `En menu kan højst have ${MAX_EXTRA_MENU_PRODUCTS} ekstra OnlinePOS-koblinger`,
+      );
+    }
+    await ctx.db.patch("onlinePosMenus", menu._id, {
+      extraOnlinePosProducts: [
+        ...extras,
+        { onlinePosProductId: args.onlinePosProductId, name: sold.name },
+      ],
+      updatedAt: Date.now(),
+    });
+    await invalidateSalesStockMappings(ctx, auth.organizationId);
+    await recordAudit(ctx, auth, {
+      action: "onlinePos.menuUpdated",
+      entityTable: "onlinePosMenus",
+      entityId: menu._id,
+      summary: `${sold.name} blev koblet til OnlinePOS-menuen ${menu.name}`,
+    });
+    return null;
+  },
+});
+
+export const unlinkOnlinePosProduct = mutation({
+  args: { menuId: v.id("onlinePosMenus"), onlinePosProductId: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
+    const menu = await ctx.db.get("onlinePosMenus", args.menuId);
+    if (!menu || menu.organizationId !== auth.organizationId) {
+      throw new ConvexError("Menuen blev ikke fundet");
+    }
+    const extras = menu.extraOnlinePosProducts ?? [];
+    const removed = extras.find(
+      (extra) => extra.onlinePosProductId === args.onlinePosProductId,
+    );
+    if (!removed) return null;
+    await ctx.db.patch("onlinePosMenus", menu._id, {
+      extraOnlinePosProducts: extras.filter((extra) => extra !== removed),
+      updatedAt: Date.now(),
+    });
+    await invalidateSalesStockMappings(ctx, auth.organizationId);
+    await recordAudit(ctx, auth, {
+      action: "onlinePos.menuUpdated",
+      entityTable: "onlinePosMenus",
+      entityId: menu._id,
+      summary: `${removed.name} blev fjernet fra OnlinePOS-menuen ${menu.name}`,
     });
     return null;
   },

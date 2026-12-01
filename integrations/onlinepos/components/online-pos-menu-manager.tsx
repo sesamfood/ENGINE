@@ -69,8 +69,10 @@ import {
   PlusIcon,
   Trash2Icon,
   UtensilsIcon,
+  XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { toast } from "sonner";
 
@@ -179,14 +181,25 @@ function MenuCard({
   );
 }
 
+type MenuPrefill = {
+  onlinePosProductId: string;
+  name: string;
+  returnTo: string | null;
+};
+
 function MasterMenuManager({
   integrationId,
+  prefill,
 }: {
   integrationId: Id<"onlinePosIntegrations">;
+  prefill: MenuPrefill | null;
 }) {
+  const router = useRouter();
   const access = useAccess();
   const canManage = usePermission("integrations.manage");
-  const [editor, setEditor] = useState<MenuEditor>(null);
+  const [editor, setEditor] = useState<MenuEditor>(() =>
+    prefill ? { kind: "create" } : null,
+  );
   const menuData = useQuery(
     api.onlinePosMenus.list,
     canManage ? { integrationId } : "skip",
@@ -204,16 +217,26 @@ function MasterMenuManager({
   );
   const saveMenu = useAction(api.onlinePosMenus.save);
   const removeMenu = useMutation(api.onlinePosMenus.remove);
-  const [menuName, setMenuName] = useState("");
+  const linkSoldProduct = useMutation(api.onlinePosMenus.linkSoldProduct);
+  // The URL is cleared on open, so keep where the quick create came from.
+  const [quickCreate] = useState(prefill);
+  const unlinkOnlinePosProduct = useMutation(
+    api.onlinePosMenus.unlinkOnlinePosProduct,
+  );
+  const [menuName, setMenuName] = useState(prefill?.name ?? "");
   const [selectedMenuProductId, setSelectedMenuProductId] = useState<
     string | null
-  >(null);
-  const [groups, setGroups] = useState<MenuGroupDraft[]>([]);
+  >(prefill?.onlinePosProductId ?? null);
+  const [groups, setGroups] = useState<MenuGroupDraft[]>(() =>
+    prefill
+      ? [{ id: crypto.randomUUID(), title: "", quantity: "1", productIds: [] }]
+      : [],
+  );
   const [onlinePosProductOptions, setOnlinePosProductOptions] = useState<
     OnlinePosProductOption[] | null
   >(null);
   const [loadingOnlinePosProducts, setLoadingOnlinePosProducts] =
-    useState(false);
+    useState(prefill !== null);
   const [onlinePosProductsError, setOnlinePosProductsError] = useState<
     string | null
   >(null);
@@ -276,10 +299,64 @@ function MasterMenuManager({
     if (menuData.enabled) void loadOnlinePosProducts();
   }
 
-  function closeEditor() {
-    if (isSaving) return;
+  // Opened from an unlinked sale: the editor starts open for that POS product.
+  useEffect(() => {
+    if (!prefill) return;
+    router.replace("/administration/menus");
+    listOnlinePosProducts({ integrationId })
+      .then(setOnlinePosProductOptions)
+      .catch((error) =>
+        setOnlinePosProductsError(
+          getUserErrorMessage(
+            error,
+            "OnlinePOS-produkterne kunne ikke hentes. Prøv igen.",
+          ),
+        ),
+      )
+      .finally(() => setLoadingOnlinePosProducts(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function unlinkExtra(
+    menu: OnlinePosMenu,
+    extra: OnlinePosMenu["extraOnlinePosProducts"][number],
+  ) {
+    try {
+      await unlinkOnlinePosProduct({
+        menuId: menu.id,
+        onlinePosProductId: extra.onlinePosProductId,
+      });
+      setEditor((current) =>
+        current?.kind === "edit" && current.menu.id === menu.id
+          ? {
+              kind: "edit",
+              menu: {
+                ...current.menu,
+                extraOnlinePosProducts: current.menu.extraOnlinePosProducts.filter(
+                  (row) => row.onlinePosProductId !== extra.onlinePosProductId,
+                ),
+              },
+            }
+          : current,
+      );
+      toast.success(`${extra.name} er fjernet fra menuen`);
+    } catch (error) {
+      toast.error(
+        getUserErrorMessage(error, "Koblingen kunne ikke fjernes. Prøv igen."),
+      );
+    }
+  }
+
+  function finishEditor() {
     setEditor(null);
     setFormError("");
+    if (editor?.kind === "create" && quickCreate?.returnTo)
+      router.push(quickCreate.returnTo);
+  }
+
+  function closeEditor() {
+    if (isSaving) return;
+    finishEditor();
   }
 
   function updateGroup(id: string, changes: Partial<MenuGroupDraft>) {
@@ -363,7 +440,7 @@ function MasterMenuManager({
     setIsSaving(true);
     setFormError("");
     try {
-      await saveMenu({
+      const menuId = await saveMenu({
         integrationId,
         menuId: editor?.kind === "edit" ? editor.menu.id : null,
         name,
@@ -373,7 +450,19 @@ function MasterMenuManager({
       toast.success(
         editor?.kind === "edit" ? "Menuen er opdateret" : "Menuen er oprettet",
       );
-      setEditor(null);
+      // The sold product the quick create started from stays linked, even if
+      // another OnlinePOS product was chosen for the menu.
+      const soldId = quickCreate ? Number(quickCreate.onlinePosProductId) : null;
+      if (editor?.kind === "create" && soldId !== null && soldId !== menuProductId) {
+        await linkSoldProduct({ integrationId, menuId, onlinePosProductId: soldId })
+          .then(() => toast.success(`${quickCreate?.name} er koblet til menuen`))
+          .catch((error) =>
+            toast.error(
+              getUserErrorMessage(error, "Salgsproduktet kunne ikke kobles til menuen"),
+            ),
+          );
+      }
+      finishEditor();
     } catch (error) {
       setFormError(
         getUserErrorMessage(error, "Menuen kunne ikke gemmes. Prøv igen."),
@@ -428,19 +517,17 @@ function MasterMenuManager({
   }
 
   const currentMenuId = editor?.kind === "edit" ? editor.menu.id : null;
+  const menuPosIds = (menu: OnlinePosMenu) => [
+    menu.onlinePosProductId,
+    ...menu.extraOnlinePosProducts.map((extra) => extra.onlinePosProductId),
+  ];
   const configuredMenuProductIds = new Set(
-    menuData.menus
-      .filter((menu) => menu.id !== currentMenuId)
-      .map((menu) => menu.onlinePosProductId),
+    menuData.menus.filter((menu) => menu.id !== currentMenuId).flatMap(menuPosIds),
   );
   const selectedOnlinePosProductId = selectedMenuProductId
     ? parseProductId(selectedMenuProductId)
     : null;
-  const assignedMenuProductIds = new Set(
-    menuData.menus
-      .filter((menu) => menu.id !== currentMenuId)
-      .map((menu) => menu.onlinePosProductId),
-  );
+  const assignedMenuProductIds = configuredMenuProductIds;
   const menuProductOptions = (onlinePosProductOptions ?? []).map((product) => ({
     value: String(product.id),
     label: onlinePosProductLabel(product),
@@ -772,6 +859,35 @@ function MasterMenuManager({
                 ariaLabel="Menu i OnlinePOS"
               />
             </Field>
+            {editor?.kind === "edit" &&
+            editor.menu.extraOnlinePosProducts.length > 0 ? (
+              <Field>
+                <FieldLabel>Solgt også som</FieldLabel>
+                <ul className="flex flex-col divide-y rounded-lg border">
+                  {editor.menu.extraOnlinePosProducts.map((extra) => (
+                    <li
+                      key={extra.onlinePosProductId}
+                      className="flex min-h-11 items-center justify-between gap-2 py-1 pr-1 pl-3"
+                    >
+                      <span className="min-w-0 text-sm break-words">
+                        {extra.name}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-11"
+                        aria-label={`Fjern ${extra.name} fra menuen`}
+                        disabled={isSaving || !menuData.enabled}
+                        onClick={() => void unlinkExtra(editor.menu, extra)}
+                      >
+                        <XIcon />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </Field>
+            ) : null}
             {groups.map((group, index) => {
               const quantity = Number(group.quantity);
               const quantityValid =
@@ -1008,8 +1124,21 @@ function MasterMenuManager({
 export function OnlinePosMenuManager() {
   const canManage = usePermission("integrations.manage");
   const settings = useQuery(api.onlinePos.getSettings, canManage ? {} : "skip");
+  const searchParams = useSearchParams();
+  const prefillProductId = searchParams.get("onlinePosProductId");
+  const returnTo = searchParams.get("returnTo");
+  const prefill = prefillProductId
+    ? {
+        onlinePosProductId: prefillProductId,
+        name: searchParams.get("name") ?? "",
+        // Only same-site paths.
+        returnTo: returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : null,
+      }
+    : null;
   const [selectedId, setSelectedId] =
-    useState<Id<"onlinePosIntegrations"> | null>(null);
+    useState<Id<"onlinePosIntegrations"> | null>(
+      () => searchParams.get("master") as Id<"onlinePosIntegrations"> | null,
+    );
   const master =
     settings?.masters.find((master) => master.id === selectedId) ??
     settings?.masters[0];
@@ -1031,7 +1160,11 @@ export function OnlinePosMenuManager() {
         onValueChange={setSelectedId}
       />
       {master ? (
-        <MasterMenuManager key={master.id} integrationId={master.id} />
+        <MasterMenuManager
+          key={master.id}
+          integrationId={master.id}
+          prefill={prefill}
+        />
       ) : (
         <Alert>
           <AlertTitle>OnlinePOS er ikke forbundet</AlertTitle>

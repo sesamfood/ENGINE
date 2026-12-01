@@ -3,9 +3,10 @@
 import { useAction, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -58,7 +59,7 @@ const WINDOW_DAYS = 30;
 type SoldItem = FunctionReturnType<
   typeof api.integrations.onlinepos.salesAlerts.getUnmappedSales
 >["items"][number];
-type ConnectKind = "product" | "addition" | "removal";
+type ConnectKind = "product" | "addition" | "removal" | "menu";
 
 function windowStart() {
   const date = new Date();
@@ -173,7 +174,7 @@ function IgnoredRow({
 const MAX_PRODUCTS_PER_SAVE = 200;
 const MAX_CATEGORY_MATCHES = 5;
 
-type SetupKind = Exclude<ConnectKind, "product">;
+type SetupKind = Exclude<ConnectKind, "product" | "menu">;
 type ModifierSetupData = FunctionReturnType<
   typeof api.integrations.onlinepos.salesAlerts.getModifierSetup
 >;
@@ -479,13 +480,30 @@ function UnmappedRow({
   const modifiers = useQuery(api.onlinePos.getModifierMappings, {
     integrationId: item.integrationId,
   });
+  const menuData = useQuery(
+    api.onlinePosMenus.list,
+    kind === "menu" ? { integrationId: item.integrationId } : "skip",
+  );
+  const linkMenu = useMutation(api.onlinePosMenus.linkSoldProduct);
+  const router = useRouter();
+  const pathname = usePathname();
   const setProductMapping = useAction(api.onlinePos.setProductMapping);
   const setModifierMapping = useAction(api.onlinePos.setModifierMapping);
   const setIgnored = useMutation(
     api.integrations.onlinepos.salesAlerts.setSoldProductIgnored,
   );
 
-  const comboboxOptions = useMemo(() => {
+  const comboboxOptions = useMemo((): Array<{
+    value: string;
+    label: string;
+    searchName: string;
+  }> => {
+    if (kind === "menu")
+      return (menuData?.menus ?? []).map((menu) => ({
+        value: menu.id,
+        label: menu.name,
+        searchName: menu.name,
+      }));
     if (!options || !modifiers) return [];
     // Every target can have several POS links; a new one is added beside them.
     const linked = new Set(
@@ -504,15 +522,46 @@ function UnmappedRow({
         : product.name,
       searchName: product.name,
     }));
-  }, [kind, modifiers, options]);
+  }, [kind, menuData, modifiers, options]);
 
   const suggestions = useMemo(
     () => suggestByName(comboboxOptions, item.name),
     [comboboxOptions, item.name],
   );
 
+  async function connectMenu(menuId: Id<"onlinePosMenus">) {
+    const name = menuData?.menus.find((menu) => menu.id === menuId)?.name;
+    setSaving(true);
+    try {
+      await linkMenu({
+        integrationId: item.integrationId,
+        menuId,
+        onlinePosProductId: item.onlinePosProductId,
+      });
+      toast.success(`${item.name} er koblet til menuen ${name ?? ""}`.trim());
+    } catch (error) {
+      toast.error(getUserErrorMessage(error, "Koblingen kunne ikke gemmes"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function createMenu() {
+    const params = new URLSearchParams({
+      master: item.integrationId,
+      onlinePosProductId: String(item.onlinePosProductId),
+      name: item.name,
+      returnTo: `${pathname}?${OPEN_UNLINKED_SALES}=1`,
+    });
+    router.push(`/administration/menus?${params}`);
+  }
+
   async function connect(value: string | null) {
     if (!value) return;
+    if (kind === "menu") {
+      await connectMenu(value as Id<"onlinePosMenus">);
+      return;
+    }
     const productId = value as Id<"products">;
     const name = options?.products.find((row) => row.id === productId)?.name;
     setSaving(true);
@@ -576,7 +625,12 @@ function UnmappedRow({
         value={[kind]}
         onValueChange={(values) => {
           const next = values[0];
-          if (next === "product" || next === "addition" || next === "removal") {
+          if (
+            next === "product" ||
+            next === "addition" ||
+            next === "removal" ||
+            next === "menu"
+          ) {
             setKind(next);
             setIngredientId(null);
           }
@@ -591,33 +645,54 @@ function UnmappedRow({
         <ToggleGroupItem value="removal" className="min-h-11 flex-1">
           Fravalg
         </ToggleGroupItem>
+        <ToggleGroupItem value="menu" className="min-h-11 flex-1">
+          Menu
+        </ToggleGroupItem>
       </ToggleGroup>
-      {options === undefined || modifiers === undefined ? (
+      {options === undefined ||
+      modifiers === undefined ||
+      (kind === "menu" && menuData === undefined) ? (
         <Skeleton className="h-11 w-full" />
       ) : (
         <CreatableCombobox
           key={kind}
           options={comboboxOptions}
-          value={kind === "product" ? null : ingredientId}
+          value={kind === "product" || kind === "menu" ? null : ingredientId}
           onValueChange={(value) => {
             // Catalog managers set amount and products before linking.
-            if (kind !== "product" && canCatalog)
+            if ((kind === "addition" || kind === "removal") && canCatalog)
               setIngredientId(value as Id<"products"> | null);
             else void connect(value);
           }}
           disabled={saving}
-          placeholder={kind === "product" ? "Vælg produkt" : "Vælg ingrediens"}
+          placeholder={
+            kind === "product"
+              ? "Vælg produkt"
+              : kind === "menu"
+                ? "Vælg menu"
+                : "Vælg ingrediens"
+          }
           ariaLabel={
             kind === "product"
               ? `Produkt til ${item.name}`
-              : `Ingrediens til ${item.name}`
+              : kind === "menu"
+                ? `Menu til ${item.name}`
+                : `Ingrediens til ${item.name}`
           }
           suggestionLabel="Forslag ud fra navnet"
           suggestionOptions={suggestions}
           productSearch
         />
       )}
-      {kind !== "product" && ingredientId && canCatalog ? (
+      {kind === "menu" ? (
+        <Button variant="outline" className="min-h-11" onClick={createMenu}>
+          <PlusIcon data-icon="inline-start" />
+          Opret ny menu
+        </Button>
+      ) : null}
+      {(kind === "addition" || kind === "removal") &&
+      ingredientId &&
+      canCatalog ? (
         <ModifierSetup
           key={`${kind}:${ingredientId}`}
           item={item}
@@ -633,8 +708,19 @@ function UnmappedRow({
   );
 }
 
+// Reopens the dialog when returning from a quick-created menu.
+const OPEN_UNLINKED_SALES = "unlinkedSales";
+
 function UnmappedSalesAlert({ since }: { since: number }) {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [open, setOpen] = useState(
+    () => searchParams.get(OPEN_UNLINKED_SALES) === "1",
+  );
+  useEffect(() => {
+    if (searchParams.get(OPEN_UNLINKED_SALES) === "1") router.replace(pathname);
+  }, [pathname, router, searchParams]);
   const data = useQuery(api.integrations.onlinepos.salesAlerts.getUnmappedSales, {
     since,
   });
@@ -652,7 +738,7 @@ function UnmappedSalesAlert({ since }: { since: number }) {
             ? "1 solgt OnlinePOS-produkt er ikke koblet"
             : `${count} solgte OnlinePOS-produkter er ikke koblet`
         }
-        description="Kobl dem til et produkt, et tilvalg eller et fravalg, så salget kan trækkes fra lageret."
+        description="Kobl dem til et produkt, et tilvalg, et fravalg eller en menu, så salget kan trækkes fra lageret."
         onOpen={() => setOpen(true)}
       />
       <Dialog open={open} onOpenChange={setOpen}>
@@ -980,7 +1066,11 @@ export function OnlinePosSalesAlerts() {
   if (!enabled || (!canIntegrations && !canCatalog)) return null;
   return (
     <div className="flex flex-col gap-3 empty:hidden">
-      {canIntegrations ? <UnmappedSalesAlert since={since} /> : null}
+      {canIntegrations ? (
+        <Suspense fallback={null}>
+          <UnmappedSalesAlert since={since} />
+        </Suspense>
+      ) : null}
       {canCatalog ? <MissingIngredientsAlert since={since} /> : null}
       {canCatalog ? <UncoupledModifiersAlert since={since} /> : null}
     </div>
