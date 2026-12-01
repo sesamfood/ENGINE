@@ -270,44 +270,39 @@ export function ShrinkageReport() {
     <section className="mx-auto flex w-full max-w-(--container-page) flex-col gap-6 pb-20">
       <AppPageHeader>{header}</AppPageHeader>
 
-      <Card>
-        <CardContent appearance="summary" className="grid sm:grid-cols-(--grid-cols-connection) sm:items-end">
-          <div className="overflow-x-auto pb-1 sm:col-span-3">
-            <ToggleGroup
-              value={selectedPreset ? [selectedPreset] : []}
-              onValueChange={(values) => {
-                const preset = presets.find((item) => item.label === values[0]);
-                if (!preset) return;
-                setFrom(preset.from);
-                setTo(preset.to);
-              }}
-              variant="outline"
-              size="lg"
-              spacing={0}
-              aria-label="Periode"
-              className="min-w-max"
-            >
-              {presets.map((preset) => (
-                <ToggleGroupItem key={preset.label} value={preset.label} className="min-h-11">
-                  {preset.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
-          <Field data-invalid={!rangeValid}>
-            <FieldLabel htmlFor="shrinkage-from">Fra</FieldLabel>
-            <DatePicker id="shrinkage-from" value={from} aria-invalid={!rangeValid} onValueChange={setFrom} />
-          </Field>
-          <Field data-invalid={!rangeValid}>
-            <FieldLabel htmlFor="shrinkage-to">Til</FieldLabel>
-            <DatePicker id="shrinkage-to" value={to} aria-invalid={!rangeValid} onValueChange={setTo} />
-          </Field>
-          <Button variant="outline" disabled={!report?.lines.length} onClick={exportCsv}>
-            <DownloadIcon data-icon="inline-start" />
-            Eksportér CSV
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="max-w-full overflow-x-auto">
+          <ToggleGroup
+            value={selectedPreset ? [selectedPreset] : []}
+            onValueChange={(values) => {
+              const preset = presets.find((item) => item.label === values[0]);
+              if (!preset) return;
+              setFrom(preset.from);
+              setTo(preset.to);
+            }}
+            variant="outline"
+            size="lg"
+            spacing={0}
+            aria-label="Periode"
+            className="min-w-max"
+          >
+            {presets.map((preset) => (
+              <ToggleGroupItem key={preset.label} value={preset.label} className="min-h-11">
+                {preset.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+        <div className="flex items-center gap-2">
+          <DatePicker aria-label="Fra" className="w-36" value={from} aria-invalid={!rangeValid} onValueChange={setFrom} />
+          <span aria-hidden className="text-muted-foreground">–</span>
+          <DatePicker aria-label="Til" className="w-36" value={to} aria-invalid={!rangeValid} onValueChange={setTo} />
+        </div>
+        <Button variant="outline" className="ml-auto" disabled={!report?.lines.length} onClick={exportCsv}>
+          <DownloadIcon data-icon="inline-start" />
+          Eksportér CSV
+        </Button>
+      </div>
 
       {!rangeValid ? (
         <Alert variant="destructive">
@@ -345,20 +340,20 @@ export function ShrinkageReport() {
       ) : (
         <>
           {data?.truncated ? (
-            <Alert>
+            <Alert variant="paused">
               <AlertTitle>Perioden er for lang</AlertTitle>
               <AlertDescription>Oversigten viser kun de seneste Counts. Vælg en kortere periode for at se alle.</AlertDescription>
             </Alert>
           ) : null}
           {report.salesCoverage === "none" ? (
-            <Alert>
+            <Alert variant="paused">
               <AlertTitle>Salg er ikke trukket fra lageret</AlertTitle>
               <AlertDescription>
                 Lokationen bruger ikke lagersynkronisering, så forskellen omfatter også solgte varer.
               </AlertDescription>
             </Alert>
           ) : report.salesCoverage === "partial" ? (
-            <Alert>
+            <Alert variant="paused">
               <AlertTitle>Nogle Counts er uden salgsfradrag</AlertTitle>
               <AlertDescription>
                 Nogle Counts i perioden er fra før lagersynkroniseringen. Deres svind omfatter også solgte varer og
