@@ -4,6 +4,7 @@ import { useIntegrations } from "@/integrations/use-integrations";
 
 import { OrganizationCountExclusions } from "./count-exclusion-list";
 import { SettingsSwitchField } from "./settings-switch-field";
+import { StockRecalculation } from "./stock-recalculation";
 
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useMutation } from "convex/react";
@@ -501,6 +502,8 @@ export function CountSettings() {
           )}
         </CardContent>
       </Card> : null}
+
+      <StockRecalculation />
     </div>
   );
 }

@@ -62,6 +62,13 @@ export const onlineposTables = {
     connectedAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
     unmappedQuantity: v.number(),
+    // Forced re-resolution of sales from `from`; Count reconciliations are refreshed after the stock run.
+    recalculation: v.optional(v.object({
+      from: v.number(),
+      requestedAt: v.number(),
+      stockDoneAt: v.optional(v.number()),
+      completedAt: v.optional(v.number()),
+    })),
   }).index("by_organizationId_and_locationId", ["organizationId", "locationId"]),
 
   onlinePosProductMappings: defineTable({

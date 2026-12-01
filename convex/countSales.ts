@@ -5,7 +5,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { requireLocationAccess, requirePermission } from "./lib/auth";
 import {
   countCombinedWarning,
@@ -874,5 +874,93 @@ export const buildCountWasteReportData = internalQuery({
       sourceHealth,
       unmappedSalesQuantity,
     };
+  },
+});
+
+// Recomputes the sales deduction stored on one Count's reconciliation rows. Counted quantities stay untouched.
+export const refreshCountSales = internalMutation({
+  args: { organizationId: v.string(), countId: v.id("counts") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const count = await ctx.db.get("counts", args.countId);
+    if (!count || count.organizationId !== args.organizationId || count.status !== "submitted" || !count.submittedAt)
+      return null;
+    const rows = await ctx.db
+      .query("countReconciliationItems")
+      .withIndex("by_organizationId_and_countId", (q) =>
+        q.eq("organizationId", args.organizationId).eq("countId", count._id),
+      )
+      .take(5_001);
+    if (rows.length > 5_000 || !rows.some((row) => row.onlinePosStockAccounting)) return null;
+    const location = await ctx.db.get("locations", count.locationId);
+    if (location?.organizationId !== args.organizationId) return null;
+    const report: ReportContext = {
+      organizationId: args.organizationId,
+      locationId: count.locationId,
+      locationName: location.name,
+      submittedAt: count.submittedAt,
+      rows,
+    };
+    const from = Math.min(...rows.map((row) => row.expectedSinceAt));
+    const sales = await loadOnlinePos(ctx, report, from, count.submittedAt);
+    if (!sales.health.usable) return null;
+    for (const row of rows) {
+      if (!row.onlinePosStockAccounting) continue;
+      const quantity = normalizeStock(sales.salesByProduct.get(row.productId) ?? 0);
+      if (quantity !== row.onlinePosAppliedSalesQuantity)
+        await ctx.db.patch("countReconciliationItems", row._id, { onlinePosAppliedSalesQuantity: quantity });
+    }
+    return null;
+  },
+});
+
+export const refreshRecalculatedCounts = internalMutation({
+  args: {
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    from: v.number(),
+    requestedAt: v.number(),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const status = await ctx.db
+      .query("onlinePosStockSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", args.organizationId).eq("locationId", args.locationId),
+      )
+      .unique();
+    if (!status?.recalculation || status.recalculation.requestedAt !== args.requestedAt) return null;
+    const page = await ctx.db
+      .query("counts")
+      .withIndex("by_organizationId_and_locationId_and_submittedAt", (q) =>
+        q
+          .eq("organizationId", args.organizationId)
+          .eq("locationId", args.locationId)
+          .gte("submittedAt", args.from),
+      )
+      .paginate({ numItems: 1, cursor: args.cursor });
+    for (const count of page.page) {
+      try {
+        await ctx.runMutation(
+          internal.countSales.refreshCountSales,
+          { organizationId: args.organizationId, countId: count._id },
+          { transactionLimits: SALES_BUDGET },
+        );
+      } catch {
+        // A Count with too much sales data keeps its previous deduction.
+      }
+    }
+    if (page.isDone) {
+      await ctx.db.patch(status._id, {
+        recalculation: { ...status.recalculation, completedAt: Date.now() },
+      });
+      return null;
+    }
+    await ctx.scheduler.runAfter(0, internal.countSales.refreshRecalculatedCounts, {
+      ...args,
+      cursor: page.continueCursor,
+    });
+    return null;
   },
 });

@@ -14,6 +14,7 @@ import {
   requireAllLocationAccess,
   requireIntegrationManager,
   requireLocationAccess,
+  requirePermission,
 } from "../../lib/auth";
 import { recordAudit } from "../../lib/audit";
 import {
@@ -44,6 +45,8 @@ const pageArgs = {
   resetUnmapped: v.optional(v.boolean()),
   from: v.number(),
   removedFrom: v.optional(v.number()),
+  // Set by a requested recalculation: every order is resolved again instead of reusing stored entries.
+  recalculationRequestedAt: v.optional(v.number()),
   phase: v.union(v.literal("orders"), v.literal("removed")),
   cursor: v.union(v.string(), v.null()),
 };
@@ -97,6 +100,10 @@ export async function queueStockSync(
   const activationAt = settings.stockSyncStartedAt;
   const salesRevision = sales.stockRevision ?? 0;
   const mappingRevision = settings.stockMappingRevision ?? 0;
+  const recalculation =
+    previous?.recalculation?.stockDoneAt === undefined
+      ? previous?.recalculation
+      : undefined;
   // Legacy orders need one complete scan before their missing revisions can be skipped.
   const firstRun =
     full ||
@@ -111,6 +118,7 @@ export async function queueStockSync(
     previous.mappingRevision !== mappingRevision;
   if (
     !firstRun &&
+    !recalculation &&
     previous.salesRevision === salesRevision &&
     previous.state !== "running"
   ) {
@@ -172,6 +180,7 @@ export async function queueStockSync(
           2 * 60 * 60 * 1_000,
         sales.stockChangedFrom ?? now,
         reconcileFrom ?? now,
+        recalculation?.from ?? now,
       );
   const timeZone = await resolveTimeZone(ctx, organizationId, locationId);
   const requestedFrom = Math.max(historyStart, stockHistoryStart, since);
@@ -183,7 +192,8 @@ export async function queueStockSync(
     activationAt: settings.stockSyncStartedAt,
     salesRevision,
     orderRevisionsVersion: 1,
-    ...(firstRun ? {} : { afterRevision: previous.salesRevision }),
+    ...(firstRun || recalculation ? {} : { afterRevision: previous.salesRevision }),
+    ...(recalculation ? { recalculationRequestedAt: recalculation.requestedAt } : {}),
     mappingRevision,
     connectedAt: connection.connectedAt,
     resetUnmapped: firstRun,
@@ -485,7 +495,9 @@ export const applyPage = internalMutation({
           connection.companyId,
         );
         const fingerprint = stockSalesFingerprint(lines);
+        const recalculate = args.recalculationRequestedAt !== undefined;
         if (
+          !recalculate &&
           previous?.fingerprint === fingerprint &&
           previous.integrationId === connection.masterIntegrationId &&
           previous.mappingRevision === args.mappingRevision &&
@@ -495,6 +507,7 @@ export const applyPage = internalMutation({
         )
           continue;
         const result =
+          !recalculate &&
           previous?.fingerprint === fingerprint &&
           previous.integrationId === connection.masterIntegrationId &&
           previous.mappingRevision === args.mappingRevision &&
@@ -568,9 +581,16 @@ export const applyPage = internalMutation({
     const complete =
       done && (args.phase === "removed" || args.afterRevision !== undefined);
     const now = Date.now();
+    const recalculation =
+      complete &&
+      args.recalculationRequestedAt !== undefined &&
+      status.recalculation?.requestedAt === args.recalculationRequestedAt
+        ? status.recalculation
+        : undefined;
     await ctx.db.patch(status._id, {
       unmappedQuantity,
       updatedAt: now,
+      ...(recalculation ? { recalculation: { ...recalculation, stockDoneAt: now } } : {}),
       ...(complete
         ? {
             state: unmappedQuantity ? ("error" as const) : ("idle" as const),
@@ -592,6 +612,14 @@ export const applyPage = internalMutation({
           }
         : {}),
     });
+    if (recalculation)
+      await ctx.scheduler.runAfter(0, internal.countSales.refreshRecalculatedCounts, {
+        organizationId: args.organizationId,
+        locationId: args.locationId,
+        from: recalculation.from,
+        requestedAt: recalculation.requestedAt,
+        cursor: null,
+      });
     if (complete && sales.stockChangedFrom !== undefined) {
       await ctx.db.patch(sales._id, { stockChangedFrom: undefined });
     }
@@ -741,6 +769,126 @@ export const retry = mutation({
       { organizationId: auth.organizationId, locationId: args.locationId },
     );
     return null;
+  },
+});
+
+const RECALCULATION_MAX_AGE_MS = 400 * 86_400_000;
+
+// Counts stay the truth: only sales after each product's latest Count change its stock.
+export const requestRecalculation = mutation({
+  args: { locationId: v.optional(v.id("locations")), from: v.number() },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const auth = await requirePermission(ctx, "count.settings");
+    if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
+    await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
+    const now = Date.now();
+    if (!Number.isFinite(args.from) || args.from > now)
+      throw new ConvexError("Vælg en dato, der ikke ligger i fremtiden");
+    if (args.from < now - RECALCULATION_MAX_AGE_MS)
+      throw new ConvexError("Lagerfradraget kan højst genberegnes 400 dage tilbage");
+    const settings = await getOnlinePosOrganizationSettings(ctx, auth.organizationId);
+    if (!settings?.enabled || !settings.stockSyncEnabled)
+      throw new ConvexError("Aktivér OnlinePOS-lagersynkronisering først");
+    if (args.locationId) requireLocationAccess(auth, args.locationId);
+    const statuses = await ctx.db
+      .query("onlinePosStockSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        args.locationId
+          ? q.eq("organizationId", auth.organizationId).eq("locationId", args.locationId)
+          : q.eq("organizationId", auth.organizationId),
+      )
+      .take(201);
+    let requested = 0;
+    for (const status of statuses) {
+      if (status.activationAt !== settings.stockSyncStartedAt) continue;
+      if (!args.locationId && !auth.locationScope.all && !auth.locationScope.ids.has(status.locationId))
+        continue;
+      const pending = status.recalculation?.completedAt === undefined ? status.recalculation : undefined;
+      await ctx.db.patch(status._id, {
+        recalculation: {
+          from: Math.min(args.from, pending?.from ?? args.from),
+          requestedAt: now,
+        },
+      });
+      await ctx.scheduler.runAfter(0, internal.onlinePosSync.enqueueLocationSync, {
+        organizationId: auth.organizationId,
+        locationId: status.locationId,
+      });
+      requested++;
+    }
+    if (requested === 0)
+      throw new ConvexError("Lagersynkroniseringen er ikke startet for lokationen endnu");
+    await recordAudit(ctx, auth, {
+      action: "count.stockRecalculationRequested",
+      entityTable: "onlinePosIntegrations",
+      entityId: settings._id,
+      ...(args.locationId ? { locationId: args.locationId } : {}),
+      summary: `Genberegning af lagerfradrag bestilt fra ${new Intl.DateTimeFormat("da-DK", { dateStyle: "short", timeZone: await resolveTimeZone(ctx, auth.organizationId, args.locationId) }).format(args.from)} for ${requested} ${requested === 1 ? "lokation" : "lokationer"}`,
+    });
+    return requested;
+  },
+});
+
+export const getRecalculationStatus = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.array(
+      v.object({
+        id: v.id("locations"),
+        name: v.string(),
+        state: v.union(v.literal("waiting"), v.literal("running"), v.literal("idle"), v.literal("error")),
+        lastError: v.union(v.string(), v.null()),
+        recalculation: v.union(
+          v.null(),
+          v.object({
+            from: v.number(),
+            requestedAt: v.number(),
+            completedAt: v.union(v.number(), v.null()),
+          }),
+        ),
+      }),
+    ),
+  ),
+  handler: async (ctx) => {
+    const auth = await requirePermission(ctx, "count.settings");
+    if (!await isIntegrationEnabled(ctx, auth.organizationId, "onlinepos")) return null;
+    const settings = await getOnlinePosOrganizationSettings(ctx, auth.organizationId);
+    if (!settings?.enabled || !settings.stockSyncEnabled) return null;
+    const connections = await ctx.db
+      .query("onlinePosLocationIntegrations")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+      .take(201);
+    const locations = [];
+    for (const connection of connections) {
+      if (!auth.locationScope.all && !auth.locationScope.ids.has(connection.locationId)) continue;
+      const [location, status] = await Promise.all([
+        ctx.db.get("locations", connection.locationId),
+        ctx.db
+          .query("onlinePosStockSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q.eq("organizationId", auth.organizationId).eq("locationId", connection.locationId),
+          )
+          .unique(),
+      ]);
+      if (location?.organizationId !== auth.organizationId) continue;
+      const current = status?.activationAt === settings.stockSyncStartedAt ? status : null;
+      locations.push({
+        id: location._id,
+        name: location.name,
+        state: current?.state ?? ("waiting" as const),
+        lastError: current?.lastError ?? null,
+        recalculation: current?.recalculation
+          ? {
+              from: current.recalculation.from,
+              requestedAt: current.recalculation.requestedAt,
+              completedAt: current.recalculation.completedAt ?? null,
+            }
+          : null,
+      });
+    }
+    return locations.sort((a, b) => a.name.localeCompare(b.name, "da"));
   },
 });
 
