@@ -287,7 +287,7 @@ export function ShrinkageReport() {
             className="min-w-max"
           >
             {presets.map((preset) => (
-              <ToggleGroupItem key={preset.label} value={preset.label} className="min-h-11">
+              <ToggleGroupItem key={preset.label} value={preset.label} className="h-11">
                 {preset.label}
               </ToggleGroupItem>
             ))}
@@ -447,9 +447,9 @@ export function ShrinkageReport() {
                       spacing={0}
                       aria-label="Vis produkter"
                     >
-                      <ToggleGroupItem value="all" className="min-h-11">Alle</ToggleGroupItem>
-                      <ToggleGroupItem value="shortage" className="min-h-11">Svind</ToggleGroupItem>
-                      <ToggleGroupItem value="surplus" className="min-h-11">Overskud</ToggleGroupItem>
+                      <ToggleGroupItem value="all" className="h-11">Alle</ToggleGroupItem>
+                      <ToggleGroupItem value="shortage" className="h-11">Svind</ToggleGroupItem>
+                      <ToggleGroupItem value="surplus" className="h-11">Overskud</ToggleGroupItem>
                     </ToggleGroup>
                     <Field>
                       <FieldLabel htmlFor="shrinkage-sort" className="sr-only">Sortér efter</FieldLabel>
