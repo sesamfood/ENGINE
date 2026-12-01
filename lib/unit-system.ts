@@ -125,6 +125,19 @@ export function formatStockQuantity(
     : `${largest} og ${stockQuantityFormatter.format(remainder)} ${defaultUnitName}`.trim();
 }
 
+// Rescales a standard-unit amount to the largest built-in unit it fills, e.g. 2500 g -> 2.5 kg.
+export function scaleToLargerUnit(quantity: number, unitName: string) {
+  const units = [DRY_METRIC, DRY_IMPERIAL, WET_METRIC, WET_IMPERIAL].find(
+    (list) => list[0].name === unitName,
+  );
+  const unit = units
+    ?.filter((candidate) => Math.abs(quantity) >= candidate.factorToStandard)
+    .at(-1);
+  return unit
+    ? { quantity: quantity / unit.factorToStandard, unitName: unit.name }
+    : { quantity, unitName };
+}
+
 export function normalizeUnitName(name: string) {
   return name.trim().replace(/\s+/g, " ").toLocaleLowerCase("da");
 }

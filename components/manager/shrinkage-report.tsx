@@ -31,6 +31,7 @@ import { useActiveOrganization } from "@/lib/active-organization";
 import { addDays, dateKey, dateTimeFormatter, DEFAULT_TIME_ZONE, zonedStart } from "@/lib/date";
 import { downloadCsv } from "@/lib/download-csv";
 import { setManagerLocation, useManagerLocation } from "@/lib/manager-prefs";
+import { scaleToLargerUnit } from "@/lib/unit-system";
 
 const EPSILON = 1e-6;
 const MAX_RANGE_MS = 366 * 86_400_000;
@@ -41,7 +42,7 @@ const dayFormat = dateTimeFormatter("da-DK", { day: "numeric", month: "short", t
 const dateTimeFormat = dateTimeFormatter("da-DK", { dateStyle: "medium", timeStyle: "short", timeZone });
 const chartConfig = {
   shortage: { label: "Svind", color: "var(--destructive)" },
-  surplus: { label: "Overskud", color: "var(--chart-2)" },
+  surplus: { label: "Overskud", color: "var(--success)" },
 } satisfies ChartConfig;
 
 type Overview = NonNullable<ReturnType<typeof useOverview>>;
@@ -67,8 +68,9 @@ function shrinkagePercent(sales: number | null, shrinkage: number) {
   return shrinkage / (sales + shrinkage);
 }
 
-function ShrinkageValue({ value, unit }: { value: number; unit?: string }) {
-  const tone = value > EPSILON ? "text-destructive" : value < -EPSILON ? "text-chart-2" : "text-muted-foreground";
+function ShrinkageValue({ value: rawValue, unit: rawUnit = "" }: { value: number; unit?: string }) {
+  const { quantity: value, unitName: unit } = scaleToLargerUnit(rawValue, rawUnit);
+  const tone = value > EPSILON ? "text-destructive" : value < -EPSILON ? "text-success" : "text-muted-foreground";
   return (
     <span className={`font-medium tabular-nums ${tone}`}>
       {signed(value)}
