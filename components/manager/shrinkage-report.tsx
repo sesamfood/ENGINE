@@ -24,7 +24,6 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -415,17 +414,25 @@ export function ShrinkageReport() {
             </Card>
           ) : null}
 
-          <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-            <TabsList className="grid w-full grid-cols-2 sm:w-80">
-              <TabsTrigger value="products">Produkter</TabsTrigger>
-              <TabsTrigger value="counts">Counts</TabsTrigger>
-            </TabsList>
-
-            <TabsContent value="products">
-              <Card>
-                <CardHeader>
-                  <div className="grid w-full gap-3 md:grid-cols-(--grid-cols-content-actions) md:items-end">
-                    <Field>
+          <Card>
+            <CardHeader>
+              <div className="flex w-full flex-wrap items-center gap-3">
+                <ToggleGroup
+                  value={[tab]}
+                  onValueChange={(values) => {
+                    if (values[0]) setTab(values[0]);
+                  }}
+                  variant="outline"
+                  size="lg"
+                  spacing={0}
+                  aria-label="Visning"
+                >
+                  <ToggleGroupItem value="products" className="h-11">Produkter</ToggleGroupItem>
+                  <ToggleGroupItem value="counts" className="h-11">Counts</ToggleGroupItem>
+                </ToggleGroup>
+                {tab === "products" ? (
+                  <>
+                    <Field className="min-w-48 flex-1">
                       <FieldLabel htmlFor="shrinkage-search" className="sr-only">Søg</FieldLabel>
                       <InputGroup className="h-11">
                         <InputGroupAddon><SearchIcon /></InputGroupAddon>
@@ -451,7 +458,7 @@ export function ShrinkageReport() {
                       <ToggleGroupItem value="shortage" className="h-11">Svind</ToggleGroupItem>
                       <ToggleGroupItem value="surplus" className="h-11">Overskud</ToggleGroupItem>
                     </ToggleGroup>
-                    <Field>
+                    <Field className="md:w-48">
                       <FieldLabel htmlFor="shrinkage-sort" className="sr-only">Sortér efter</FieldLabel>
                       <Select
                         items={[
@@ -464,7 +471,7 @@ export function ShrinkageReport() {
                           if (value) setSort(value as Sort);
                         }}
                       >
-                        <SelectTrigger id="shrinkage-sort" className="h-11 w-full md:w-48">
+                        <SelectTrigger id="shrinkage-sort" className="h-11 w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -476,112 +483,110 @@ export function ShrinkageReport() {
                         </SelectContent>
                       </Select>
                     </Field>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {visibleProducts.length ? (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Produkt</TableHead>
-                          <TableHead className="text-right">Counts</TableHead>
-                          <TableHead className="text-right">Salgsfradrag</TableHead>
-                          <TableHead className="text-right">Mangler</TableHead>
-                          <TableHead className="text-right">Overskud</TableHead>
-                          <TableHead className="text-right">Svind</TableHead>
-                          <TableHead className="text-right">
-                            <span className="inline-flex items-center gap-1">
-                              Svind i %
-                              <HelpTooltip
-                                label="Svind i %"
-                                content="Svind i procent af forbruget. Forbrug er salgsfradraget plus svind. Registreret Waste indgår ikke."
-                              />
-                            </span>
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {visibleProducts.map((row) => (
-                          <TableRow key={row.id} className="cursor-pointer" onClick={() => setProductId(row.id)}>
-                            <TableCell>
-                              <button
-                                type="button"
-                                className="min-h-11 text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setProductId(row.id);
-                                }}
-                              >
-                                {row.name}
-                                {row.categoryName ? <span className="block text-sm font-normal text-muted-foreground">{row.categoryName}</span> : null}
-                              </button>
-                            </TableCell>
-                            <TableCell appearance="numeric" className="text-right">
-                              {row.counts}
-                              {row.deviations ? <span className="block text-xs text-muted-foreground">{row.deviations} med afvigelse</span> : null}
-                            </TableCell>
-                            <TableCell appearance="numeric" className="text-right">{format(row.sales)}</TableCell>
-                            <TableCell appearance="numeric" className="text-right">{format(row.shortage)}</TableCell>
-                            <TableCell appearance="numeric" className="text-right">{format(row.surplus)}</TableCell>
-                            <TableCell className="text-right"><ShrinkageValue value={row.shrinkage} unit={row.unitName} /></TableCell>
-                            <TableCell appearance="numeric" className="text-right">{row.percent === null ? "–" : percentFormat.format(row.percent)}</TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  ) : (
-                    <p className="py-6 text-center text-sm text-muted-foreground">Ingen produkter matcher filtrene.</p>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            <TabsContent value="counts">
-              <Card>
-                <CardContent>
+                  </>
+                ) : null}
+              </div>
+            </CardHeader>
+            {tab === "products" ? (
+              <CardContent>
+                {visibleProducts.length ? (
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Count</TableHead>
-                        <TableHead className="text-right">Produkter</TableHead>
-                        <TableHead className="text-right">Med svind</TableHead>
-                        <TableHead className="text-right">Med overskud</TableHead>
+                        <TableHead>Produkt</TableHead>
+                        <TableHead className="text-right">Counts</TableHead>
+                        <TableHead className="text-right">Salgsfradrag</TableHead>
+                        <TableHead className="text-right">Mangler</TableHead>
+                        <TableHead className="text-right">Overskud</TableHead>
+                        <TableHead className="text-right">Svind</TableHead>
+                        <TableHead className="text-right">
+                          <span className="inline-flex items-center gap-1">
+                            Svind i %
+                            <HelpTooltip
+                              label="Svind i %"
+                              content="Svind i procent af forbruget. Forbrug er salgsfradraget plus svind. Registreret Waste indgår ikke."
+                            />
+                          </span>
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {report.countRows.map((row) => (
-                        <TableRow key={row.id} className="cursor-pointer" onClick={() => setCountId(row.id)}>
+                      {visibleProducts.map((row) => (
+                        <TableRow key={row.id} className="cursor-pointer" onClick={() => setProductId(row.id)}>
                           <TableCell>
                             <button
                               type="button"
                               className="min-h-11 text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
                               onClick={(event) => {
                                 event.stopPropagation();
-                                setCountId(row.id);
+                                setProductId(row.id);
                               }}
                             >
-                              {dateTimeFormat.format(row.submittedAt)}
-                              <span className="block text-sm font-normal text-muted-foreground">
-                                {row.submittedByName ?? "Ukendt bruger"}
-                                {row.adHoc ? " · Ekstra Count" : ""}
-                              </span>
+                              {row.name}
+                              {row.categoryName ? <span className="block text-sm font-normal text-muted-foreground">{row.categoryName}</span> : null}
                             </button>
                           </TableCell>
-                          <TableCell appearance="numeric" className="text-right">{row.products}</TableCell>
-                          <TableCell className="text-right">
-                            {row.shortage ? <Badge variant="destructive">{row.shortage}</Badge> : <span className="text-muted-foreground">0</span>}
+                          <TableCell appearance="numeric" className="text-right">
+                            {row.counts}
+                            {row.deviations ? <span className="block text-xs text-muted-foreground">{row.deviations} med afvigelse</span> : null}
                           </TableCell>
-                          <TableCell className="text-right">
-                            {row.surplus ? <Badge variant="secondary">{row.surplus}</Badge> : <span className="text-muted-foreground">0</span>}
-                          </TableCell>
+                          <TableCell appearance="numeric" className="text-right">{format(row.sales)}</TableCell>
+                          <TableCell appearance="numeric" className="text-right">{format(row.shortage)}</TableCell>
+                          <TableCell appearance="numeric" className="text-right">{format(row.surplus)}</TableCell>
+                          <TableCell className="text-right"><ShrinkageValue value={row.shrinkage} unit={row.unitName} /></TableCell>
+                          <TableCell appearance="numeric" className="text-right">{row.percent === null ? "–" : percentFormat.format(row.percent)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
+                ) : (
+                  <p className="py-6 text-center text-sm text-muted-foreground">Ingen produkter matcher filtrene.</p>
+                )}
+              </CardContent>
+            ) : (
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Count</TableHead>
+                      <TableHead className="text-right">Produkter</TableHead>
+                      <TableHead className="text-right">Med svind</TableHead>
+                      <TableHead className="text-right">Med overskud</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {report.countRows.map((row) => (
+                      <TableRow key={row.id} className="cursor-pointer" onClick={() => setCountId(row.id)}>
+                        <TableCell>
+                          <button
+                            type="button"
+                            className="min-h-11 text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setCountId(row.id);
+                            }}
+                          >
+                            {dateTimeFormat.format(row.submittedAt)}
+                            <span className="block text-sm font-normal text-muted-foreground">
+                              {row.submittedByName ?? "Ukendt bruger"}
+                              {row.adHoc ? " · Ekstra Count" : ""}
+                            </span>
+                          </button>
+                        </TableCell>
+                        <TableCell appearance="numeric" className="text-right">{row.products}</TableCell>
+                        <TableCell className="text-right">
+                          {row.shortage ? <Badge variant="destructive">{row.shortage}</Badge> : <span className="text-muted-foreground">0</span>}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {row.surplus ? <Badge variant="secondary">{row.surplus}</Badge> : <span className="text-muted-foreground">0</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            )}
+          </Card>
         </>
       )}
 
