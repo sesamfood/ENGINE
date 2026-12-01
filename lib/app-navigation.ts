@@ -36,6 +36,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
   manager: [
     { href: "/manager/targets", permission: "dashboard.manageTargets" },
     { href: "/manager/staff-food", permission: "staffFood.report" },
+    { href: "/manager/shrinkage", permission: "count.shrinkage" },
   ],
   woltOrders: [{ href: "/wolt-orders", permission: "sales.viewDetail" }],
   ordering: [{ href: "/ordering", permission: "ordering.plan" }],

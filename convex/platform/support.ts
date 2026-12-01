@@ -22,6 +22,7 @@ const viewPermissions: readonly PermissionId[] = [
   "invoices.view",
   "expenses.view",
   "count.viewStock",
+  "count.shrinkage",
   "waste.report",
   "staffFood.report",
   "dashboard.view",

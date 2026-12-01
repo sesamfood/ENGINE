@@ -44,6 +44,7 @@ export function featureForPath(pathname: string): FeatureId | undefined {
     if (id === "organization" || id === "finance") continue;
     if (id === "manager") {
       if (pathname.startsWith("/manager/staff-food")) return "staffFood";
+      if (pathname.startsWith("/manager/shrinkage")) return "count";
       if (pathname === "/manager" || pathname.startsWith("/manager/")) return "dashboard";
       continue;
     }
