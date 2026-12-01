@@ -68,6 +68,8 @@ export const onlineposTables = {
       requestedAt: v.number(),
       stockDoneAt: v.optional(v.number()),
       completedAt: v.optional(v.number()),
+      // Counts whose sales deduction could not be recalculated, e.g. too much sales data.
+      skippedCounts: v.optional(v.number()),
     })),
   }).index("by_organizationId_and_locationId", ["organizationId", "locationId"]),
 

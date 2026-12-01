@@ -100,9 +100,11 @@ export async function queueStockSync(
   const activationAt = settings.stockSyncStartedAt;
   const salesRevision = sales.stockRevision ?? 0;
   const mappingRevision = settings.stockMappingRevision ?? 0;
+  // A recalculation belongs to one stock sync activation.
   const recalculation =
-    previous?.recalculation?.stockDoneAt === undefined
-      ? previous?.recalculation
+    previous?.activationAt === activationAt &&
+    previous.recalculation?.stockDoneAt === undefined
+      ? previous.recalculation
       : undefined;
   // Legacy orders need one complete scan before their missing revisions can be skipped.
   const firstRun =
@@ -158,6 +160,7 @@ export async function queueStockSync(
     lastError: error,
     unmappedQuantity: firstRun ? 0 : previous.unmappedQuantity,
     ...(firstRun ? { salesRevision: undefined } : {}),
+    ...(previous && previous.activationAt !== activationAt ? { recalculation: undefined } : {}),
   };
   if (previous) await ctx.db.patch(previous._id, value);
   else await ctx.db.insert("onlinePosStockSyncStatus", value);
@@ -581,8 +584,10 @@ export const applyPage = internalMutation({
     const complete =
       done && (args.phase === "removed" || args.afterRevision !== undefined);
     const now = Date.now();
+    // Unmapped sales keep the recalculation pending until the mappings are fixed.
     const recalculation =
       complete &&
+      unmappedQuantity === 0 &&
       args.recalculationRequestedAt !== undefined &&
       status.recalculation?.requestedAt === args.recalculationRequestedAt
         ? status.recalculation
@@ -773,6 +778,7 @@ export const retry = mutation({
 });
 
 const RECALCULATION_MAX_AGE_MS = 400 * 86_400_000;
+const MAX_RECALCULATION_LOCATIONS = 200;
 
 // Counts stay the truth: only sales after each product's latest Count change its stock.
 export const requestRecalculation = mutation({
@@ -791,19 +797,34 @@ export const requestRecalculation = mutation({
     if (!settings?.enabled || !settings.stockSyncEnabled)
       throw new ConvexError("Aktivér OnlinePOS-lagersynkronisering først");
     if (args.locationId) requireLocationAccess(auth, args.locationId);
-    const statuses = await ctx.db
-      .query("onlinePosStockSyncStatus")
+    const connections = await ctx.db
+      .query("onlinePosLocationIntegrations")
       .withIndex("by_organizationId_and_locationId", (q) =>
         args.locationId
           ? q.eq("organizationId", auth.organizationId).eq("locationId", args.locationId)
           : q.eq("organizationId", auth.organizationId),
       )
-      .take(201);
+      .take(MAX_RECALCULATION_LOCATIONS + 1);
+    if (connections.length > MAX_RECALCULATION_LOCATIONS)
+      throw new ConvexError("Der er for mange OnlinePOS-lokationer");
     let requested = 0;
-    for (const status of statuses) {
-      if (status.activationAt !== settings.stockSyncStartedAt) continue;
-      if (!args.locationId && !auth.locationScope.all && !auth.locationScope.ids.has(status.locationId))
-        continue;
+    for (const connection of connections) {
+      if (!auth.locationScope.all && !auth.locationScope.ids.has(connection.locationId)) continue;
+      const [status, sales] = await Promise.all([
+        ctx.db
+          .query("onlinePosStockSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q.eq("organizationId", auth.organizationId).eq("locationId", connection.locationId),
+          )
+          .unique(),
+        ctx.db
+          .query("onlinePosSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q.eq("organizationId", auth.organizationId).eq("locationId", connection.locationId),
+          )
+          .unique(),
+      ]);
+      if (!status || status.activationAt !== settings.stockSyncStartedAt) continue;
       const pending = status.recalculation?.completedAt === undefined ? status.recalculation : undefined;
       await ctx.db.patch(status._id, {
         recalculation: {
@@ -811,10 +832,13 @@ export const requestRecalculation = mutation({
           requestedAt: now,
         },
       });
-      await ctx.scheduler.runAfter(0, internal.onlinePosSync.enqueueLocationSync, {
-        organizationId: auth.organizationId,
-        locationId: status.locationId,
-      });
+      // Synced sales are recalculated locally; otherwise the next sales sync starts the stock run.
+      if (sales?.state === "idle") await queueStockSync(ctx, auth.organizationId, connection.locationId);
+      else
+        await ctx.scheduler.runAfter(0, internal.onlinePosSync.enqueueLocationSync, {
+          organizationId: auth.organizationId,
+          locationId: connection.locationId,
+        });
       requested++;
     }
     if (requested === 0)
@@ -846,6 +870,7 @@ export const getRecalculationStatus = query({
             from: v.number(),
             requestedAt: v.number(),
             completedAt: v.union(v.number(), v.null()),
+            skippedCounts: v.number(),
           }),
         ),
       }),
@@ -859,11 +884,13 @@ export const getRecalculationStatus = query({
     const connections = await ctx.db
       .query("onlinePosLocationIntegrations")
       .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
-      .take(201);
+      .take(MAX_RECALCULATION_LOCATIONS + 1);
+    if (connections.length > MAX_RECALCULATION_LOCATIONS)
+      throw new ConvexError("Der er for mange OnlinePOS-lokationer");
     const locations = [];
     for (const connection of connections) {
       if (!auth.locationScope.all && !auth.locationScope.ids.has(connection.locationId)) continue;
-      const [location, status] = await Promise.all([
+      const [location, status, sales] = await Promise.all([
         ctx.db.get("locations", connection.locationId),
         ctx.db
           .query("onlinePosStockSyncStatus")
@@ -871,19 +898,32 @@ export const getRecalculationStatus = query({
             q.eq("organizationId", auth.organizationId).eq("locationId", connection.locationId),
           )
           .unique(),
+        ctx.db
+          .query("onlinePosSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q.eq("organizationId", auth.organizationId).eq("locationId", connection.locationId),
+          )
+          .unique(),
       ]);
       if (location?.organizationId !== auth.organizationId) continue;
       const current = status?.activationAt === settings.stockSyncStartedAt ? status : null;
+      const recalculation = current?.recalculation;
+      // A failed sales sync blocks a pending recalculation, so show its error too.
+      const salesError =
+        recalculation && recalculation.completedAt === undefined && sales?.state === "error"
+          ? (sales.lastError ?? "Salgssynkroniseringen fra OnlinePOS mislykkedes")
+          : null;
       locations.push({
         id: location._id,
         name: location.name,
-        state: current?.state ?? ("waiting" as const),
-        lastError: current?.lastError ?? null,
-        recalculation: current?.recalculation
+        state: salesError ? ("error" as const) : (current?.state ?? ("waiting" as const)),
+        lastError: current?.state === "error" ? (current.lastError ?? null) : salesError,
+        recalculation: recalculation
           ? {
-              from: current.recalculation.from,
-              requestedAt: current.recalculation.requestedAt,
-              completedAt: current.recalculation.completedAt ?? null,
+              from: recalculation.from,
+              requestedAt: recalculation.requestedAt,
+              completedAt: recalculation.completedAt ?? null,
+              skippedCounts: recalculation.skippedCounts ?? 0,
             }
           : null,
       });

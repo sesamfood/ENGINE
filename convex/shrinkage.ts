@@ -2,10 +2,11 @@ import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { requireLocationAccess, requirePermission } from "./lib/auth";
-import { normalizeStock } from "./lib/stock";
+import { normalizeStock, toDefaultUnit } from "./lib/stock";
 
 const MAX_COUNTS = 200;
-const MAX_ROWS = 10_000;
+// Convex arrays hold at most 8,192 values.
+const MAX_ROWS = 8_000;
 const MAX_RANGE_MS = 366 * 86_400_000;
 
 // Svind is the stock before a Count minus the counted quantity. Rows only exist for
@@ -60,7 +61,31 @@ export const getOverview = query({
     let truncated = counts.length > MAX_COUNTS;
     const includedCounts = [];
     const rows = [];
-    const products = new Map<Id<"products">, { name: string; unitName: string }>();
+    const products = new Map<Id<"products">, Promise<{ id: Id<"products">; name: string; unitName: string; categoryName: string; unitId: Id<"units"> | null }>>();
+    const categories = new Map<Id<"categories">, Promise<string>>();
+    const factors = new Map<string, Promise<number | null>>();
+    const loadProduct = (id: Id<"products">, snapshot: { name: string; unitName: string }) => {
+      if (!products.has(id))
+        products.set(id, (async () => {
+          const product = await ctx.db.get("products", id);
+          if (product?.organizationId !== auth.organizationId) return { id, ...snapshot, categoryName: "", unitId: null };
+          if (!categories.has(product.categoryId))
+            categories.set(product.categoryId, ctx.db.get("categories", product.categoryId).then((category) =>
+              category?.organizationId === auth.organizationId ? category.name : ""));
+          const [unit, categoryName] = await Promise.all([
+            ctx.db.get("units", product.defaultUnitId),
+            categories.get(product.categoryId)!,
+          ]);
+          return {
+            id,
+            name: product.name,
+            unitName: unit?.organizationId === auth.organizationId ? unit.name : snapshot.unitName,
+            categoryName,
+            unitId: product.defaultUnitId,
+          };
+        })());
+      return products.get(id)!;
+    };
     for (const count of counts.slice(0, MAX_COUNTS)) {
       if (count.status !== "submitted" || count.submittedAt === undefined) continue;
       const items = await ctx.db
@@ -69,6 +94,8 @@ export const getOverview = query({
           q.eq("organizationId", auth.organizationId).eq("countId", count._id),
         )
         .take(MAX_ROWS - rows.length + 1);
+      // A location's first Count has nothing to compare against.
+      if (items.length === 0) continue;
       if (rows.length + items.length > MAX_ROWS) {
         truncated = true;
         break;
@@ -80,40 +107,34 @@ export const getOverview = query({
         adHoc: count.adHoc === true,
       });
       for (const item of items) {
+        const product = await loadProduct(item.productId, { name: item.productName, unitName: item.defaultUnitName });
+        // Rows saved before a default unit change are shown in the current unit.
+        let factor: number | null = 1;
+        if (product.unitId && item.defaultUnitId && item.defaultUnitId !== product.unitId) {
+          const key = `${item.productId}:${item.defaultUnitId}`;
+          if (!factors.has(key))
+            factors.set(key, toDefaultUnit(ctx, auth.organizationId, item.productId, item.defaultUnitId, 1));
+          factor = await factors.get(key)!;
+        }
+        if (factor === null) continue;
         // Stock before the Count already had the applied sales deducted.
         const sales = item.onlinePosStockAccounting ? (item.onlinePosAppliedSalesQuantity ?? 0) : null;
         rows.push({
           countId: count._id,
           productId: item.productId,
           sinceAt: item.expectedSinceAt,
-          stockBefore: normalizeStock(item.expectedQuantity - (sales ?? 0)),
-          sales,
-          counted: item.countedQuantity,
+          stockBefore: normalizeStock((item.expectedQuantity - (sales ?? 0)) * factor),
+          sales: sales === null ? null : normalizeStock(sales * factor),
+          counted: normalizeStock(item.countedQuantity * factor),
         });
-        // Counts are read newest first, so the first name seen is the current one.
-        if (!products.has(item.productId))
-          products.set(item.productId, { name: item.productName, unitName: item.defaultUnitName });
       }
     }
-    const categories = new Map<Id<"categories">, string>();
-    const productRows = [];
-    for (const [id, snapshot] of products) {
-      const product = await ctx.db.get("products", id);
-      let categoryName = "";
-      if (product?.organizationId === auth.organizationId) {
-        if (!categories.has(product.categoryId)) {
-          const category = await ctx.db.get("categories", product.categoryId);
-          categories.set(product.categoryId, category?.organizationId === auth.organizationId ? category.name : "");
-        }
-        categoryName = categories.get(product.categoryId) ?? "";
-      }
-      productRows.push({
-        id,
-        name: product?.organizationId === auth.organizationId ? product.name : snapshot.name,
-        unitName: snapshot.unitName,
-        categoryName,
-      });
-    }
+    const productRows = (await Promise.all(products.values())).map((product) => ({
+      id: product.id,
+      name: product.name,
+      unitName: product.unitName,
+      categoryName: product.categoryName,
+    }));
     return { counts: includedCounts, rows, products: productRows, truncated };
   },
 });

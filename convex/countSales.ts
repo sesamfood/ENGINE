@@ -293,6 +293,12 @@ async function loadOnlinePos(
 
   if (report.rows.some(row => row.onlinePosStockAccounting)) {
     const resolve = createSalesStockResolver(ctx, report.organizationId, catalogMaster?._id);
+    const factors = new Map<string, Promise<number | null>>();
+    const toReportUnit = (productId: Id<"products">, unitId: Id<"units">, quantity: number) => {
+      const key = `${productId}:${unitId}`;
+      if (!factors.has(key)) factors.set(key, toDefaultUnit(ctx, report.organizationId, productId, unitId, 1));
+      return factors.get(key)!.then((factor) => factor === null ? null : normalizeStock(quantity * factor));
+    };
     let unmappedSalesQuantity = 0;
     for (const orderId of new Set(lines.filter(line => line.source === "onlinePos").map(line => line.orderId))) {
       const order = await ctx.db.get("salesOrders", orderId);
@@ -310,8 +316,8 @@ async function loadOnlinePos(
       for (const entry of result.entries) {
         const row = rowByProduct.get(entry.productId);
         if (!row || entry.occurredAt < row.expectedSinceAt || entry.occurredAt >= report.submittedAt) continue;
-        const quantity = await toDefaultUnit(ctx, report.organizationId, entry.productId, entry.unitId, entry.quantity);
-        const reportUnitFactor = row.defaultUnitId ? await toDefaultUnit(ctx, report.organizationId, entry.productId, row.defaultUnitId, 1) : 1;
+        const quantity = await toReportUnit(entry.productId, entry.unitId, entry.quantity);
+        const reportUnitFactor = row.defaultUnitId ? await toReportUnit(entry.productId, row.defaultUnitId, 1) : 1;
         if (quantity === null || !reportUnitFactor) throw new ConvexError("En lagerenhed mangler sin omregning i Count-rapporten");
         addQuantity(salesByProduct, entry.productId, quantity / reportUnitFactor);
       }
@@ -336,8 +342,8 @@ async function loadOnlinePos(
         (refund.voidedAt === undefined || refund.voidedAt > report.submittedAt);
       const adjustment = Number(refund.status === "active") - Number(includedAtCount);
       if (adjustment === 0) continue;
-      const quantity = await toDefaultUnit(ctx, report.organizationId, refund.productId, refund.defaultUnitId, refund.defaultQuantity);
-      const factor = row.defaultUnitId ? await toDefaultUnit(ctx, report.organizationId, refund.productId, row.defaultUnitId, 1) : 1;
+      const quantity = await toReportUnit(refund.productId, refund.defaultUnitId, refund.defaultQuantity);
+      const factor = row.defaultUnitId ? await toReportUnit(refund.productId, row.defaultUnitId, 1) : 1;
       if (quantity === null || !factor) throw new ConvexError("En Waste-enhed mangler sin omregning i Count-rapporten");
       addQuantity(salesByProduct, refund.productId, adjustment * quantity / factor);
     }
@@ -880,20 +886,22 @@ export const buildCountWasteReportData = internalQuery({
 // Recomputes the sales deduction stored on one Count's reconciliation rows. Counted quantities stay untouched.
 export const refreshCountSales = internalMutation({
   args: { organizationId: v.string(), countId: v.id("counts") },
-  returns: v.null(),
+  // True when the Count has a sales deduction that could not be recalculated.
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const count = await ctx.db.get("counts", args.countId);
     if (!count || count.organizationId !== args.organizationId || count.status !== "submitted" || !count.submittedAt)
-      return null;
+      return false;
     const rows = await ctx.db
       .query("countReconciliationItems")
       .withIndex("by_organizationId_and_countId", (q) =>
         q.eq("organizationId", args.organizationId).eq("countId", count._id),
       )
       .take(5_001);
-    if (rows.length > 5_000 || !rows.some((row) => row.onlinePosStockAccounting)) return null;
+    if (!rows.some((row) => row.onlinePosStockAccounting)) return false;
+    if (rows.length > 5_000) return true;
     const location = await ctx.db.get("locations", count.locationId);
-    if (location?.organizationId !== args.organizationId) return null;
+    if (location?.organizationId !== args.organizationId) return false;
     const report: ReportContext = {
       organizationId: args.organizationId,
       locationId: count.locationId,
@@ -903,14 +911,14 @@ export const refreshCountSales = internalMutation({
     };
     const from = Math.min(...rows.map((row) => row.expectedSinceAt));
     const sales = await loadOnlinePos(ctx, report, from, count.submittedAt);
-    if (!sales.health.usable) return null;
+    if (!sales.health.usable) return true;
     for (const row of rows) {
       if (!row.onlinePosStockAccounting) continue;
       const quantity = normalizeStock(sales.salesByProduct.get(row.productId) ?? 0);
       if (quantity !== row.onlinePosAppliedSalesQuantity)
         await ctx.db.patch("countReconciliationItems", row._id, { onlinePosAppliedSalesQuantity: quantity });
     }
-    return null;
+    return false;
   },
 });
 
@@ -940,23 +948,29 @@ export const refreshRecalculatedCounts = internalMutation({
           .gte("submittedAt", args.from),
       )
       .paginate({ numItems: 1, cursor: args.cursor });
+    let skipped = 0;
     for (const count of page.page) {
       try {
-        await ctx.runMutation(
+        const result: boolean = await ctx.runMutation(
           internal.countSales.refreshCountSales,
           { organizationId: args.organizationId, countId: count._id },
           { transactionLimits: SALES_BUDGET },
         );
+        if (result) skipped++;
       } catch {
         // A Count with too much sales data keeps its previous deduction.
+        skipped++;
       }
     }
-    if (page.isDone) {
+    if (skipped || page.isDone)
       await ctx.db.patch(status._id, {
-        recalculation: { ...status.recalculation, completedAt: Date.now() },
+        recalculation: {
+          ...status.recalculation,
+          skippedCounts: (status.recalculation.skippedCounts ?? 0) + skipped,
+          ...(page.isDone ? { completedAt: Date.now() } : {}),
+        },
       });
-      return null;
-    }
+    if (page.isDone) return null;
     await ctx.scheduler.runAfter(0, internal.countSales.refreshRecalculatedCounts, {
       ...args,
       cursor: page.continueCursor,

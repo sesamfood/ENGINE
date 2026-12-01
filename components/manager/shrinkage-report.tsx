@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
-import { useLocationAccess, usePermission } from "@/components/app-shell";
+import { useAccess, useLocationAccess, usePermission } from "@/components/app-shell";
 import { DatePicker } from "@/components/date-picker";
 import { LocationField } from "@/components/location-field";
 import { ManagerNavigation } from "@/components/manager/manager-navigation";
@@ -79,23 +79,21 @@ function ShrinkageValue({ value, unit }: { value: number; unit?: string }) {
 }
 
 function summarize(lines: Line[]) {
-  const sales = lines.some((line) => line.sales !== null)
-    ? lines.reduce((sum, line) => sum + (line.sales ?? 0), 0)
-    : null;
-  const shrinkage = lines.reduce((sum, line) => sum + line.shrinkage, 0);
+  // Lines without a sales deduction include sold goods, so the percentage only uses lines with one.
+  const withSales = lines.filter((line) => line.sales !== null);
+  const sales = withSales.length ? withSales.reduce((sum, line) => sum + line.sales!, 0) : null;
   return {
-    stockBefore: lines.reduce((sum, line) => sum + line.stockBefore, 0),
     sales,
-    counted: lines.reduce((sum, line) => sum + line.counted, 0),
-    shrinkage,
+    shrinkage: lines.reduce((sum, line) => sum + line.shrinkage, 0),
     shortage: lines.reduce((sum, line) => sum + Math.max(0, line.shrinkage), 0),
     surplus: lines.reduce((sum, line) => sum + Math.max(0, -line.shrinkage), 0),
-    percent: shrinkagePercent(sales, shrinkage),
+    percent: shrinkagePercent(sales, withSales.reduce((sum, line) => sum + line.shrinkage, 0)),
   };
 }
 
 export function ShrinkageReport() {
   const { locations, isLocked, lockedId, lockedName } = useLocationAccess();
+  const access = useAccess();
   const canView = usePermission("count.shrinkage");
   const organizationId = useActiveOrganization().data?.id;
   const managerLocation = useManagerLocation(organizationId);
@@ -168,7 +166,11 @@ export function ShrinkageReport() {
       counts,
       productRows,
       countRows,
-      hasSales: lines.some((line) => line.sales !== null),
+      salesCoverage: lines.every((line) => line.sales !== null)
+        ? ("all" as const)
+        : lines.some((line) => line.sales !== null)
+          ? ("partial" as const)
+          : ("none" as const),
       chart: countRows.toReversed().map((count) => ({
         label: dayFormat.format(count.submittedAt),
         shortage: count.shortage,
@@ -241,12 +243,18 @@ export function ShrinkageReport() {
     </div>
   );
 
-  if (!canView) {
+  if (access && !canView) {
     return (
-      <Alert variant="destructive">
-        <AlertTitle>Ingen adgang</AlertTitle>
-        <AlertDescription>Du har ikke adgang til at se svind.</AlertDescription>
-      </Alert>
+      <section className="mx-auto flex w-full max-w-(--container-page) flex-col gap-6 pb-20">
+        <AppPageHeader>
+          <PageTitle>Svind</PageTitle>
+        </AppPageHeader>
+        <Alert variant="destructive">
+          <AlertTitle>Ingen adgang</AlertTitle>
+          <AlertDescription>Du har ikke adgang til at se svind.</AlertDescription>
+        </Alert>
+        <ManagerNavigation />
+      </section>
     );
   }
 
@@ -294,7 +302,7 @@ export function ShrinkageReport() {
             <FieldLabel htmlFor="shrinkage-to">Til</FieldLabel>
             <DatePicker id="shrinkage-to" value={to} aria-invalid={!rangeValid} onValueChange={setTo} />
           </Field>
-          <Button size="lg" variant="outline" disabled={!report?.lines.length} onClick={exportCsv}>
+          <Button variant="outline" disabled={!report?.lines.length} onClick={exportCsv}>
             <DownloadIcon data-icon="inline-start" />
             Eksportér CSV
           </Button>
@@ -342,11 +350,19 @@ export function ShrinkageReport() {
               <AlertDescription>Oversigten viser kun de seneste Counts. Vælg en kortere periode for at se alle.</AlertDescription>
             </Alert>
           ) : null}
-          {!report.hasSales ? (
+          {report.salesCoverage === "none" ? (
             <Alert>
               <AlertTitle>Salg er ikke trukket fra lageret</AlertTitle>
               <AlertDescription>
                 Lokationen bruger ikke lagersynkronisering, så forskellen omfatter også solgte varer.
+              </AlertDescription>
+            </Alert>
+          ) : report.salesCoverage === "partial" ? (
+            <Alert>
+              <AlertTitle>Nogle Counts er uden salgsfradrag</AlertTitle>
+              <AlertDescription>
+                Nogle Counts i perioden er fra før lagersynkroniseringen. Deres svind omfatter også solgte varer og
+                indgår ikke i svind i %.
               </AlertDescription>
             </Alert>
           ) : null}
@@ -474,9 +490,9 @@ export function ShrinkageReport() {
                         <TableRow>
                           <TableHead>Produkt</TableHead>
                           <TableHead className="text-right">Counts</TableHead>
-                          <TableHead className="text-right">Lager før Count</TableHead>
                           <TableHead className="text-right">Salgsfradrag</TableHead>
-                          <TableHead className="text-right">Optalt</TableHead>
+                          <TableHead className="text-right">Mangler</TableHead>
+                          <TableHead className="text-right">Overskud</TableHead>
                           <TableHead className="text-right">Svind</TableHead>
                           <TableHead className="text-right">
                             <span className="inline-flex items-center gap-1">
@@ -509,9 +525,9 @@ export function ShrinkageReport() {
                               {row.counts}
                               {row.deviations ? <span className="block text-xs text-muted-foreground">{row.deviations} med afvigelse</span> : null}
                             </TableCell>
-                            <TableCell appearance="numeric" className="text-right">{format(row.stockBefore)}</TableCell>
                             <TableCell appearance="numeric" className="text-right">{format(row.sales)}</TableCell>
-                            <TableCell appearance="numeric" className="text-right">{format(row.counted)}</TableCell>
+                            <TableCell appearance="numeric" className="text-right">{format(row.shortage)}</TableCell>
+                            <TableCell appearance="numeric" className="text-right">{format(row.surplus)}</TableCell>
                             <TableCell className="text-right"><ShrinkageValue value={row.shrinkage} unit={row.unitName} /></TableCell>
                             <TableCell appearance="numeric" className="text-right">{row.percent === null ? "–" : percentFormat.format(row.percent)}</TableCell>
                           </TableRow>

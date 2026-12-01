@@ -137,7 +137,7 @@ export function StockRecalculation() {
                   onValueChange={setFrom}
                 />
               </Field>
-              <Button type="button" size="lg" disabled={!fromValid} onClick={() => setConfirming(true)}>
+              <Button type="button" disabled={!fromValid} onClick={() => setConfirming(true)}>
                 <RefreshCwIcon data-icon="inline-start" />
                 Genberegn
               </Button>
@@ -148,7 +148,8 @@ export function StockRecalculation() {
             <ul className="flex flex-col divide-y rounded-lg border">
               {locations.map((item) => {
                 const recalculation = item.recalculation;
-                const running = recalculation !== null && recalculation.completedAt === null;
+                const failed = item.state === "error";
+                const running = !failed && recalculation !== null && recalculation.completedAt === null;
                 return (
                   <li key={item.id} className="flex flex-col gap-1 p-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
@@ -156,11 +157,17 @@ export function StockRecalculation() {
                       <p className="text-sm text-muted-foreground">
                         {recalculation === null
                           ? "Ikke genberegnet"
-                          : running
+                          : recalculation.completedAt === null
                             ? `Genberegner fra ${dateFormatter.format(recalculation.from)}`
-                            : `Genberegnet fra ${dateFormatter.format(recalculation.from)} · ${dateTimeFormat.format(recalculation.completedAt!)}`}
+                            : `Genberegnet fra ${dateFormatter.format(recalculation.from)} · ${dateTimeFormat.format(recalculation.completedAt)}`}
                       </p>
-                      {item.state === "error" && item.lastError ? (
+                      {recalculation?.skippedCounts ? (
+                        <p className="text-sm text-destructive">
+                          Svind kunne ikke genberegnes for {recalculation.skippedCounts}{" "}
+                          {recalculation.skippedCounts === 1 ? "Count" : "Counts"}, fordi salgsdata manglede eller var for store.
+                        </p>
+                      ) : null}
+                      {failed && item.lastError ? (
                         <p className="text-sm text-destructive">{item.lastError}</p>
                       ) : null}
                     </div>
@@ -169,7 +176,7 @@ export function StockRecalculation() {
                         <Spinner data-icon="inline-start" />
                         I gang
                       </Badge>
-                    ) : item.state === "error" ? (
+                    ) : failed ? (
                       <Badge variant="destructive">Fejl</Badge>
                     ) : null}
                   </li>
