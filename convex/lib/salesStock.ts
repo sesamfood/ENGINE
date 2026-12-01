@@ -6,6 +6,7 @@ import {
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { menuGroups, menuOnlinePosProductIds } from "./menuGroups";
 import { createProductStockResolver } from "./productStock";
 import { salesOrderExternalId } from "./salesRollup";
 import { toDefaultUnit } from "./stock";
@@ -18,8 +19,14 @@ export type StockSale = Pick<
 >;
 type SaleLine = Pick<
   Doc<"salesLines">,
-  "externalId" | "externalProductId" | "quantity" | "occurredAt"
+  "externalId" | "externalProductId" | "quantity" | "occurredAt" | "revenue"
 >;
+
+// OnlinePOS line ids end with the line number, which keeps the till's order.
+function lineNumber(line: SaleLine) {
+  const value = Number(line.externalId.slice(line.externalId.lastIndexOf(":") + 1));
+  return Number.isFinite(value) ? value : 0;
+}
 
 export function stockSalesFingerprint(lines: SaleLine[]) {
   return JSON.stringify(
@@ -63,7 +70,7 @@ export function createSalesStockResolver(
     Doc<"productIngredientAdditions">[]
   >();
   const mapped = new Map<string, Id<"products"> | null>();
-  const menus = new Map<string, Doc<"onlinePosMenus"> | null>();
+  let menusLoaded: Promise<Map<string, Doc<"onlinePosMenus">>> | undefined;
   let fullCatalogLoaded = false;
   let integration: ReturnType<typeof getOnlinePosMaster> | undefined;
   let modifierDefaults:
@@ -117,6 +124,27 @@ export function createSalesStockResolver(
     };
   }
 
+  // At most 100 menus, and extra POS ids have no index, so load them all once.
+  async function loadMenus(settings: Doc<"onlinePosIntegrations"> | null) {
+    const rows = await ctx.db
+      .query("onlinePosMenus")
+      .withIndex("by_organizationId_and_integrationId", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("integrationId", onlinePosCatalogId(settings)),
+      )
+      .take(101);
+    if (rows.length > 100)
+      throw new ConvexError(
+        "Der er for mange OnlinePOS-koblinger til lagersynkronisering",
+      );
+    const result = new Map<string, Doc<"onlinePosMenus">>();
+    for (const menu of rows)
+      for (const id of menuOnlinePosProductIds(menu))
+        if (!result.has(String(id))) result.set(String(id), menu);
+    return result;
+  }
+
   async function loadCatalog(externalId: string) {
     const settings = await (integration ??= getOnlinePosMaster(ctx, organizationId, integrationId));
     if (mapped.has(externalId)) return;
@@ -126,73 +154,48 @@ export function createSalesStockResolver(
       String(onlinePosProductId) !== externalId
     ) {
       mapped.set(externalId, null);
-      menus.set(externalId, null);
       return;
     }
-    const [mappings, menu] = await Promise.all([
-      ctx.db
-        .query("onlinePosProductMappings")
-        .withIndex(
-          "by_organizationId_and_integrationId_and_onlinePosProductId",
-          (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("integrationId", onlinePosCatalogId(settings))
-              .eq("onlinePosProductId", onlinePosProductId),
-        )
-        .take(2),
-      ctx.db
-        .query("onlinePosMenus")
-        .withIndex(
-          "by_organizationId_and_integrationId_and_onlinePosProductId",
-          (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("integrationId", onlinePosCatalogId(settings))
-              .eq("onlinePosProductId", onlinePosProductId),
-        )
-        .first(),
-    ]);
+    const mappings = await ctx.db
+      .query("onlinePosProductMappings")
+      .withIndex(
+        "by_organizationId_and_integrationId_and_onlinePosProductId",
+        (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("integrationId", onlinePosCatalogId(settings))
+            .eq("onlinePosProductId", onlinePosProductId),
+      )
+      .take(2);
     if (mappings.length > 1)
       throw new ConvexError("Et OnlinePOS-produkt er koblet til flere produkter");
     mapped.set(externalId, mappings[0]?.productId ?? null);
-    menus.set(externalId, menu);
   }
 
   return async (
     lines: SaleLine[],
   ): Promise<{ entries: StockSale[]; unmappedQuantity: number }> => {
     const settings = await (integration ??= getOnlinePosMaster(ctx, organizationId, integrationId));
+    const menus = await (menusLoaded ??= loadMenus(settings));
     if (!fullCatalogLoaded) {
       const missingIds = [
         ...new Set(lines.map((line) => line.externalProductId)),
       ].filter((id) => !mapped.has(id));
-      // Large batches use two bounded scans to stay within the index-read limit.
+      // Large batches use one bounded scan to stay within the index-read limit.
       if (mapped.size + missingIds.length > 100) {
-        const [allMappings, allMenus] = await Promise.all([
-          ctx.db
-            .query("onlinePosProductMappings")
-            .withIndex("by_organizationId_and_integrationId", (q) =>
-              q
-                .eq("organizationId", organizationId)
-                .eq("integrationId", onlinePosCatalogId(settings)),
-            )
-            .take(501),
-          ctx.db
-            .query("onlinePosMenus")
-            .withIndex("by_organizationId_and_integrationId", (q) =>
-              q
-                .eq("organizationId", organizationId)
-                .eq("integrationId", onlinePosCatalogId(settings)),
-            )
-            .take(101),
-        ]);
-        if (allMappings.length > 500 || allMenus.length > 100)
+        const allMappings = await ctx.db
+          .query("onlinePosProductMappings")
+          .withIndex("by_organizationId_and_integrationId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("integrationId", onlinePosCatalogId(settings)),
+          )
+          .take(501);
+        if (allMappings.length > 500)
           throw new ConvexError(
             "Der er for mange OnlinePOS-koblinger til lagersynkronisering",
           );
         mapped.clear();
-        menus.clear();
         for (const row of allMappings) {
           const id = String(row.onlinePosProductId);
           if (mapped.has(id))
@@ -201,21 +204,41 @@ export function createSalesStockResolver(
             );
           mapped.set(id, row.productId);
         }
-        for (const menu of allMenus) {
-          const id = String(menu.onlinePosProductId);
-          if (!menus.has(id)) menus.set(id, menu);
-        }
         fullCatalogLoaded = true;
       } else {
         await Promise.all(missingIds.map(loadCatalog));
       }
     }
-    const soldIds = new Set(
-      lines.flatMap((line) => {
+    // A menu's items follow it as 0 kr lines. A group with one product and no
+    // such line, like the bowl in a bowl menu, is sold by the menu line itself.
+    const implied = new Map<string, Array<{ productId: Id<"products">; quantity: number }>>();
+    const ordered = [...lines].sort((a, b) => lineNumber(a) - lineNumber(b));
+    for (const [index, line] of ordered.entries()) {
+      const menu = menus.get(line.externalProductId);
+      if (!menu) continue;
+      const menuProductIds = new Set(menu.products.map((row) => row.productId));
+      const followed = new Set<Id<"products">>();
+      for (const next of ordered.slice(index + 1)) {
+        if (menus.has(next.externalProductId)) break;
+        const id = mapped.get(next.externalProductId);
+        if (!id) continue; // Tilvalg, fravalg and unlinked lines.
+        if (next.revenue !== 0 || !menuProductIds.has(id)) break;
+        followed.add(id);
+      }
+      const items = menuGroups(menu).flatMap((group) =>
+        group.productIds.length === 1 && !followed.has(group.productIds[0])
+          ? [{ productId: group.productIds[0], quantity: group.quantity }]
+          : [],
+      );
+      if (items.length > 0) implied.set(line.externalId, items);
+    }
+    const soldIds = new Set([
+      ...lines.flatMap((line) => {
         const id = mapped.get(line.externalProductId);
         return id && !menus.get(line.externalProductId) ? [id] : [];
       }),
-    );
+      ...[...implied.values()].flat().map((item) => item.productId),
+    ]);
     const modifiers = new Map<
       string,
       Array<{
@@ -324,11 +347,31 @@ export function createSalesStockResolver(
     }
     const entries: StockSale[] = [];
     let unmappedQuantity = 0;
+    function addEntries(
+      line: SaleLine,
+      values: Awaited<ReturnType<typeof expand>>,
+    ) {
+      for (const value of values)
+        entries.push({
+          ...value,
+          isRefund: line.quantity < 0,
+          externalId: line.externalId,
+          occurredAt: line.occurredAt,
+        });
+      if (entries.length > 1_000)
+        throw new ConvexError("Salgsordren giver for mange lagerlinjer");
+    }
     for (const line of lines) {
       const menu = menus.get(line.externalProductId);
       if (menu) {
-        if (!menu.products.some((row) => soldIds.has(row.productId)))
+        const items = implied.get(line.externalId) ?? [];
+        if (
+          items.length === 0 &&
+          !menu.products.some((row) => soldIds.has(row.productId))
+        )
           unmappedQuantity += Math.abs(line.quantity);
+        for (const item of items)
+          addEntries(line, await expand(item.productId, item.quantity * line.quantity));
         continue;
       }
       const rules = modifiers.get(line.externalProductId);
@@ -359,15 +402,7 @@ export function createSalesStockResolver(
         }
         values = await expand(id, line.quantity);
       }
-      for (const value of values)
-        entries.push({
-          ...value,
-          isRefund: line.quantity < 0,
-          externalId: line.externalId,
-          occurredAt: line.occurredAt,
-        });
-      if (entries.length > 1_000)
-        throw new ConvexError("Salgsordren giver for mange lagerlinjer");
+      addEntries(line, values);
     }
     return { entries, unmappedQuantity };
   };

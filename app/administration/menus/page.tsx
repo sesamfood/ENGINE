@@ -1,5 +1,10 @@
+import { Suspense } from "react";
 import { OnlinePosMenuManager } from "@/integrations/onlinepos/client";
 
 export default function AdministrationMenusPage() {
-  return <OnlinePosMenuManager />;
+  return (
+    <Suspense fallback={null}>
+      <OnlinePosMenuManager />
+    </Suspense>
+  );
 }
