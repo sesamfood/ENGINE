@@ -5,8 +5,8 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronRightIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -486,6 +486,7 @@ function UnmappedRow({
   );
   const linkMenu = useMutation(api.onlinePosMenus.linkSoldProduct);
   const router = useRouter();
+  const pathname = usePathname();
   const setProductMapping = useAction(api.onlinePos.setProductMapping);
   const setModifierMapping = useAction(api.onlinePos.setModifierMapping);
   const setIgnored = useMutation(
@@ -550,6 +551,7 @@ function UnmappedRow({
       master: item.integrationId,
       onlinePosProductId: String(item.onlinePosProductId),
       name: item.name,
+      returnTo: `${pathname}?${OPEN_UNLINKED_SALES}=1`,
     });
     router.push(`/administration/menus?${params}`);
   }
@@ -706,8 +708,19 @@ function UnmappedRow({
   );
 }
 
+// Reopens the dialog when returning from a quick-created menu.
+const OPEN_UNLINKED_SALES = "unlinkedSales";
+
 function UnmappedSalesAlert({ since }: { since: number }) {
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [open, setOpen] = useState(
+    () => searchParams.get(OPEN_UNLINKED_SALES) === "1",
+  );
+  useEffect(() => {
+    if (searchParams.get(OPEN_UNLINKED_SALES) === "1") router.replace(pathname);
+  }, [pathname, router, searchParams]);
   const data = useQuery(api.integrations.onlinepos.salesAlerts.getUnmappedSales, {
     since,
   });
@@ -1053,7 +1066,11 @@ export function OnlinePosSalesAlerts() {
   if (!enabled || (!canIntegrations && !canCatalog)) return null;
   return (
     <div className="flex flex-col gap-3 empty:hidden">
-      {canIntegrations ? <UnmappedSalesAlert since={since} /> : null}
+      {canIntegrations ? (
+        <Suspense fallback={null}>
+          <UnmappedSalesAlert since={since} />
+        </Suspense>
+      ) : null}
       {canCatalog ? <MissingIngredientsAlert since={since} /> : null}
       {canCatalog ? <UncoupledModifiersAlert since={since} /> : null}
     </div>

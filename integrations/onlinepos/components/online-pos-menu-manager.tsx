@@ -181,7 +181,11 @@ function MenuCard({
   );
 }
 
-type MenuPrefill = { onlinePosProductId: string; name: string };
+type MenuPrefill = {
+  onlinePosProductId: string;
+  name: string;
+  returnTo: string | null;
+};
 
 function MasterMenuManager({
   integrationId,
@@ -213,6 +217,9 @@ function MasterMenuManager({
   );
   const saveMenu = useAction(api.onlinePosMenus.save);
   const removeMenu = useMutation(api.onlinePosMenus.remove);
+  const linkSoldProduct = useMutation(api.onlinePosMenus.linkSoldProduct);
+  // The URL is cleared on open, so keep where the quick create came from.
+  const [quickCreate] = useState(prefill);
   const unlinkOnlinePosProduct = useMutation(
     api.onlinePosMenus.unlinkOnlinePosProduct,
   );
@@ -340,10 +347,16 @@ function MasterMenuManager({
     }
   }
 
-  function closeEditor() {
-    if (isSaving) return;
+  function finishEditor() {
     setEditor(null);
     setFormError("");
+    if (editor?.kind === "create" && quickCreate?.returnTo)
+      router.push(quickCreate.returnTo);
+  }
+
+  function closeEditor() {
+    if (isSaving) return;
+    finishEditor();
   }
 
   function updateGroup(id: string, changes: Partial<MenuGroupDraft>) {
@@ -427,7 +440,7 @@ function MasterMenuManager({
     setIsSaving(true);
     setFormError("");
     try {
-      await saveMenu({
+      const menuId = await saveMenu({
         integrationId,
         menuId: editor?.kind === "edit" ? editor.menu.id : null,
         name,
@@ -437,7 +450,19 @@ function MasterMenuManager({
       toast.success(
         editor?.kind === "edit" ? "Menuen er opdateret" : "Menuen er oprettet",
       );
-      setEditor(null);
+      // The sold product the quick create started from stays linked, even if
+      // another OnlinePOS product was chosen for the menu.
+      const soldId = quickCreate ? Number(quickCreate.onlinePosProductId) : null;
+      if (editor?.kind === "create" && soldId !== null && soldId !== menuProductId) {
+        await linkSoldProduct({ integrationId, menuId, onlinePosProductId: soldId })
+          .then(() => toast.success(`${quickCreate?.name} er koblet til menuen`))
+          .catch((error) =>
+            toast.error(
+              getUserErrorMessage(error, "Salgsproduktet kunne ikke kobles til menuen"),
+            ),
+          );
+      }
+      finishEditor();
     } catch (error) {
       setFormError(
         getUserErrorMessage(error, "Menuen kunne ikke gemmes. Prøv igen."),
@@ -1101,8 +1126,14 @@ export function OnlinePosMenuManager() {
   const settings = useQuery(api.onlinePos.getSettings, canManage ? {} : "skip");
   const searchParams = useSearchParams();
   const prefillProductId = searchParams.get("onlinePosProductId");
+  const returnTo = searchParams.get("returnTo");
   const prefill = prefillProductId
-    ? { onlinePosProductId: prefillProductId, name: searchParams.get("name") ?? "" }
+    ? {
+        onlinePosProductId: prefillProductId,
+        name: searchParams.get("name") ?? "",
+        // Only same-site paths.
+        returnTo: returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : null,
+      }
     : null;
   const [selectedId, setSelectedId] =
     useState<Id<"onlinePosIntegrations"> | null>(
