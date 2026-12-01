@@ -11,6 +11,15 @@ export const menuGroupInputValidator = menuGroupValidator.extend({
   productIds: v.array(v.id("products")),
 });
 
+export function menuOnlinePosProductIds(
+  menu: Pick<Doc<"onlinePosMenus">, "onlinePosProductId" | "extraOnlinePosProducts">,
+) {
+  return [
+    menu.onlinePosProductId,
+    ...(menu.extraOnlinePosProducts ?? []).map((row) => row.onlinePosProductId),
+  ];
+}
+
 export function menuGroups(
   menu: Pick<Doc<"onlinePosMenus">, "groups" | "products">,
 ) {

@@ -24,7 +24,7 @@ import { rateLimiter } from "./lib/rateLimits";
 import { resolveTimeZone } from "./lib/timeZone";
 import { addDays, zonedStart } from "../lib/date";
 import schema from "./schema";
-import { menuGroups } from "./lib/menuGroups";
+import { menuGroups, menuOnlinePosProductIds } from "./lib/menuGroups";
 
 export const inspectStoredSales = query({
   args: { date: v.string() },
@@ -191,7 +191,9 @@ function groupMenuLines(
   maxLines: number,
 ) {
   const menuByProductId = new Map(
-    menus.map((menu) => [String(menu.onlinePosProductId), menu]),
+    menus.flatMap((menu) =>
+      menuOnlinePosProductIds(menu).map((id) => [String(id), menu] as const),
+    ),
   );
   const productIdByOnlinePosProductId = new Map(
     mappings.map((mapping) => [

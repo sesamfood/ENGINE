@@ -15,6 +15,7 @@ import {
   requireCatalogManager,
   requireIntegrationManager,
 } from "../../lib/auth";
+import { menuGroups, menuOnlinePosProductIds } from "../../lib/menuGroups";
 import { getProductCategoryIds } from "../../lib/productCategories";
 import {
   invalidateSalesStockMappings,
@@ -146,9 +147,12 @@ async function recordModifierPairs(
         owner = [productId];
         continue;
       }
-      // A menu's items follow as their own lines and own its modifiers.
+      // A menu's items follow as their own lines and own its modifiers. Until
+      // one does, they belong to the products the menu line itself sells.
       if (menu) {
-        owner = [];
+        owner = menuGroups(menu).flatMap((group) =>
+          group.productIds.length === 1 ? group.productIds : [],
+        );
         continue;
       }
       for (const productId of owner) {
@@ -243,7 +247,11 @@ async function loadCatalog(
     products: new Map(
       mappings.map((row) => [row.onlinePosProductId, row.productId]),
     ),
-    menus: new Map(menus.map((menu) => [menu.onlinePosProductId, menu])),
+    menus: new Map(
+      menus.flatMap((menu) =>
+        menuOnlinePosProductIds(menu).map((id) => [id, menu] as const),
+      ),
+    ),
   };
 }
 
