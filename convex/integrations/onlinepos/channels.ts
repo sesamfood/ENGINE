@@ -100,6 +100,13 @@ export const setOnlinePaymentTypes = mutation({
     await ctx.db.patch(settings._id, {
       onlinePaymentTypes: paymentTypes,
       updatedAt: Date.now(),
+      // Online orders can use other ingredient rows, so stock must be recalculated.
+      stockMappingRevision:
+        (settings.stockMappingRevision ?? 0) +
+        Number(
+          [...paymentTypes].sort().join("\n") !==
+            [...(settings.onlinePaymentTypes ?? [])].sort().join("\n"),
+        ),
     });
     await recordAudit(ctx, auth, {
       action: "integration.onlinePaymentTypesChanged",

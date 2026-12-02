@@ -171,6 +171,7 @@ const productDetailValidator = v.object({
       unitName: v.string(),
       removable: v.boolean(),
       packaging: v.boolean(),
+      salesChannel: v.union(v.literal("all"), v.literal("online"), v.literal("store")),
     }),
   ),
   recipeYield: v.union(
@@ -239,6 +240,7 @@ const ingredientInputValidator = v.object({
   unitId: v.id("units"),
   removable: v.optional(v.boolean()),
   packaging: v.optional(v.boolean()),
+  salesChannel: v.optional(v.union(v.literal("all"), v.literal("online"), v.literal("store"))),
 });
 
 const recipeYieldInputValidator = v.optional(
@@ -334,6 +336,7 @@ type IngredientInput = {
   unitId: Id<"units">;
   removable?: boolean;
   packaging?: boolean;
+  salesChannel?: "all" | "online" | "store";
 };
 
 type RecipeYieldInput = { quantity: number; unit: UnitReference } | null;
@@ -978,7 +981,9 @@ async function replaceProductIngredients(
         (current.removable ?? false) !==
           (row.removable ?? current.removable ?? false) ||
         (current.packaging ?? false) !==
-          (row.packaging ?? current.packaging ?? false)
+          (row.packaging ?? current.packaging ?? false) ||
+        (current.salesChannel ?? "all") !==
+          (row.salesChannel ?? current.salesChannel ?? "all")
       );
     });
 
@@ -988,6 +993,7 @@ async function replaceProductIngredients(
   for (const row of ingredients) {
     const current = existingIngredientsByProductId.get(row.productId);
     const removable = row.removable ?? current?.removable ?? false;
+    const salesChannel = row.salesChannel ?? current?.salesChannel ?? "all";
     const keepOnlinePosRemovalMapping =
       removable &&
       current?.removable === true &&
@@ -1002,6 +1008,7 @@ async function replaceProductIngredients(
       unitId: row.unitId,
       removable,
       packaging: row.packaging ?? current?.packaging ?? false,
+      ...(salesChannel === "all" ? {} : { salesChannel }),
       onlinePosRemovalMappings:
         removable && current?.removable
           ? current.onlinePosRemovalMappings
@@ -1865,6 +1872,7 @@ export const getProduct = query({
               unitName: unit.name,
               removable: row.removable ?? false,
               packaging: row.packaging ?? false,
+              salesChannel: row.salesChannel ?? ("all" as const),
             }
           : null;
       }),

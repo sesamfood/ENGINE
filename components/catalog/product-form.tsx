@@ -140,7 +140,17 @@ type UnitRow = {
   standard: StandardUnit | null;
 };
 
-type IngredientRow = IngredientDraft & { removable: boolean };
+type SalesChannel = "all" | "online" | "store";
+type IngredientRow = IngredientDraft & {
+  removable: boolean;
+  salesChannel: SalesChannel;
+};
+
+const salesChannelItems: Array<{ value: SalesChannel; label: string }> = [
+  { value: "all", label: "Alle ordrer" },
+  { value: "online", label: "Kun online" },
+  { value: "store", label: "Ikke online" },
+];
 
 // An addable ingredient without an amount uses the shared standard amount.
 function usesStandardAmount(row: IngredientDraft) {
@@ -689,6 +699,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
         quantity: ingredient.quantity.toString(),
         unitId: ingredient.unitId,
         removable: ingredient.removable,
+        salesChannel: ingredient.salesChannel,
         onlinePosProductId:
           ingredientRemovalSettings?.mappings.find(
             (mapping) => mapping.ingredientProductId === ingredient.productId,
@@ -1139,6 +1150,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
         quantity: "",
         unitId: null,
         removable: false,
+        salesChannel: "all",
         onlinePosProductId: null,
       },
     ]);
@@ -1283,6 +1295,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
         ...row,
         removable: false,
         packaging: true,
+        salesChannel: undefined,
       })),
     ].flatMap((row) =>
       row.productId !== null && row.unitId !== null
@@ -1293,6 +1306,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
               unitId: row.unitId,
               removable: row.removable,
               packaging: row.packaging,
+              salesChannel: row.salesChannel,
             },
           ]
         : [],
@@ -2217,6 +2231,54 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                                 />
                               </Field>
                             ) : null}
+                            <Field
+                              orientation="horizontal"
+                              appearance="outline"
+                              className="min-h-11 items-center justify-between md:col-span-full"
+                            >
+                              <div className="flex items-center gap-1">
+                                <FieldLabel htmlFor={`${row.key}-sales-channel`}>
+                                  Bruges ved
+                                </FieldLabel>
+                                <HelpTooltip
+                                  label="Bruges ved"
+                                  content="Vælg om ingrediensen kun bruges på onlineordrer, fx fra Wolt, eller kun på andre ordrer. Onlineordrer er salg med en betalingstype, der er markeret som online i OnlinePOS-integrationen."
+                                />
+                              </div>
+                              <Select
+                                items={salesChannelItems}
+                                value={row.salesChannel}
+                                onValueChange={(salesChannel) => {
+                                  if (salesChannel)
+                                    setIngredientRows((current) =>
+                                      current.map((item) =>
+                                        item.key === row.key
+                                          ? { ...item, salesChannel }
+                                          : item,
+                                      ),
+                                    );
+                                }}
+                              >
+                                <SelectTrigger
+                                  id={`${row.key}-sales-channel`}
+                                  className="h-9! w-36"
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectGroup>
+                                    {salesChannelItems.map((item) => (
+                                      <SelectItem
+                                        key={item.value}
+                                        value={item.value}
+                                      >
+                                        {item.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                            </Field>
                             {showIntegrationGuidance ? (
                               <FieldDescription className="md:col-span-full">
                                 {ingredientRemovalSettings.connected
