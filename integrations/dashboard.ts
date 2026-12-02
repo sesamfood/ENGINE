@@ -2,6 +2,7 @@ import type { FeatureId } from "../lib/features";
 import { dashboardDatasets } from "../lib/dashboard/datasets";
 import { metricRegistry, type MetricSource } from "../lib/dashboard/registry";
 import type { CustomMetricSpec, SalesSource, WidgetInstance } from "../lib/dashboard/types";
+import { paymentTypeLabel } from "../lib/payment-types";
 
 export type IntegrationState = { workfeed: boolean; onlinepos: boolean; economic: boolean; wolt: boolean } | undefined;
 
@@ -28,11 +29,21 @@ export function customMetricAvailable(spec: CustomMetricSpec, integrations: Inte
     && customMetricFeaturesAvailable(spec, disabledFeatures);
 }
 
-export function salesSourceOptions(integrations: IntegrationState): Array<{ value: SalesSource; label: string }> {
+export function salesSourceOptions(
+  integrations: IntegrationState,
+  onlinePaymentTypes: readonly string[] = [],
+): Array<{ value: SalesSource; label: string }> {
   return [
     { value: "onlinePos", label: integrations?.onlinepos ? "OnlinePOS" : "Salgsdata" },
     ...(integrations?.onlinepos
-      ? [{ value: "onlinePosStore" as const, label: "OnlinePOS i butik" }, { value: "onlinePosOnline" as const, label: "OnlinePOS online" }]
+      ? [
+          { value: "onlinePosStore" as const, label: "OnlinePOS i butik" },
+          { value: "onlinePosOnline" as const, label: "OnlinePOS online" },
+          ...onlinePaymentTypes.map((paymentType) => ({
+            value: `onlinePos:${paymentType}` as const,
+            label: `OnlinePOS ${paymentTypeLabel(paymentType)}`,
+          })),
+        ]
       : []),
     ...(integrations?.wolt ? [{ value: "wolt" as const, label: "Wolt" }, { value: "combined" as const, label: "Kombineret" }] : []),
   ];

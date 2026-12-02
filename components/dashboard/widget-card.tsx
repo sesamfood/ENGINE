@@ -2,6 +2,8 @@
 
 import { useIntegrations } from "@/integrations/use-integrations";
 import { salesSourceOptions } from "@/integrations/dashboard";
+import { useQuery } from "convex-helpers/react/cache/hooks";
+import { api } from "@/convex/_generated/api";
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import {
@@ -264,7 +266,11 @@ export function WidgetCard({
     ? metricRegistry[widget.metric.id]
     : undefined;
   const integrations = useIntegrations();
-  const sources = salesSourceOptions(integrations);
+  const onlinePaymentTypes = useQuery(
+    api.dashboard.listOnlinePaymentTypes,
+    onSalesSourceChange && integrations?.onlinepos ? {} : "skip",
+  );
+  const sources = salesSourceOptions(integrations, onlinePaymentTypes);
   const financial = definition?.source === "monthlyReport";
   const financialRange = widget.range ? { preset: widget.range } : range;
   const availableRangeOptions = financial

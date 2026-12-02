@@ -96,15 +96,12 @@ export const comparisonPeriodLabels: Record<ComparisonPeriod, string> = {
   previousPeriod: "Forrige periode",
 };
 export const salesSources = ["onlinePos", "onlinePosStore", "onlinePosOnline", "wolt", "combined"] as const;
-export type SalesSource = (typeof salesSources)[number];
+// "onlinePos:<payment type>" limits OnlinePOS sales to one payment type.
+export type SalesSource = (typeof salesSources)[number] | `onlinePos:${string}`;
 
-export const salesSourceLabels: Record<SalesSource, string> = {
-  onlinePos: "OnlinePOS",
-  onlinePosStore: "OnlinePOS i butik",
-  onlinePosOnline: "OnlinePOS online",
-  wolt: "Wolt",
-  combined: "OnlinePOS + Wolt",
-};
+export function salesSourcePaymentType(source: SalesSource) {
+  return source.startsWith("onlinePos:") ? source.slice("onlinePos:".length) : null;
+}
 
 export type CustomMetricDatasetId =
   | "waste"

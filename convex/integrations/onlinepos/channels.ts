@@ -4,6 +4,7 @@ import { internalMutation, mutation, query } from "../../_generated/server";
 import {
   requireAllLocationAccess,
   requireIntegrationManager,
+  requireOrganization,
 } from "../../lib/auth";
 import { recordAudit } from "../../lib/audit";
 import { backfillDailyPaymentTypes } from "../../lib/salesRollup";
@@ -19,6 +20,7 @@ export const getSalesChannels = query({
   returns: v.object({
     canManage: v.boolean(),
     onlinePaymentTypes: v.array(v.string()),
+    recipePaymentTypes: v.array(v.string()),
     missingDayCount: v.number(),
     paymentTypes: v.array(
       v.object({ paymentType: v.string(), orderCount: v.number() }),
@@ -73,6 +75,7 @@ export const getSalesChannels = query({
     return {
       canManage,
       onlinePaymentTypes,
+      recipePaymentTypes: settings?.recipePaymentTypes ?? onlinePaymentTypes,
       missingDayCount,
       paymentTypes: [...counts]
         .map(([paymentType, orderCount]) => ({ paymentType, orderCount }))
@@ -97,15 +100,21 @@ export const setOnlinePaymentTypes = mutation({
     if (paymentTypes.length > MAX_PAYMENT_TYPES) {
       throw new ConvexError("Vælg færre betalingstyper");
     }
+    const recipePaymentTypes = settings.recipePaymentTypes?.filter((type) =>
+      paymentTypes.includes(type),
+    );
     await ctx.db.patch(settings._id, {
       onlinePaymentTypes: paymentTypes,
+      recipePaymentTypes,
       updatedAt: Date.now(),
       // Online orders can use other ingredient rows, so stock must be recalculated.
       stockMappingRevision:
         (settings.stockMappingRevision ?? 0) +
         Number(
-          [...paymentTypes].sort().join("\n") !==
-            [...(settings.onlinePaymentTypes ?? [])].sort().join("\n"),
+          !samePaymentTypes(
+            recipePaymentTypes ?? paymentTypes,
+            settings.recipePaymentTypes ?? settings.onlinePaymentTypes ?? [],
+          ),
         ),
     });
     await recordAudit(ctx, auth, {
@@ -115,6 +124,63 @@ export const setOnlinePaymentTypes = mutation({
       summary: paymentTypes.length
         ? `OnlinePOS-betalingstyper for online salg: ${paymentTypes.join(", ")}`
         : "Ingen OnlinePOS-betalingstyper markeret som online salg",
+    });
+    return null;
+  },
+});
+
+function samePaymentTypes(a: string[], b: string[]) {
+  return [...a].sort().join("\n") === [...b].sort().join("\n");
+}
+
+// Names the online payment types that ingredient rows can be limited to.
+export const getRecipePaymentTypes = query({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => {
+    const auth = await requireOrganization(ctx);
+    if (!(await isIntegrationEnabled(ctx, auth.organizationId, "onlinepos"))) {
+      return [];
+    }
+    const settings = await getOnlinePosOrganizationSettings(
+      ctx,
+      auth.organizationId,
+    );
+    return settings?.recipePaymentTypes ?? settings?.onlinePaymentTypes ?? [];
+  },
+});
+
+export const setRecipePaymentTypes = mutation({
+  args: { paymentTypes: v.array(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireIntegrationManager(ctx);
+    await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
+    requireAllLocationAccess(auth);
+    const settings = await getOnlinePosOrganizationSettings(
+      ctx,
+      auth.organizationId,
+    );
+    if (!settings) throw new ConvexError("Forbind OnlinePOS først");
+    const online = settings.onlinePaymentTypes ?? [];
+    const paymentTypes = [...new Set(args.paymentTypes)];
+    if (paymentTypes.some((type) => !online.includes(type))) {
+      throw new ConvexError("Markér betalingstypen som online først");
+    }
+    const current = settings.recipePaymentTypes ?? online;
+    if (samePaymentTypes(paymentTypes, current)) return null;
+    await ctx.db.patch(settings._id, {
+      recipePaymentTypes: paymentTypes,
+      updatedAt: Date.now(),
+      stockMappingRevision: (settings.stockMappingRevision ?? 0) + 1,
+    });
+    await recordAudit(ctx, auth, {
+      action: "integration.recipePaymentTypesChanged",
+      entityTable: "onlinePosIntegrations",
+      entityId: settings._id,
+      summary: paymentTypes.length
+        ? `OnlinePOS-betalingstyper med egne ingredienser: ${paymentTypes.join(", ")}`
+        : "Ingen OnlinePOS-betalingstyper har egne ingredienser",
     });
     return null;
   },
