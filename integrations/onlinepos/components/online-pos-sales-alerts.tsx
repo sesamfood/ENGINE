@@ -480,9 +480,9 @@ function UnmappedRow({
   const modifiers = useQuery(api.onlinePos.getModifierMappings, {
     integrationId: item.integrationId,
   });
-  const menuData = useQuery(
-    api.onlinePosMenus.list,
-    kind === "menu" ? { integrationId: item.integrationId } : "skip",
+  const menus = useQuery(
+    api.onlinePosMenus.listLinkable,
+    kind === "menu" ? {} : "skip",
   );
   const linkMenu = useMutation(api.onlinePosMenus.linkSoldProduct);
   const router = useRouter();
@@ -499,7 +499,7 @@ function UnmappedRow({
     searchName: string;
   }> => {
     if (kind === "menu")
-      return (menuData?.menus ?? []).map((menu) => ({
+      return (menus ?? []).map((menu) => ({
         value: menu.id,
         label: menu.name,
         searchName: menu.name,
@@ -522,7 +522,7 @@ function UnmappedRow({
         : product.name,
       searchName: product.name,
     }));
-  }, [kind, menuData, modifiers, options]);
+  }, [kind, menus, modifiers, options]);
 
   const suggestions = useMemo(
     () => suggestByName(comboboxOptions, item.name),
@@ -530,7 +530,7 @@ function UnmappedRow({
   );
 
   async function connectMenu(menuId: Id<"onlinePosMenus">) {
-    const name = menuData?.menus.find((menu) => menu.id === menuId)?.name;
+    const name = menus?.find((menu) => menu.id === menuId)?.name;
     setSaving(true);
     try {
       await linkMenu({
@@ -651,7 +651,7 @@ function UnmappedRow({
       </ToggleGroup>
       {options === undefined ||
       modifiers === undefined ||
-      (kind === "menu" && menuData === undefined) ? (
+      (kind === "menu" && menus === undefined) ? (
         <Skeleton className="h-11 w-full" />
       ) : (
         <CreatableCombobox

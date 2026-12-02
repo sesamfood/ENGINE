@@ -15,7 +15,11 @@ import {
   requireCatalogManager,
   requireIntegrationManager,
 } from "../../lib/auth";
-import { menuGroups, menuOnlinePosProductIds } from "../../lib/menuGroups";
+import {
+  loadCatalogMenus,
+  menuGroups,
+  menuOnlinePosProductIds,
+} from "../../lib/menuGroups";
 import { getProductCategoryIds } from "../../lib/productCategories";
 import {
   invalidateSalesStockMappings,
@@ -236,12 +240,7 @@ async function loadCatalog(
         q.eq("organizationId", organizationId).eq("integrationId", catalogId),
       )
       .take(501),
-    ctx.db
-      .query("onlinePosMenus")
-      .withIndex("by_organizationId_and_integrationId", (q) =>
-        q.eq("organizationId", organizationId).eq("integrationId", catalogId),
-      )
-      .take(101),
+    loadCatalogMenus(ctx, organizationId, catalogId),
   ]);
   return {
     products: new Map(
@@ -249,7 +248,9 @@ async function loadCatalog(
     ),
     menus: new Map(
       menus.flatMap((menu) =>
-        menuOnlinePosProductIds(menu).map((id) => [id, menu] as const),
+        menuOnlinePosProductIds(menu, catalogId).map(
+          (id) => [id, menu] as const,
+        ),
       ),
     ),
   };

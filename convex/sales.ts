@@ -24,7 +24,11 @@ import { rateLimiter } from "./lib/rateLimits";
 import { resolveTimeZone } from "./lib/timeZone";
 import { addDays, zonedStart } from "../lib/date";
 import schema from "./schema";
-import { menuGroups, menuOnlinePosProductIds } from "./lib/menuGroups";
+import {
+  loadCatalogMenus,
+  menuGroups,
+  menuOnlinePosProductIds,
+} from "./lib/menuGroups";
 
 export const inspectStoredSales = query({
   args: { date: v.string() },
@@ -56,7 +60,6 @@ const MAX_SALES_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
 // Matches staffFood/waste paginated exports; caps client page size.
 const MAX_LIST_ORDERS_PAGE = 100;
 const MAX_ORDER_LINES = 500;
-const MAX_ONLINE_POS_MENUS = 100;
 const MAX_ONLINE_POS_PRODUCT_MAPPINGS = 500;
 
 // Money fields (revenue) are integer minor units (øre), same as storage. Callers divide by 100.
@@ -187,12 +190,15 @@ function mapOrderLine(line: Doc<"salesLines">) {
 function groupMenuLines(
   lines: Doc<"salesLines">[],
   menus: Doc<"onlinePosMenus">[],
+  catalogId: Id<"onlinePosIntegrations"> | undefined,
   mappings: Doc<"onlinePosProductMappings">[],
   maxLines: number,
 ) {
   const menuByProductId = new Map(
     menus.flatMap((menu) =>
-      menuOnlinePosProductIds(menu).map((id) => [String(id), menu] as const),
+      menuOnlinePosProductIds(menu, catalogId).map(
+        (id) => [String(id), menu] as const,
+      ),
     ),
   );
   const productIdByOnlinePosProductId = new Map(
@@ -583,14 +589,7 @@ export const getOrder = query({
         )
         .order("asc")
         .take(MAX_ORDER_LINES + 1),
-      ctx.db
-        .query("onlinePosMenus")
-        .withIndex("by_organizationId_and_integrationId", (q) =>
-          q
-            .eq("organizationId", auth.organizationId)
-            .eq("integrationId", onlinePosCatalogId(master)),
-        )
-        .take(MAX_ONLINE_POS_MENUS + 1),
+      loadCatalogMenus(ctx, auth.organizationId, onlinePosCatalogId(master)),
       ctx.db
         .query("onlinePosProductMappings")
         .withIndex("by_organizationId_and_integrationId", (q) =>
@@ -602,9 +601,6 @@ export const getOrder = query({
     ]);
     if (!location || location.organizationId !== auth.organizationId) {
       return null;
-    }
-    if (menus.length > MAX_ONLINE_POS_MENUS) {
-      throw new ConvexError("Der er for mange OnlinePOS-menuer");
     }
     if (mappings.length > MAX_ONLINE_POS_PRODUCT_MAPPINGS) {
       throw new ConvexError("Der er for mange produktkoblinger");
@@ -626,7 +622,13 @@ export const getOrder = query({
       ),
       updatedAt: order.updatedAt,
       linesTruncated: lines.length > MAX_ORDER_LINES,
-      lines: groupMenuLines(lines, menus, mappings, MAX_ORDER_LINES),
+      lines: groupMenuLines(
+        lines,
+        menus,
+        onlinePosCatalogId(master),
+        mappings,
+        MAX_ORDER_LINES,
+      ),
     };
   },
 });

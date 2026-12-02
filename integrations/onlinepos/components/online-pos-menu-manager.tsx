@@ -325,6 +325,7 @@ function MasterMenuManager({
       await unlinkOnlinePosProduct({
         menuId: menu.id,
         onlinePosProductId: extra.onlinePosProductId,
+        integrationId: extra.integrationId,
       });
       setEditor((current) =>
         current?.kind === "edit" && current.menu.id === menu.id
@@ -333,7 +334,7 @@ function MasterMenuManager({
               menu: {
                 ...current.menu,
                 extraOnlinePosProducts: current.menu.extraOnlinePosProducts.filter(
-                  (row) => row.onlinePosProductId !== extra.onlinePosProductId,
+                  (row) => row !== extra,
                 ),
               },
             }
@@ -519,7 +520,10 @@ function MasterMenuManager({
   const currentMenuId = editor?.kind === "edit" ? editor.menu.id : null;
   const menuPosIds = (menu: OnlinePosMenu) => [
     menu.onlinePosProductId,
-    ...menu.extraOnlinePosProducts.map((extra) => extra.onlinePosProductId),
+    // Links from other masters use another catalog's POS ids.
+    ...menu.extraOnlinePosProducts.flatMap((extra) =>
+      extra.integrationId ? [] : [extra.onlinePosProductId],
+    ),
   ];
   const configuredMenuProductIds = new Set(
     menuData.menus.filter((menu) => menu.id !== currentMenuId).flatMap(menuPosIds),
@@ -866,7 +870,7 @@ function MasterMenuManager({
                 <ul className="flex flex-col divide-y rounded-lg border">
                   {editor.menu.extraOnlinePosProducts.map((extra) => (
                     <li
-                      key={extra.onlinePosProductId}
+                      key={`${extra.integrationId ?? ""}:${extra.onlinePosProductId}`}
                       className="flex min-h-11 items-center justify-between gap-2 py-1 pr-1 pl-3"
                     >
                       <span className="min-w-0 text-sm break-words">

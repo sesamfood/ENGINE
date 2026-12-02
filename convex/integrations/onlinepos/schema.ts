@@ -166,8 +166,15 @@ export const onlineposTables = {
     name: v.string(),
     onlinePosProductName: v.optional(v.string()),
     // More POS products sold as this menu, e.g. the koncern id beside a local id.
+    // integrationId names another master's catalog; absent means the menu's own.
     extraOnlinePosProducts: v.optional(
-      v.array(v.object({ onlinePosProductId: v.number(), name: v.string() })),
+      v.array(
+        v.object({
+          onlinePosProductId: v.number(),
+          name: v.string(),
+          integrationId: v.optional(v.id("onlinePosIntegrations")),
+        }),
+      ),
     ),
     groupName: v.string(),
     groups: v.optional(v.array(menuGroupValidator)),

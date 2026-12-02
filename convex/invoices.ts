@@ -34,7 +34,12 @@ import {
 } from "./lib/storageOwnership";
 import { listScopedLocationOptions } from "./locations";
 import { resolveLocationCurrency } from "./lib/masterData";
-import { menuGroupInputValidator, menuGroups } from "./lib/menuGroups";
+import {
+  loadCatalogMenus,
+  menuGroupInputValidator,
+  menuGroups,
+  menuOnlinePosProductIds,
+} from "./lib/menuGroups";
 
 const MAX_ITEMS = 100;
 const MAX_PRODUCT_UNITS = 100;
@@ -109,15 +114,11 @@ export const listMenus = query({
       organizationId,
       args.locationId,
     );
-    const menus = await ctx.db
-      .query("onlinePosMenus")
-      .withIndex("by_organizationId_and_integrationId", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("integrationId", onlinePosCatalogId(master)),
-      )
-      .take(101);
-    if (menus.length > 100) throw new ConvexError("Der er for mange menuer");
+    const menus = await loadCatalogMenus(
+      ctx,
+      organizationId,
+      onlinePosCatalogId(master),
+    );
     return menus
       .map((menu) => ({
         id: menu._id,
@@ -419,7 +420,8 @@ export const create = mutation({
         item.menuId &&
         (!menu ||
           menu.organizationId !== organizationId ||
-          menu.integrationId !== onlinePosCatalogId(master) ||
+          menuOnlinePosProductIds(menu, onlinePosCatalogId(master)).length ===
+            0 ||
           !menu.products.some((entry) => entry.productId === product._id))
       ) {
         throw new ConvexError("Produktet findes ikke i den valgte menu");
