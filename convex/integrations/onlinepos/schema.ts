@@ -1,6 +1,6 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
-import { menuGroupValidator } from "../../lib/menuGroups";
+import { menuGroupValidator, menuLinkValidator } from "../../lib/menuGroups";
 
 export const onlineposTables = {
   onlinePosIntegrations: defineTable({
@@ -161,22 +161,9 @@ export const onlineposTables = {
 
   onlinePosMenus: defineTable({
     organizationId: v.string(),
-    integrationId: v.optional(v.id("onlinePosIntegrations")),
-    onlinePosProductId: v.number(),
     name: v.string(),
-    onlinePosProductName: v.optional(v.string()),
-    // More POS products sold as this menu, e.g. the koncern id beside a local id.
-    // integrationId names another master's catalog; absent means the menu's own.
-    extraOnlinePosProducts: v.optional(
-      v.array(
-        v.object({
-          onlinePosProductId: v.number(),
-          name: v.string(),
-          integrationId: v.optional(v.id("onlinePosIntegrations")),
-        }),
-      ),
-    ),
-    groupName: v.string(),
+    // Company-wide: POS products from any master can sell the menu.
+    onlinePosProducts: v.optional(v.array(menuLinkValidator)),
     groups: v.optional(v.array(menuGroupValidator)),
     products: v.array(
       v.object({
@@ -187,21 +174,21 @@ export const onlineposTables = {
       }),
     ),
     updatedAt: v.number(),
-  })
-    .index("by_organizationId", ["organizationId"])
-    .index("by_organizationId_and_integrationId", [
-      "organizationId",
-      "integrationId",
-    ])
-    .index("by_organizationId_and_integrationId_and_onlinePosProductId", [
-      "organizationId",
-      "integrationId",
-      "onlinePosProductId",
-    ])
-    .index("by_organizationId_and_onlinePosProductId", [
-      "organizationId",
-      "onlinePosProductId",
-    ]),
+    // Legacy owner shape, folded into onlinePosProducts by migrateMenuLinks.
+    integrationId: v.optional(v.id("onlinePosIntegrations")),
+    onlinePosProductId: v.optional(v.number()),
+    onlinePosProductName: v.optional(v.string()),
+    extraOnlinePosProducts: v.optional(
+      v.array(
+        v.object({
+          onlinePosProductId: v.number(),
+          name: v.string(),
+          integrationId: v.optional(v.id("onlinePosIntegrations")),
+        }),
+      ),
+    ),
+    groupName: v.optional(v.string()),
+  }).index("by_organizationId", ["organizationId"]),
 
   onlinePosSyncStatus: defineTable({
     organizationId: v.string(),

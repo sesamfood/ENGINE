@@ -1,6 +1,11 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../../_generated/server";
+import {
+  loadOrganizationMenus,
+  menuLinks,
+  menuLinksPatch,
+} from "../../../lib/menuGroups";
 
 type ReadCtx = QueryCtx | MutationCtx;
 export const MAX_MASTER_CONNECTIONS = 20;
@@ -71,12 +76,7 @@ export async function scopeLegacyOnlinePosCatalog(
         q.eq("organizationId", organizationId).eq("integrationId", undefined),
       )
       .take(501),
-    ctx.db
-      .query("onlinePosMenus")
-      .withIndex("by_organizationId_and_integrationId", (q) =>
-        q.eq("organizationId", organizationId).eq("integrationId", undefined),
-      )
-      .take(101),
+    loadOrganizationMenus(ctx, organizationId),
     ctx.db
       .query("onlinePosLocationIntegrations")
       .withIndex("by_organizationId", (q) =>
@@ -84,11 +84,24 @@ export async function scopeLegacyOnlinePosCatalog(
       )
       .take(201),
   ]);
-  if (mappings.length > 500 || menus.length > 100 || connections.length > 200) {
+  if (mappings.length > 500 || connections.length > 200) {
     throw new ConvexError("Der er for mange OnlinePOS-koblinger");
   }
-  for (const row of [...mappings, ...menus])
+  for (const row of mappings)
     await ctx.db.patch(row._id, { integrationId: master._id });
+  for (const menu of menus) {
+    const links = menuLinks(menu);
+    if (links.some((link) => link.integrationId === undefined))
+      await ctx.db.patch(
+        menu._id,
+        menuLinksPatch(
+          links.map((link) => ({
+            ...link,
+            integrationId: link.integrationId ?? master._id,
+          })),
+        ),
+      );
+  }
   for (const row of connections) {
     if (row.masterIntegrationId === undefined)
       await ctx.db.patch(row._id, { masterIntegrationId: master._id });

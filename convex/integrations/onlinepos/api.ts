@@ -37,6 +37,11 @@ import { requestMappableProducts } from "./salesAlerts";
 import { getProductCategoryIds } from "../../lib/productCategories";
 import { recordAudit } from "../../lib/audit";
 import {
+  loadOrganizationMenus,
+  menuLinks,
+  menuLinksPatch,
+} from "../../lib/menuGroups";
+import {
   invalidateSalesStockMappings,
   MAX_MODIFIER_DEFAULTS,
 } from "../../lib/salesStock";
@@ -44,7 +49,6 @@ import {
 const MAX_LOCATIONS = 200;
 const MAX_PRODUCTS = 500;
 const MAX_PRODUCT_INGREDIENTS = 200;
-const MAX_MENUS = 100;
 // A product can be sold under several POS products, e.g. a takeaway variant.
 const MAX_MAPPINGS_PER_PRODUCT = 20;
 
@@ -675,14 +679,7 @@ export const disconnect = mutation({
             .eq("integrationId", settings._id),
         )
         .take(MAX_PRODUCTS + 1),
-      ctx.db
-        .query("onlinePosMenus")
-        .withIndex("by_organizationId_and_integrationId", (q) =>
-          q
-            .eq("organizationId", organizationId)
-            .eq("integrationId", settings._id),
-        )
-        .take(MAX_MENUS + 1),
+      loadOrganizationMenus(ctx, organizationId),
       ctx.db
         .query("onlinePosLocationIntegrations")
         .withIndex("by_organizationId", (q) =>
@@ -698,7 +695,6 @@ export const disconnect = mutation({
     ]);
     if (
       mappings.length > MAX_PRODUCTS ||
-      menus.length > MAX_MENUS ||
       connections.length > MAX_LOCATIONS
     )
       throw new ConvexError("Der er for mange OnlinePOS-koblinger");
@@ -711,7 +707,14 @@ export const disconnect = mutation({
         "Vælg en anden masterforbindelse for lokationerne, eller fjern deres forbindelse først",
       );
     }
-    for (const row of [...mappings, ...menus]) await ctx.db.delete(row._id);
+    for (const row of mappings) await ctx.db.delete(row._id);
+    // Menus are company-wide; only this master's POS links go.
+    for (const menu of menus) {
+      const links = menuLinks(menu);
+      const kept = links.filter((link) => link.integrationId !== settings._id);
+      if (kept.length !== links.length)
+        await ctx.db.patch(menu._id, menuLinksPatch(kept));
+    }
     if (masters[0]?._id === settings._id && masters[1]) {
       await ctx.db.patch(masters[1]._id, {
         stockSyncEnabled: settings.stockSyncEnabled,

@@ -17,7 +17,10 @@ import {
 } from "../../lib/auth";
 import {
   loadCatalogMenus,
+  loadOrganizationMenus,
   menuGroups,
+  menuLinks,
+  menuLinksPatch,
   menuOnlinePosProductIds,
 } from "../../lib/menuGroups";
 import { getProductCategoryIds } from "../../lib/productCategories";
@@ -672,12 +675,7 @@ export const applyIdRemap = internalMutation({
           q.eq("organizationId", organizationId).eq("integrationId", master._id),
         )
         .take(MAX_MODIFIER_DEFAULTS + 1),
-      ctx.db
-        .query("onlinePosMenus")
-        .withIndex("by_organizationId_and_integrationId", (q) =>
-          q.eq("organizationId", organizationId).eq("integrationId", catalogId),
-        )
-        .take(101),
+      loadOrganizationMenus(ctx, organizationId),
       ctx.db
         .query("productIngredients")
         .withIndex("by_organizationId_and_productId", (q) =>
@@ -695,7 +693,6 @@ export const applyIdRemap = internalMutation({
     for (const [rows, table, key] of [
       [mappings, "onlinePosProductMappings", "products"],
       [modifiers, "onlinePosModifierMappings", "modifiers"],
-      [menus, "onlinePosMenus", "menus"],
     ] as const) {
       const used = new Set(rows.map((row) => row.onlinePosProductId));
       for (const row of rows) {
@@ -710,6 +707,30 @@ export const applyIdRemap = internalMutation({
         await ctx.db.patch(table, row._id, { onlinePosProductId: to });
         counts[key] += 1;
       }
+    }
+    const usedMenuIds = new Set(
+      menus.flatMap((menu) => menuOnlinePosProductIds(menu, catalogId)),
+    );
+    for (const menu of menus) {
+      let changed = false;
+      const links = menuLinks(menu).map((link) => {
+        const to =
+          link.integrationId === catalogId
+            ? remap.get(link.onlinePosProductId)
+            : undefined;
+        if (to === undefined) return link;
+        if (usedMenuIds.has(to)) {
+          counts.conflicts += 1;
+          return link;
+        }
+        usedMenuIds.delete(link.onlinePosProductId);
+        usedMenuIds.add(to);
+        changed = true;
+        counts.menus += 1;
+        return { ...link, onlinePosProductId: to };
+      });
+      if (changed)
+        await ctx.db.patch("onlinePosMenus", menu._id, menuLinksPatch(links));
     }
     const legacy = (integrationId?: Id<"onlinePosIntegrations">, companyId?: number) =>
       integrationId === master._id && companyId === master.companyId;

@@ -481,9 +481,9 @@ function UnmappedRow({
     integrationId: item.integrationId,
   });
   const menus = useQuery(
-    api.onlinePosMenus.listLinkable,
-    kind === "menu" ? {} : "skip",
-  );
+    api.onlinePosMenus.list,
+    kind === "menu" ? { integrationId: item.integrationId } : "skip",
+  )?.menus;
   const linkMenu = useMutation(api.onlinePosMenus.linkSoldProduct);
   const router = useRouter();
   const pathname = usePathname();

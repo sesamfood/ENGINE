@@ -1,8 +1,8 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
-const MAX_ORGANIZATION_MENUS = 300;
+export const MAX_ORGANIZATION_MENUS = 200;
 
 export const menuGroupValidator = v.object({
   id: v.string(),
@@ -14,25 +14,70 @@ export const menuGroupInputValidator = menuGroupValidator.extend({
   productIds: v.array(v.id("products")),
 });
 
-// POS ids that sell the menu in one master catalog.
-export function menuOnlinePosProductIds(
-  menu: Pick<
-    Doc<"onlinePosMenus">,
-    "integrationId" | "onlinePosProductId" | "extraOnlinePosProducts"
-  >,
-  catalogId: Id<"onlinePosIntegrations"> | undefined,
-) {
+// A POS product sold as the menu. integrationId is the master catalog; it is
+// absent only for an organization's legacy unscoped catalog.
+export const menuLinkValidator = v.object({
+  integrationId: v.optional(v.id("onlinePosIntegrations")),
+  onlinePosProductId: v.number(),
+  name: v.string(),
+});
+type MenuLink = Infer<typeof menuLinkValidator>;
+
+export function menuLink(
+  integrationId: Id<"onlinePosIntegrations"> | undefined,
+  onlinePosProductId: number,
+  name: string,
+): MenuLink {
+  return integrationId === undefined
+    ? { onlinePosProductId, name }
+    : { integrationId, onlinePosProductId, name };
+}
+
+// Menus are company-wide. Older menus still store one owning master.
+export function menuLinks(menu: Doc<"onlinePosMenus">): MenuLink[] {
+  if (menu.onlinePosProducts) return menu.onlinePosProducts;
   return [
-    ...(menu.integrationId === catalogId ? [menu.onlinePosProductId] : []),
-    ...(menu.extraOnlinePosProducts ?? []).flatMap((row) =>
-      (row.integrationId ?? menu.integrationId) === catalogId
-        ? [row.onlinePosProductId]
-        : [],
+    ...(menu.onlinePosProductId === undefined
+      ? []
+      : [
+          menuLink(
+            menu.integrationId,
+            menu.onlinePosProductId,
+            menu.onlinePosProductName ?? menu.name,
+          ),
+        ]),
+    ...(menu.extraOnlinePosProducts ?? []).map((extra) =>
+      menuLink(
+        extra.integrationId ?? menu.integrationId,
+        extra.onlinePosProductId,
+        extra.name,
+      ),
     ),
   ];
 }
 
-// A menu can be shared: other masters link their sold products to it.
+// Every link write also clears the legacy owner fields.
+export function menuLinksPatch(links: MenuLink[]) {
+  return {
+    onlinePosProducts: links,
+    integrationId: undefined,
+    onlinePosProductId: undefined,
+    onlinePosProductName: undefined,
+    extraOnlinePosProducts: undefined,
+    groupName: undefined,
+  };
+}
+
+// POS ids that sell the menu in one master catalog.
+export function menuOnlinePosProductIds(
+  menu: Doc<"onlinePosMenus">,
+  catalogId: Id<"onlinePosIntegrations"> | undefined,
+) {
+  return menuLinks(menu).flatMap((link) =>
+    link.integrationId === catalogId ? [link.onlinePosProductId] : [],
+  );
+}
+
 export async function loadOrganizationMenus(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
