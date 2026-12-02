@@ -40,6 +40,7 @@ import {
   loadOrganizationMenus,
   menuLinks,
   menuLinksPatch,
+  menuOnlinePosProductIds,
 } from "../../lib/menuGroups";
 import {
   invalidateSalesStockMappings,
@@ -1209,6 +1210,17 @@ export const saveProductMapping = internalMutation({
           ? `OnlinePOS-produktet er allerede knyttet til produktet "${existingProduct.name}"`
           : "OnlinePOS-produktet er allerede knyttet til et andet produkt",
       );
+    }
+
+    if (
+      inserted !== null &&
+      (await loadOrganizationMenus(ctx, args.organizationId)).some((menu) =>
+        menuOnlinePosProductIds(menu, onlinePosCatalogId(settings)).includes(
+          inserted,
+        ),
+      )
+    ) {
+      throw new ConvexError("OnlinePOS-produktet bruges allerede som menu");
     }
 
     for (const row of removed) await ctx.db.delete(row._id);

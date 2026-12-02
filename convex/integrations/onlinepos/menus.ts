@@ -31,6 +31,7 @@ import {
 
 const REMOVE_PRODUCT_BATCH_SIZE = 100;
 const MAX_MENU_LINKS = 50;
+const MAX_MAPPINGS_PER_MENU_PRODUCT = 200;
 const MAX_MENU_PRODUCTS = 100;
 const MAX_PRODUCT_MAPPINGS = 500;
 const MAX_ONLINE_POS_PRODUCTS = 2_000;
@@ -367,18 +368,40 @@ export const saveConfiguration = internalMutation({
     if (mappings.length > MAX_PRODUCT_MAPPINGS) {
       throw new ConvexError("Der er for mange produktkoblinger");
     }
-    const mappingByProductId = new Map(
-      mappings.map((mapping) => [mapping.productId, mapping]),
-    );
-    const menuProductIds = new Set(otherMenuProductIds);
-    for (const link of links)
-      if (link.integrationId === catalogId)
-        menuProductIds.add(link.onlinePosProductId);
+    // No produkt in the menu may be linked to a POS product that sells a
+    // menu, in any master's catalog.
+    const menuIdsByCatalog = new Map<string, Set<number>>();
+    for (const link of [
+      ...menus
+        .filter((menu) => menu._id !== args.menuId)
+        .flatMap((menu) => menuLinks(menu)),
+      ...links,
+    ]) {
+      const key = link.integrationId ?? "";
+      const ids = menuIdsByCatalog.get(key) ?? new Set<number>();
+      ids.add(link.onlinePosProductId);
+      menuIdsByCatalog.set(key, ids);
+    }
+    const productMappings = (
+      await Promise.all(
+        productIds.map((productId) =>
+          ctx.db
+            .query("onlinePosProductMappings")
+            .withIndex("by_organizationId_and_productId", (q) =>
+              q
+                .eq("organizationId", args.organizationId)
+                .eq("productId", productId),
+            )
+            .take(MAX_MAPPINGS_PER_MENU_PRODUCT),
+        ),
+      )
+    ).flat();
     if (
-      productIds.some((productId) => {
-        const mapping = mappingByProductId.get(productId);
-        return mapping && menuProductIds.has(mapping.onlinePosProductId);
-      })
+      productMappings.some((mapping) =>
+        menuIdsByCatalog
+          .get(mapping.integrationId ?? "")
+          ?.has(mapping.onlinePosProductId),
+      )
     ) {
       throw new ConvexError(
         "Et produkt i menuen bruges også som menu i OnlinePOS",
