@@ -110,7 +110,11 @@ export function AddWidgetDialog({
   showTrigger?: boolean;
 }) {
   const integrations = useIntegrations();
-  const sources = salesSourceOptions(integrations);
+  const onlinePaymentTypes = useQuery(
+    api.dashboard.listOnlinePaymentTypes,
+    integrations?.onlinepos ? {} : "skip",
+  );
+  const sources = salesSourceOptions(integrations, onlinePaymentTypes);
   const access = useAccess();
   const convex = useConvex();
   const disabledFeatures = access?.disabledFeatures ?? [];

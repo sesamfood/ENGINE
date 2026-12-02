@@ -9,6 +9,7 @@ import { CatalogProductLinkField } from "@/components/supplier-catalog/product-l
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { ExpiryField } from "@/components/catalog/expiry-field";
 import { expiryError, type Expiry } from "@/lib/expiry";
+import { paymentTypeLabel } from "@/lib/payment-types";
 
 import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
 
@@ -146,11 +147,21 @@ type IngredientRow = IngredientDraft & {
   salesChannel: SalesChannel;
 };
 
-const salesChannelItems: Array<{ value: SalesChannel; label: string }> = [
-  { value: "all", label: "Alle ordrer" },
-  { value: "online", label: "Kun online" },
-  { value: "store", label: "Ikke online" },
-];
+const paymentTypeList = new Intl.ListFormat("da-DK", { type: "disjunction" });
+
+// "online" rows apply to the payment types with their own ingredients.
+function salesChannelItems(
+  recipePaymentTypes: string[] | undefined,
+): Array<{ value: SalesChannel; label: string }> {
+  const name = recipePaymentTypes?.length
+    ? paymentTypeList.format(recipePaymentTypes.map(paymentTypeLabel))
+    : "online";
+  return [
+    { value: "all", label: "Alle ordrer" },
+    { value: "online", label: `Kun ${name}` },
+    { value: "store", label: `Ikke ${name}` },
+  ];
+}
 
 // An addable ingredient without an amount uses the shared standard amount.
 function usesStandardAmount(row: IngredientDraft) {
@@ -530,6 +541,10 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
       ? ingredientRemovalSettings?.integrationId
       : undefined;
   const options = useQuery(api.catalog.listFormOptions);
+  const recipePaymentTypes = useQuery(
+    api.integrations.onlinepos.channels.getRecipePaymentTypes,
+  );
+  const channelItems = salesChannelItems(recipePaymentTypes);
   const containers = useQuery(api.containers.list);
   const catalogSettings = useQuery(api.catalog.getSettings);
   const createProduct = useMutation(api.catalog.createProduct);
@@ -2242,11 +2257,11 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                                 </FieldLabel>
                                 <HelpTooltip
                                   label="Bruges ved"
-                                  content="Vælg om ingrediensen kun bruges på onlineordrer, fx fra Wolt, eller kun på andre ordrer. Onlineordrer er salg med en betalingstype, der er markeret som online i OnlinePOS-integrationen."
+                                  content="Vælg om ingrediensen kun bruges på ordrer med bestemte betalingstyper, eller kun på de andre ordrer. Betalingstyperne vælges under Egne ingredienser i OnlinePOS-integrationen."
                                 />
                               </div>
                               <Select
-                                items={salesChannelItems}
+                                items={channelItems}
                                 value={row.salesChannel}
                                 onValueChange={(salesChannel) => {
                                   if (salesChannel)
@@ -2261,13 +2276,13 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                               >
                                 <SelectTrigger
                                   id={`${row.key}-sales-channel`}
-                                  className="h-9! w-36"
+                                  className="h-9! w-auto min-w-36"
                                 >
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                   <SelectGroup>
-                                    {salesChannelItems.map((item) => (
+                                    {channelItems.map((item) => (
                                       <SelectItem
                                         key={item.value}
                                         value={item.value}

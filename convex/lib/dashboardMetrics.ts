@@ -16,6 +16,8 @@ import {
   type MetricResult,
   type MetricUnit,
   type SalesSource,
+  salesSourcePaymentType,
+  salesSources,
 } from "../../lib/dashboard/types";
 import type { DataGranularity } from "../../lib/auth-permissions";
 import {
@@ -113,6 +115,13 @@ export function resolveBuiltinSalesSource(
   metricId: MetricId,
   requested?: SalesSource,
 ): SalesSource | undefined {
+  if (
+    requested !== undefined &&
+    !salesSources.some((source) => source === requested) &&
+    !salesSourcePaymentType(requested)
+  ) {
+    throw new ConvexError("Ukendt salgskilde");
+  }
   if (supportsSalesSource(metricId)) return requested ?? defaultSalesSource(metricId);
   if (metricId === "woltCancellationRate") {
     if (requested !== undefined && requested !== "wolt") {
@@ -2088,10 +2097,13 @@ async function salesDailyRows(
     const rows: SalesDailyMetricRow[] = [];
     let truncated = false;
     let previousAvailable = true;
-    const channel =
-      source === "onlinePosOnline" ? "online" : source === "onlinePosStore" ? "store" : null;
-    let onlinePaymentTypes = new Set<string>();
-    if (channel) {
+    const paymentType = salesSourcePaymentType(source);
+    const channel = paymentType
+      ? "online"
+      : source === "onlinePosOnline" ? "online" : source === "onlinePosStore" ? "store" : null;
+    // A payment type source counts that one type as "online".
+    let onlinePaymentTypes = new Set(paymentType ? [paymentType] : []);
+    if (channel && !paymentType) {
       const settings = await getOnlinePosOrganizationSettings(ctx, params.organizationId);
       onlinePaymentTypes = new Set(settings?.onlinePaymentTypes ?? []);
       if (onlinePaymentTypes.size === 0) {

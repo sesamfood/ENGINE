@@ -17,6 +17,8 @@ export const onlineposTables = {
     stockSyncSinceLastCount: v.optional(v.boolean()),
     stockMappingRevision: v.optional(v.number()),
     onlinePaymentTypes: v.optional(v.array(v.string())),
+    // Online payment types that use "online" ingredient rows; absent means all online types.
+    recipePaymentTypes: v.optional(v.array(v.string())),
     salesRetentionDays: v.optional(v.number()),
     connectedAt: v.number(),
     updatedAt: v.number(),

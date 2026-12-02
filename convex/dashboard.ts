@@ -534,6 +534,19 @@ export const salesSourceAvailability = query({
   },
 });
 
+// Online payment types can each be picked as a sales source.
+export const listOnlinePaymentTypes = query({
+  args: {},
+  returns: v.array(v.string()),
+  handler: async (ctx) => {
+    const auth = await requireDashboardViewer(ctx);
+    const integrations = await getIntegrationState(ctx, auth.organizationId);
+    if (!integrations.onlinepos) return [];
+    const settings = await getOnlinePosOrganizationSettings(ctx, auth.organizationId);
+    return settings?.onlinePaymentTypes ?? [];
+  },
+});
+
 export const listRoleOptions = query({
   args: {},
   returns: v.array(v.object({ role: v.string(), name: v.string() })),

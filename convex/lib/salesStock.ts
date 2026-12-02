@@ -76,7 +76,7 @@ export function createSalesStockResolver(
   const mapped = new Map<string, Id<"products"> | null>();
   let menusLoaded: Promise<Map<string, Doc<"onlinePosMenus">>> | undefined;
   let fullCatalogLoaded = false;
-  let onlinePaymentTypes: Promise<Set<string>> | undefined;
+  let recipePaymentTypes: Promise<Set<string>> | undefined;
   let integration: ReturnType<typeof getOnlinePosMaster> | undefined;
   let modifierDefaults:
     | Promise<{
@@ -172,10 +172,13 @@ export function createSalesStockResolver(
   ): Promise<{ entries: StockSale[]; unmappedQuantity: number }> => {
     const settings = await (integration ??= getOnlinePosMaster(ctx, organizationId, integrationId));
     const online = (
-      await (onlinePaymentTypes ??= getOnlinePosOrganizationSettings(
+      await (recipePaymentTypes ??= getOnlinePosOrganizationSettings(
         ctx,
         organizationId,
-      ).then((row) => new Set(row?.onlinePaymentTypes ?? [])))
+      ).then(
+        (row) =>
+          new Set(row?.recipePaymentTypes ?? row?.onlinePaymentTypes ?? []),
+      ))
     ).has(paymentType);
     const menus = await (menusLoaded ??= loadMenus(settings));
     if (!fullCatalogLoaded) {
