@@ -1116,6 +1116,8 @@ export default defineSchema({
     removable: v.optional(v.boolean()),
     // Packaging rows are consumed like ingredients but listed separately.
     packaging: v.optional(v.boolean()),
+    // Limits the row to orders with or without an online payment type; absent means all orders.
+    salesChannel: v.optional(v.union(v.literal("online"), v.literal("store"))),
     onlinePosRemovalProductId: v.optional(v.number()),
     onlinePosRemovalMappings: v.optional(
       v.array(

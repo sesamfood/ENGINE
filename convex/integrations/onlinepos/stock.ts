@@ -516,7 +516,7 @@ export const applyPage = internalMutation({
           previous.mappingRevision === args.mappingRevision &&
           previous.unmappedQuantity === 0
             ? { entries: previous.entries, unmappedQuantity: 0 }
-            : await resolve(lines);
+            : await resolve(lines, order.paymentType);
         await applyOrder(
           ctx,
           settings,

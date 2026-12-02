@@ -72,6 +72,7 @@ export function createSalesStockResolver(
   const mapped = new Map<string, Id<"products"> | null>();
   let menusLoaded: Promise<Map<string, Doc<"onlinePosMenus">>> | undefined;
   let fullCatalogLoaded = false;
+  let onlinePaymentTypes: Promise<Set<string>> | undefined;
   let integration: ReturnType<typeof getOnlinePosMaster> | undefined;
   let modifierDefaults:
     | Promise<{
@@ -174,8 +175,15 @@ export function createSalesStockResolver(
 
   return async (
     lines: SaleLine[],
+    paymentType: string,
   ): Promise<{ entries: StockSale[]; unmappedQuantity: number }> => {
     const settings = await (integration ??= getOnlinePosMaster(ctx, organizationId, integrationId));
+    const online = (
+      await (onlinePaymentTypes ??= getOnlinePosOrganizationSettings(
+        ctx,
+        organizationId,
+      ).then((row) => new Set(row?.onlinePaymentTypes ?? [])))
+    ).has(paymentType);
     const menus = await (menusLoaded ??= loadMenus(settings));
     if (!fullCatalogLoaded) {
       const missingIds = [
@@ -270,7 +278,7 @@ export function createSalesStockResolver(
     const defaults = await (modifierDefaults ??= loadModifierDefaults(settings));
     for (const id of soldIds) {
       const batchesPerSale = 1 / (await recipeYield(id));
-      for (const ingredient of await recipe(id)) {
+      for (const ingredient of await recipe(id, online)) {
         if (!settings || !ingredient.removable) continue;
         // A per-product link overrides every shared default.
         const override =
@@ -371,7 +379,10 @@ export function createSalesStockResolver(
         )
           unmappedQuantity += Math.abs(line.quantity);
         for (const item of items)
-          addEntries(line, await expand(item.productId, item.quantity * line.quantity));
+          addEntries(
+            line,
+            await expand(item.productId, item.quantity * line.quantity, online),
+          );
         continue;
       }
       const rules = modifiers.get(line.externalProductId);
@@ -393,14 +404,14 @@ export function createSalesStockResolver(
           throw new ConvexError(
             "Et tilvalg eller fravalg mangler en gyldig enhedsomregning",
           );
-        values = await expand(rule.productId, quantity);
+        values = await expand(rule.productId, quantity, online);
       } else {
         const id = mapped.get(line.externalProductId);
         if (!id) {
           unmappedQuantity += Math.abs(line.quantity);
           continue;
         }
-        values = await expand(id, line.quantity);
+        values = await expand(id, line.quantity, online);
       }
       addEntries(line, values);
     }

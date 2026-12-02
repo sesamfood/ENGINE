@@ -22,7 +22,14 @@ export function createProductStockResolver(
     return row;
   }
 
-  async function recipe(id: Id<"products">) {
+  // Online orders use "online" rows; everything else uses "store" rows.
+  async function recipe(id: Id<"products">, online = false) {
+    const rows = await allRecipeRows(id);
+    const skip = online ? "store" : "online";
+    return rows.filter((row) => row.salesChannel !== skip);
+  }
+
+  async function allRecipeRows(id: Id<"products">) {
     const cached = recipes.get(id);
     if (cached) return cached;
     const rows = await ctx.db
@@ -58,6 +65,7 @@ export function createProductStockResolver(
   async function expand(
     id: Id<"products">,
     quantity: number,
+    online = false,
     path: Set<Id<"products">> = new Set(),
   ): Promise<
     Array<{ productId: Id<"products">; unitId: Id<"units">; quantity: number }>
@@ -67,8 +75,8 @@ export function createProductStockResolver(
         "Opskriften er cirkulær eller for dyb til lagersynkronisering",
       );
     const row = await product(id);
-    const ingredients = await recipe(id);
-    if (!ingredients.length)
+    // A product with only other-channel rows is still a recipe, not stock.
+    if (!(await allRecipeRows(id)).length)
       return [
         {
           productId: id,
@@ -76,6 +84,7 @@ export function createProductStockResolver(
           quantity: normalizeStock(quantity),
         },
       ];
+    const ingredients = await recipe(id, online);
     const nextPath = new Set(path).add(id);
     const batches = quantity / (await recipeYield(id));
     const result = [];
@@ -92,7 +101,12 @@ export function createProductStockResolver(
           "En ingrediens mangler en gyldig enhedsomregning",
         );
       result.push(
-        ...(await expand(ingredient.ingredientProductId, converted, nextPath)),
+        ...(await expand(
+          ingredient.ingredientProductId,
+          converted,
+          online,
+          nextPath,
+        )),
       );
       if (result.length > 1_000)
         throw new ConvexError("Opskriften giver for mange lagerlinjer");

@@ -311,7 +311,7 @@ async function loadOnlinePos(
         stored.mappingRevision === (master?.stockMappingRevision ?? 0) &&
         stored.unmappedQuantity === 0
         ? { entries: stored.entries, unmappedQuantity: 0 }
-        : await resolve(orderLines);
+        : await resolve(orderLines, order.paymentType);
       unmappedSalesQuantity += result.unmappedQuantity;
       for (const entry of result.entries) {
         const row = rowByProduct.get(entry.productId);
