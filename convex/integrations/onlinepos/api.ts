@@ -132,6 +132,12 @@ const ingredientOnlinePosMappingValidator = v.object({
   ingredientProductId: v.id("products"),
   onlinePosProductId: v.number(),
 });
+// Without an override, every shared default id applies; the form shows one.
+const ingredientOnlinePosSettingsMappingValidator = v.object({
+  ingredientProductId: v.id("products"),
+  onlinePosProductId: v.number(),
+  defaultIds: v.array(v.number()),
+});
 
 function requireCompanyId(companyId: number) {
   if (!Number.isSafeInteger(companyId) || companyId <= 0) {
@@ -900,7 +906,7 @@ export const getIngredientRemovalSettings = query({
     connected: v.boolean(),
     enabled: v.boolean(),
     integrationId: v.union(v.id("onlinePosIntegrations"), v.null()),
-    mappings: v.array(ingredientOnlinePosMappingValidator),
+    mappings: v.array(ingredientOnlinePosSettingsMappingValidator),
   }),
   handler: async (ctx, args) => {
     const { organizationId } = await requireIntegrationManager(ctx);
@@ -943,20 +949,25 @@ export const getIngredientRemovalSettings = query({
         settings === null
           ? []
           : ingredients.flatMap((ingredient) => {
-              const id =
+              const override =
                 ingredient.onlinePosRemovalMappings?.find(
                   (mapping) => mapping.integrationId === settings._id,
                 )?.onlinePosProductId ??
                 (ingredient.onlinePosRemovalIntegrationId === settings._id &&
                 ingredient.onlinePosRemovalCompanyId === settings.companyId
                   ? ingredient.onlinePosRemovalProductId
-                  : undefined) ??
-                defaults.get(ingredient.ingredientProductId)?.[0];
+                  : undefined);
+              const defaultIds =
+                override === undefined
+                  ? (defaults.get(ingredient.ingredientProductId) ?? [])
+                  : [];
+              const id = override ?? defaultIds[0];
               return ingredient.removable === true && id !== undefined
                 ? [
                     {
                       ingredientProductId: ingredient.ingredientProductId,
                       onlinePosProductId: id,
+                      defaultIds,
                     },
                   ]
                 : [];
@@ -974,7 +985,7 @@ export const getIngredientAdditionSettings = query({
     connected: v.boolean(),
     enabled: v.boolean(),
     integrationId: v.union(v.id("onlinePosIntegrations"), v.null()),
-    mappings: v.array(ingredientOnlinePosMappingValidator),
+    mappings: v.array(ingredientOnlinePosSettingsMappingValidator),
   }),
   handler: async (ctx, args) => {
     const { organizationId } = await requireIntegrationManager(ctx);
@@ -1019,20 +1030,25 @@ export const getIngredientAdditionSettings = query({
         settings === null
           ? []
           : additions.flatMap((addition) => {
-              const id =
+              const override =
                 addition.onlinePosAdditionMappings?.find(
                   (mapping) => mapping.integrationId === settings._id,
                 )?.onlinePosProductId ??
                 (addition.onlinePosAdditionIntegrationId === settings._id &&
                 addition.onlinePosAdditionCompanyId === settings.companyId
                   ? addition.onlinePosAdditionProductId
-                  : undefined) ??
-                defaults.get(addition.ingredientProductId)?.[0];
+                  : undefined);
+              const defaultIds =
+                override === undefined
+                  ? (defaults.get(addition.ingredientProductId) ?? [])
+                  : [];
+              const id = override ?? defaultIds[0];
               return id !== undefined
                 ? [
                     {
                       ingredientProductId: addition.ingredientProductId,
                       onlinePosProductId: id,
+                      defaultIds,
                     },
                   ]
                 : [];

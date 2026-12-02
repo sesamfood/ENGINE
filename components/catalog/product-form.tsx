@@ -2217,6 +2217,13 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                                   options={onlinePosOptions}
                                   productName={selectedProduct?.name ?? ""}
                                   value={row.onlinePosProductId}
+                                  defaultIds={
+                                    ingredientRemovalSettings?.mappings.find(
+                                      (mapping) =>
+                                        mapping.ingredientProductId ===
+                                        row.productId,
+                                    )?.defaultIds
+                                  }
                                   onValueChange={(onlinePosProductId) =>
                                     setIngredientRows((current) =>
                                       current.map((item) =>
@@ -2523,6 +2530,13 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                                   options={onlinePosOptions}
                                   productName={selectedProduct?.name ?? ""}
                                   value={row.onlinePosProductId}
+                                  defaultIds={
+                                    ingredientAdditionSettings?.mappings.find(
+                                      (mapping) =>
+                                        mapping.ingredientProductId ===
+                                        row.productId,
+                                    )?.defaultIds
+                                  }
                                   onValueChange={(onlinePosProductId) =>
                                     setAddableIngredientRows((current) =>
                                       current.map((item) =>

@@ -39,7 +39,8 @@ export function useOnlinePosProductOptions(
 export function OnlinePosProductSelect({
   options,
   productName,
-  value,
+  value: savedValue,
+  defaultIds = [],
   onValueChange,
   ariaLabel,
   disabled = false,
@@ -48,6 +49,8 @@ export function OnlinePosProductSelect({
   options: ProductOption[] | null | undefined;
   productName: string;
   value: number | null;
+  /** Shared default ids that also apply when value is one of them. */
+  defaultIds?: number[];
   onValueChange: (value: number | null) => void;
   ariaLabel: string;
   disabled?: boolean;
@@ -72,8 +75,15 @@ export function OnlinePosProductSelect({
     options,
     productName,
   );
-  const stale =
-    value !== null && !options.some((product) => product.id === value);
+  const exists = (id: number) => options.some((product) => product.id === id);
+  // Any shared default counts, so show one that still exists in OnlinePOS.
+  const value =
+    savedValue !== null &&
+    !exists(savedValue) &&
+    defaultIds.includes(savedValue)
+      ? (defaultIds.find(exists) ?? savedValue)
+      : savedValue;
+  const stale = value !== null && !exists(value);
   const available: ComboboxOption[] = stale
     ? [
         {
