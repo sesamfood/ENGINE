@@ -16,7 +16,6 @@ import {
   requireIntegrationManager,
 } from "../../lib/auth";
 import {
-  loadCatalogMenus,
   loadOrganizationMenus,
   menuGroups,
   menuLinks,
@@ -132,7 +131,12 @@ async function recordModifierPairs(
     orders.set(line.orderKey, order);
   }
   if (![...orders.values()].some((order) => order.length > 1)) return;
-  const catalog = await loadCatalog(ctx, organizationId, master);
+  const catalog = await loadCatalog(
+    ctx,
+    organizationId,
+    master,
+    loadOrganizationMenus(ctx, organizationId),
+  );
   const pairs = new Map<
     string,
     { onlinePosProductId: number; productId: Id<"products">; occurredAt: number }
@@ -230,10 +234,12 @@ async function loadSold(
     .take(MAX_SOLD);
 }
 
+// Menus are company-wide, so callers load them once for every master.
 async function loadCatalog(
   ctx: QueryCtx,
   organizationId: string,
   master: Doc<"onlinePosIntegrations">,
+  organizationMenus: Promise<Doc<"onlinePosMenus">[]>,
 ) {
   const catalogId = onlinePosCatalogId(master);
   const [mappings, menus] = await Promise.all([
@@ -243,7 +249,7 @@ async function loadCatalog(
         q.eq("organizationId", organizationId).eq("integrationId", catalogId),
       )
       .take(501),
-    loadCatalogMenus(ctx, organizationId, catalogId),
+    organizationMenus,
   ]);
   return {
     products: new Map(
@@ -377,11 +383,17 @@ export const getUnmappedSales = query({
           additions: Doc<"productIngredientAdditions">[];
         }
       | undefined;
+    let organizationMenus: Promise<Doc<"onlinePosMenus">[]> | undefined;
     for (const master of masters) {
       const sold = await loadSold(ctx, organizationId, master, args.since);
       if (sold.length === 0) continue;
       const [catalog, modifierDefaults] = await Promise.all([
-        loadCatalog(ctx, organizationId, master),
+        loadCatalog(
+          ctx,
+          organizationId,
+          master,
+          (organizationMenus ??= loadOrganizationMenus(ctx, organizationId)),
+        ),
         ctx.db
           .query("onlinePosModifierMappings")
           .withIndex("by_organizationId_and_integrationId", (q) =>
@@ -480,10 +492,16 @@ export const getProductsWithoutIngredients = query({
     const { organizationId } = await requireCatalogManager(ctx);
     const masters = await loadMasters(ctx, organizationId);
     const productIds = new Set<Id<"products">>();
+    let organizationMenus: Promise<Doc<"onlinePosMenus">[]> | undefined;
     for (const master of masters) {
       const sold = await loadSold(ctx, organizationId, master, args.since);
       if (sold.length === 0) continue;
-      const catalog = await loadCatalog(ctx, organizationId, master);
+      const catalog = await loadCatalog(
+        ctx,
+        organizationId,
+        master,
+        (organizationMenus ??= loadOrganizationMenus(ctx, organizationId)),
+      );
       for (const row of sold) {
         const menu = catalog.menus.get(row.onlinePosProductId);
         if (menu) {

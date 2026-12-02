@@ -257,6 +257,7 @@ function MasterMenuManager({
     null,
   );
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUnlinking, setIsUnlinking] = useState(false);
 
   async function loadOnlinePosProducts(force = false) {
     if (
@@ -329,30 +330,20 @@ function MasterMenuManager({
   }, []);
 
   async function unlink(menu: OnlinePosMenu, link: MenuLink) {
+    setIsUnlinking(true);
     try {
       await unlinkOnlinePosProduct({
         menuId: menu.id,
         onlinePosProductId: link.onlinePosProductId,
         integrationId: link.integrationId,
       });
-      setEditor((current) =>
-        current?.kind === "edit" && current.menu.id === menu.id
-          ? {
-              kind: "edit",
-              menu: {
-                ...current.menu,
-                onlinePosProducts: current.menu.onlinePosProducts.filter(
-                  (row) => row !== link,
-                ),
-              },
-            }
-          : current,
-      );
       toast.success(`${link.name} er fjernet fra menuen`);
     } catch (error) {
       toast.error(
         getUserErrorMessage(error, "Koblingen kunne ikke fjernes. Prøv igen."),
       );
+    } finally {
+      setIsUnlinking(false);
     }
   }
 
@@ -526,6 +517,10 @@ function MasterMenuManager({
   }
 
   const currentMenuId = editor?.kind === "edit" ? editor.menu.id : null;
+  // Live copy, so links changed elsewhere show while the editor is open.
+  const editedMenu =
+    menuData.menus.find((menu) => menu.id === currentMenuId) ??
+    (editor?.kind === "edit" ? editor.menu : null);
   const menuPosIds = (menu: OnlinePosMenu) =>
     menu.onlinePosProducts.flatMap((link) =>
       isThisMaster(link) ? [link.onlinePosProductId] : [],
@@ -534,7 +529,7 @@ function MasterMenuManager({
     menuData.menus.filter((menu) => menu.id !== currentMenuId).flatMap(menuPosIds),
   );
   const currentMenuProductIds = new Set(
-    editor?.kind === "edit" ? menuPosIds(editor.menu) : [],
+    editedMenu ? menuPosIds(editedMenu) : [],
   );
   const selectedOnlinePosProductId = selectedMenuProductId
     ? parseProductId(selectedMenuProductId)
@@ -629,8 +624,9 @@ function MasterMenuManager({
     menuData.enabled &&
     !editorOptionsLoading &&
     !isSaving &&
-    !loadingOnlinePosProducts &&
-    onlinePosProductsError === null &&
+    // Only a new link needs the OnlinePOS product list.
+    ((editor?.kind === "edit" && selectedMenuProductId === null) ||
+      (!loadingOnlinePosProducts && onlinePosProductsError === null)) &&
     menuName.trim().length > 0 &&
     menuName.trim().length <= MAX_MENU_NAME_LENGTH &&
     selectedMenuIsAvailable &&
@@ -839,12 +835,11 @@ function MasterMenuManager({
                 }}
               />
             </Field>
-            {editor?.kind === "edit" &&
-            editor.menu.onlinePosProducts.length > 0 ? (
+            {editedMenu && editedMenu.onlinePosProducts.length > 0 ? (
               <Field>
                 <FieldLabel>Koblinger i OnlinePOS</FieldLabel>
                 <ul className="flex flex-col divide-y rounded-lg border">
-                  {editor.menu.onlinePosProducts.map((link) => {
+                  {editedMenu.onlinePosProducts.map((link) => {
                     const master = masters.length > 1 ? masterName(link) : null;
                     return (
                       <li
@@ -864,9 +859,13 @@ function MasterMenuManager({
                           variant="ghost"
                           size="icon"
                           className="size-11"
-                          aria-label={`Fjern ${link.name} fra menuen`}
-                          disabled={isSaving || !menuData.enabled}
-                          onClick={() => void unlink(editor.menu, link)}
+                          aria-label={
+                            master
+                              ? `Fjern ${link.name} (${master}) fra menuen`
+                              : `Fjern ${link.name} fra menuen`
+                          }
+                          disabled={isSaving || isUnlinking || !menuData.enabled}
+                          onClick={() => void unlink(editedMenu, link)}
                         >
                           <XIcon />
                         </Button>
@@ -893,7 +892,9 @@ function MasterMenuManager({
                   setSelectedMenuProductId(value);
                   setFormError("");
                 }}
-                placeholder="Vælg menu"
+                placeholder={
+                  editor?.kind === "edit" ? "Vælg produkt" : "Vælg menu"
+                }
                 allowCreate={false}
                 disabled={menuFieldDisabled}
                 ariaLabel={

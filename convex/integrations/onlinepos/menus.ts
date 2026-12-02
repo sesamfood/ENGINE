@@ -29,7 +29,7 @@ import {
   type OnlinePosSettings,
 } from "./lib/api";
 
-const MAX_MENUS = 100;
+const REMOVE_PRODUCT_BATCH_SIZE = 100;
 const MAX_MENU_LINKS = 50;
 const MAX_MENU_PRODUCTS = 100;
 const MAX_PRODUCT_MAPPINGS = 500;
@@ -316,6 +316,16 @@ export const saveConfiguration = internalMutation({
         throw new ConvexError("OnlinePOS-produktet bruges allerede som menu");
       }
       if (
+        mappings.some(
+          (mapping) =>
+            mapping.onlinePosProductId === menuProduct.onlinePosProductId,
+        )
+      ) {
+        throw new ConvexError(
+          "OnlinePOS-produktet er allerede koblet til et produkt",
+        );
+      }
+      if (
         !links.some(
           (link) =>
             link.integrationId === catalogId &&
@@ -505,7 +515,7 @@ export const removeProductReferences = internalMutation({
       .withIndex("by_organizationId", (q) =>
         q.eq("organizationId", args.organizationId),
       )
-      .paginate({ numItems: MAX_MENUS, cursor: args.cursor ?? null });
+      .paginate({ numItems: REMOVE_PRODUCT_BATCH_SIZE, cursor: args.cursor ?? null });
     const menus = page.page;
     const updatedAt = Date.now();
     let changed = false;

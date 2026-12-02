@@ -178,15 +178,7 @@ export const onlineposTables = {
     integrationId: v.optional(v.id("onlinePosIntegrations")),
     onlinePosProductId: v.optional(v.number()),
     onlinePosProductName: v.optional(v.string()),
-    extraOnlinePosProducts: v.optional(
-      v.array(
-        v.object({
-          onlinePosProductId: v.number(),
-          name: v.string(),
-          integrationId: v.optional(v.id("onlinePosIntegrations")),
-        }),
-      ),
-    ),
+    extraOnlinePosProducts: v.optional(v.array(menuLinkValidator)),
     groupName: v.optional(v.string()),
   }).index("by_organizationId", ["organizationId"]),
 
