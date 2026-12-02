@@ -7,7 +7,6 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
-import { paymentTypeLabel } from "@/lib/payment-types";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,12 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  FieldDescription,
-  FieldGroup,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
+import { FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const countFormatter = new Intl.NumberFormat("da-DK");
@@ -30,9 +24,6 @@ const countFormatter = new Intl.NumberFormat("da-DK");
 export function OnlinePosSalesChannels() {
   const settings = useQuery(api.integrations.onlinepos.channels.getSalesChannels);
   const save = useMutation(api.integrations.onlinepos.channels.setOnlinePaymentTypes);
-  const saveRecipe = useMutation(
-    api.integrations.onlinepos.channels.setRecipePaymentTypes,
-  );
   const backfill = useMutation(
     api.integrations.onlinepos.channels.backfillRecentPaymentTypes,
   );
@@ -53,27 +44,6 @@ export function OnlinePosSalesChannels() {
         online
           ? `${paymentType} tælles som online salg`
           : `${paymentType} tælles som salg i butik`,
-      );
-    } catch (error) {
-      toast.error(getUserErrorMessage(error, "Indstillingen kunne ikke gemmes"));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function toggleRecipe(paymentType: string, own: boolean) {
-    if (!settings) return;
-    setSaving(true);
-    try {
-      await saveRecipe({
-        paymentTypes: own
-          ? [...settings.recipePaymentTypes, paymentType]
-          : settings.recipePaymentTypes.filter((type) => type !== paymentType),
-      });
-      toast.success(
-        own
-          ? `${paymentTypeLabel(paymentType)} bruger egne ingredienser`
-          : `${paymentTypeLabel(paymentType)} bruger samme ingredienser som salg i butik`,
       );
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Indstillingen kunne ikke gemmes"));
@@ -137,27 +107,6 @@ export function OnlinePosSalesChannels() {
               />
             ))}
           </FieldGroup>
-        )}
-        {settings.onlinePaymentTypes.length > 0 && (
-          <FieldSet>
-            <FieldLegend>Egne ingredienser</FieldLegend>
-            <FieldDescription>
-              Markér de online betalingstyper, der kan have andre ingredienser.
-              Vælg dem under Bruges ved på produktets ingredienser. De andre
-              bruger samme ingredienser som salg i butik.
-            </FieldDescription>
-            <FieldGroup>
-              {settings.onlinePaymentTypes.map((paymentType) => (
-                <SettingsSwitchField
-                  key={paymentType}
-                  label={paymentType}
-                  checked={settings.recipePaymentTypes.includes(paymentType)}
-                  disabled={saving || !settings.canManage}
-                  onCheckedChange={(own) => void toggleRecipe(paymentType, own)}
-                />
-              ))}
-            </FieldGroup>
-          </FieldSet>
         )}
       </CardContent>
     </Card>
