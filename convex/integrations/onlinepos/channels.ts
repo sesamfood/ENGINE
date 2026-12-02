@@ -75,7 +75,7 @@ export const getSalesChannels = query({
     return {
       canManage,
       onlinePaymentTypes,
-      recipePaymentTypes: settings?.recipePaymentTypes ?? onlinePaymentTypes,
+      recipePaymentTypes: settings?.recipePaymentTypes ?? [],
       missingDayCount,
       paymentTypes: [...counts]
         .map(([paymentType, orderCount]) => ({ paymentType, orderCount }))
@@ -100,8 +100,8 @@ export const setOnlinePaymentTypes = mutation({
     if (paymentTypes.length > MAX_PAYMENT_TYPES) {
       throw new ConvexError("Vælg færre betalingstyper");
     }
-    const recipePaymentTypes = settings.recipePaymentTypes?.filter((type) =>
-      paymentTypes.includes(type),
+    const recipePaymentTypes = (settings.recipePaymentTypes ?? []).filter(
+      (type) => paymentTypes.includes(type),
     );
     await ctx.db.patch(settings._id, {
       onlinePaymentTypes: paymentTypes,
@@ -112,8 +112,8 @@ export const setOnlinePaymentTypes = mutation({
         (settings.stockMappingRevision ?? 0) +
         Number(
           !samePaymentTypes(
-            recipePaymentTypes ?? paymentTypes,
-            settings.recipePaymentTypes ?? settings.onlinePaymentTypes ?? [],
+            recipePaymentTypes,
+            settings.recipePaymentTypes ?? [],
           ),
         ),
     });
@@ -146,7 +146,7 @@ export const getRecipePaymentTypes = query({
       ctx,
       auth.organizationId,
     );
-    return settings?.recipePaymentTypes ?? settings?.onlinePaymentTypes ?? [];
+    return settings?.recipePaymentTypes ?? [];
   },
 });
 
@@ -167,7 +167,7 @@ export const setRecipePaymentTypes = mutation({
     if (paymentTypes.some((type) => !online.includes(type))) {
       throw new ConvexError("Markér betalingstypen som online først");
     }
-    const current = settings.recipePaymentTypes ?? online;
+    const current = settings.recipePaymentTypes ?? [];
     if (samePaymentTypes(paymentTypes, current)) return null;
     await ctx.db.patch(settings._id, {
       recipePaymentTypes: paymentTypes,

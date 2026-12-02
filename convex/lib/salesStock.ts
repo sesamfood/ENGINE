@@ -177,7 +177,7 @@ export function createSalesStockResolver(
         organizationId,
       ).then(
         (row) =>
-          new Set(row?.recipePaymentTypes ?? row?.onlinePaymentTypes ?? []),
+          new Set(row?.recipePaymentTypes ?? []),
       ))
     ).has(paymentType);
     const menus = await (menusLoaded ??= loadMenus(settings));
