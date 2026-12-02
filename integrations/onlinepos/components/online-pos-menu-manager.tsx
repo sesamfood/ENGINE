@@ -80,6 +80,8 @@ type OnlinePosMenusResult = NonNullable<
   FunctionReturnType<typeof api.onlinePosMenus.list>
 >;
 type OnlinePosMenu = OnlinePosMenusResult["menus"][number];
+type MenuLink = OnlinePosMenu["onlinePosProducts"][number];
+type Master = { id: Id<"onlinePosIntegrations">; name: string };
 type OnlinePosProductOption = FunctionReturnType<
   typeof api.onlinePosMenus.listOnlinePosProducts
 >[number];
@@ -189,11 +191,20 @@ type MenuPrefill = {
 
 function MasterMenuManager({
   integrationId,
+  masters,
   prefill,
 }: {
   integrationId: Id<"onlinePosIntegrations">;
+  masters: Master[];
   prefill: MenuPrefill | null;
 }) {
+  // Links without a master come from the legacy catalog, which only exists
+  // while the organization has a single master.
+  const isThisMaster = (link: MenuLink) =>
+    link.integrationId === integrationId ||
+    (link.integrationId === undefined && masters.length === 1);
+  const masterName = (link: MenuLink) =>
+    masters.find((master) => master.id === link.integrationId)?.name ?? null;
   const router = useRouter();
   const access = useAccess();
   const canManage = usePermission("integrations.manage");
@@ -246,6 +257,7 @@ function MasterMenuManager({
     null,
   );
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUnlinking, setIsUnlinking] = useState(false);
 
   async function loadOnlinePosProducts(force = false) {
     if (
@@ -288,7 +300,7 @@ function MasterMenuManager({
     if (!menuData) return;
     setEditor({ kind: "edit", menu });
     setMenuName(menu.name);
-    setSelectedMenuProductId(String(menu.onlinePosProductId));
+    setSelectedMenuProductId(null);
     setGroups(
       menu.groups.map((group) => ({
         ...group,
@@ -317,33 +329,21 @@ function MasterMenuManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function unlinkExtra(
-    menu: OnlinePosMenu,
-    extra: OnlinePosMenu["extraOnlinePosProducts"][number],
-  ) {
+  async function unlink(menu: OnlinePosMenu, link: MenuLink) {
+    setIsUnlinking(true);
     try {
       await unlinkOnlinePosProduct({
         menuId: menu.id,
-        onlinePosProductId: extra.onlinePosProductId,
+        onlinePosProductId: link.onlinePosProductId,
+        integrationId: link.integrationId,
       });
-      setEditor((current) =>
-        current?.kind === "edit" && current.menu.id === menu.id
-          ? {
-              kind: "edit",
-              menu: {
-                ...current.menu,
-                extraOnlinePosProducts: current.menu.extraOnlinePosProducts.filter(
-                  (row) => row.onlinePosProductId !== extra.onlinePosProductId,
-                ),
-              },
-            }
-          : current,
-      );
-      toast.success(`${extra.name} er fjernet fra menuen`);
+      toast.success(`${link.name} er fjernet fra menuen`);
     } catch (error) {
       toast.error(
         getUserErrorMessage(error, "Koblingen kunne ikke fjernes. Prøv igen."),
       );
+    } finally {
+      setIsUnlinking(false);
     }
   }
 
@@ -385,7 +385,7 @@ function MasterMenuManager({
       setFormError(`Navnet må højst være ${MAX_MENU_NAME_LENGTH} tegn.`);
       return;
     }
-    if (menuProductId === null) {
+    if (menuProductId === null && editor?.kind !== "edit") {
       setFormError("Vælg menuen fra OnlinePOS.");
       return;
     }
@@ -444,7 +444,7 @@ function MasterMenuManager({
         integrationId,
         menuId: editor?.kind === "edit" ? editor.menu.id : null,
         name,
-        onlinePosProductId: menuProductId,
+        onlinePosProductId: menuProductId ?? undefined,
         groups: resolvedGroups,
       });
       toast.success(
@@ -517,48 +517,39 @@ function MasterMenuManager({
   }
 
   const currentMenuId = editor?.kind === "edit" ? editor.menu.id : null;
-  const menuPosIds = (menu: OnlinePosMenu) => [
-    menu.onlinePosProductId,
-    ...menu.extraOnlinePosProducts.map((extra) => extra.onlinePosProductId),
-  ];
+  // Live copy, so links changed elsewhere show while the editor is open.
+  const editedMenu =
+    menuData.menus.find((menu) => menu.id === currentMenuId) ??
+    (editor?.kind === "edit" ? editor.menu : null);
+  const menuPosIds = (menu: OnlinePosMenu) =>
+    menu.onlinePosProducts.flatMap((link) =>
+      isThisMaster(link) ? [link.onlinePosProductId] : [],
+    );
   const configuredMenuProductIds = new Set(
     menuData.menus.filter((menu) => menu.id !== currentMenuId).flatMap(menuPosIds),
+  );
+  const currentMenuProductIds = new Set(
+    editedMenu ? menuPosIds(editedMenu) : [],
   );
   const selectedOnlinePosProductId = selectedMenuProductId
     ? parseProductId(selectedMenuProductId)
     : null;
-  const assignedMenuProductIds = configuredMenuProductIds;
   const menuProductOptions = (onlinePosProductOptions ?? []).map((product) => ({
     value: String(product.id),
     label: onlinePosProductLabel(product),
     searchName: product.name,
     searchText: product.groupName,
-    disabled: assignedMenuProductIds.has(product.id),
+    disabled:
+      configuredMenuProductIds.has(product.id) ||
+      currentMenuProductIds.has(product.id),
   }));
-  if (
-    editor?.kind === "edit" &&
-    !menuProductOptions.some(
-      (option) => option.value === String(editor.menu.onlinePosProductId),
-    )
-  ) {
-    menuProductOptions.unshift({
-      value: String(editor.menu.onlinePosProductId),
-      searchName: editor.menu.onlinePosProductName,
-      searchText: editor.menu.groupName,
-      label: onlinePosProductLabel({
-        id: editor.menu.onlinePosProductId,
-        name: editor.menu.onlinePosProductName,
-        groupName: editor.menu.groupName,
-      }),
-      disabled: true,
-    });
-  }
   const catalogProducts: MenuCatalogProduct[] = (
     mappingOptions?.products ?? []
   ).map((product) => {
     const isMenuProduct =
       product.onlinePosProductId !== null &&
       (configuredMenuProductIds.has(product.onlinePosProductId) ||
+        currentMenuProductIds.has(product.onlinePosProductId) ||
         product.onlinePosProductId === selectedOnlinePosProductId);
     return {
       id: product.id,
@@ -587,9 +578,12 @@ function MasterMenuManager({
       }
     }
   }
-  const selectedMenuIsAvailable = menuProductOptions.some(
-    (option) => option.value === selectedMenuProductId && !option.disabled,
-  );
+  // Editing keeps the menu's links; a new selection adds one from this master.
+  const selectedMenuIsAvailable =
+    (editor?.kind === "edit" && selectedMenuProductId === null) ||
+    menuProductOptions.some(
+      (option) => option.value === selectedMenuProductId && !option.disabled,
+    );
   const selectedProductIds = groups.flatMap((group) => group.productIds);
   const totalSelections = groups.reduce(
     (total, group) => total + Number(group.quantity),
@@ -630,8 +624,9 @@ function MasterMenuManager({
     menuData.enabled &&
     !editorOptionsLoading &&
     !isSaving &&
-    !loadingOnlinePosProducts &&
-    onlinePosProductsError === null &&
+    // Only a new link needs the OnlinePOS product list.
+    ((editor?.kind === "edit" && selectedMenuProductId === null) ||
+      (!loadingOnlinePosProducts && onlinePosProductsError === null)) &&
     menuName.trim().length > 0 &&
     menuName.trim().length <= MAX_MENU_NAME_LENGTH &&
     selectedMenuIsAvailable &&
@@ -666,7 +661,7 @@ function MasterMenuManager({
               Navngiv menuen, vælg det tilsvarende produkt i OnlinePOS, og vælg
               dens produktgrupper fra produktkataloget. De efterfølgende
               produktlinjer til 0 kr. samles under menuen via produkternes
-              OnlinePOS-koblinger.
+              OnlinePOS-koblinger. Menuerne gælder for alle masterforbindelser.
             </p>
           </div>
           <DialogTrigger
@@ -840,11 +835,55 @@ function MasterMenuManager({
                 }}
               />
             </Field>
+            {editedMenu && editedMenu.onlinePosProducts.length > 0 ? (
+              <Field>
+                <FieldLabel>Koblinger i OnlinePOS</FieldLabel>
+                <ul className="flex flex-col divide-y rounded-lg border">
+                  {editedMenu.onlinePosProducts.map((link) => {
+                    const master = masters.length > 1 ? masterName(link) : null;
+                    return (
+                      <li
+                        key={`${link.integrationId ?? ""}:${link.onlinePosProductId}`}
+                        className="flex min-h-11 items-center justify-between gap-2 py-1 pr-1 pl-3"
+                      >
+                        <span className="flex min-w-0 flex-col text-sm">
+                          <span className="break-words">{link.name}</span>
+                          {master ? (
+                            <span className="text-muted-foreground">
+                              {master}
+                            </span>
+                          ) : null}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-11"
+                          aria-label={
+                            master
+                              ? `Fjern ${link.name} (${master}) fra menuen`
+                              : `Fjern ${link.name} fra menuen`
+                          }
+                          disabled={isSaving || isUnlinking || !menuData.enabled}
+                          onClick={() => void unlink(editedMenu, link)}
+                        >
+                          <XIcon />
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Field>
+            ) : null}
             <Field
               data-invalid={Boolean(formError)}
               data-disabled={menuFieldDisabled}
             >
-              <FieldLabel>Menu i OnlinePOS</FieldLabel>
+              <FieldLabel>
+                {editor?.kind === "edit"
+                  ? "Tilføj kobling fra OnlinePOS"
+                  : "Menu i OnlinePOS"}
+              </FieldLabel>
               <CreatableCombobox
                 productSearch
                 options={menuProductOptions}
@@ -853,41 +892,18 @@ function MasterMenuManager({
                   setSelectedMenuProductId(value);
                   setFormError("");
                 }}
-                placeholder="Vælg menu"
+                placeholder={
+                  editor?.kind === "edit" ? "Vælg produkt" : "Vælg menu"
+                }
                 allowCreate={false}
                 disabled={menuFieldDisabled}
-                ariaLabel="Menu i OnlinePOS"
+                ariaLabel={
+                  editor?.kind === "edit"
+                    ? "Tilføj kobling fra OnlinePOS"
+                    : "Menu i OnlinePOS"
+                }
               />
             </Field>
-            {editor?.kind === "edit" &&
-            editor.menu.extraOnlinePosProducts.length > 0 ? (
-              <Field>
-                <FieldLabel>Solgt også som</FieldLabel>
-                <ul className="flex flex-col divide-y rounded-lg border">
-                  {editor.menu.extraOnlinePosProducts.map((extra) => (
-                    <li
-                      key={extra.onlinePosProductId}
-                      className="flex min-h-11 items-center justify-between gap-2 py-1 pr-1 pl-3"
-                    >
-                      <span className="min-w-0 text-sm break-words">
-                        {extra.name}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-11"
-                        aria-label={`Fjern ${extra.name} fra menuen`}
-                        disabled={isSaving || !menuData.enabled}
-                        onClick={() => void unlinkExtra(editor.menu, extra)}
-                      >
-                        <XIcon />
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </Field>
-            ) : null}
             {groups.map((group, index) => {
               const quantity = Number(group.quantity);
               const quantityValid =
@@ -1031,8 +1047,7 @@ function MasterMenuManager({
               <PlusIcon data-icon="inline-start" />
               Tilføj gruppe
             </Button>
-            {selectedOnlinePosProductId !== null &&
-            unmappedSelectedProducts.length > 0 ? (
+            {unmappedSelectedProducts.length > 0 ? (
               <Alert>
                 <CircleAlertIcon aria-hidden="true" />
                 <AlertTitle>
@@ -1163,6 +1178,7 @@ export function OnlinePosMenuManager() {
         <MasterMenuManager
           key={master.id}
           integrationId={master.id}
+          masters={settings.masters}
           prefill={prefill}
         />
       ) : (

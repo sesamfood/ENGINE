@@ -6,7 +6,11 @@ import {
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { menuGroups, menuOnlinePosProductIds } from "./menuGroups";
+import {
+  loadCatalogMenus,
+  menuGroups,
+  menuOnlinePosProductIds,
+} from "./menuGroups";
 import { createProductStockResolver } from "./productStock";
 import { salesOrderExternalId } from "./salesRollup";
 import { toDefaultUnit } from "./stock";
@@ -125,23 +129,12 @@ export function createSalesStockResolver(
     };
   }
 
-  // At most 100 menus, and extra POS ids have no index, so load them all once.
+  // Extra POS ids have no index, so load the menus once.
   async function loadMenus(settings: Doc<"onlinePosIntegrations"> | null) {
-    const rows = await ctx.db
-      .query("onlinePosMenus")
-      .withIndex("by_organizationId_and_integrationId", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("integrationId", onlinePosCatalogId(settings)),
-      )
-      .take(101);
-    if (rows.length > 100)
-      throw new ConvexError(
-        "Der er for mange OnlinePOS-koblinger til lagersynkronisering",
-      );
+    const catalogId = onlinePosCatalogId(settings);
     const result = new Map<string, Doc<"onlinePosMenus">>();
-    for (const menu of rows)
-      for (const id of menuOnlinePosProductIds(menu))
+    for (const menu of await loadCatalogMenus(ctx, organizationId, catalogId))
+      for (const id of menuOnlinePosProductIds(menu, catalogId))
         if (!result.has(String(id))) result.set(String(id), menu);
     return result;
   }

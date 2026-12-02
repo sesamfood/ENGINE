@@ -9,6 +9,7 @@ import { unitPriceFromLineTotal } from "./integrations/onlinepos/lib/api";
 import { backfillDailyPaymentTypes } from "./lib/salesRollup";
 import { gramsPerUnit } from "../lib/containers";
 import { syncTargetDashboard } from "./lib/targetDashboards";
+import { menuLinks, menuLinksPatch } from "./lib/menuGroups";
 
 const ONLINE_POS_SOURCE = "onlinePos";
 
@@ -317,3 +318,11 @@ export const runFoodSafetyRename = migrations.runner([
   internal.migrations.renameFoodSafetyFeedback,
   internal.migrations.renameFoodSafetyAuditLog,
 ]);
+
+// Menus became company-wide: fold the owning master and extras into one list.
+// Run once with `npx convex run migrations:migrateMenuLinks`.
+export const migrateMenuLinks = migrations.define({
+  table: "onlinePosMenus",
+  migrateOne: (_ctx, menu) =>
+    menu.onlinePosProducts ? undefined : menuLinksPatch(menuLinks(menu)),
+});

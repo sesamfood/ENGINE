@@ -15,7 +15,13 @@ import {
   requireCatalogManager,
   requireIntegrationManager,
 } from "../../lib/auth";
-import { menuGroups, menuOnlinePosProductIds } from "../../lib/menuGroups";
+import {
+  loadOrganizationMenus,
+  menuGroups,
+  menuLinks,
+  menuLinksPatch,
+  menuOnlinePosProductIds,
+} from "../../lib/menuGroups";
 import { getProductCategoryIds } from "../../lib/productCategories";
 import {
   invalidateSalesStockMappings,
@@ -125,7 +131,12 @@ async function recordModifierPairs(
     orders.set(line.orderKey, order);
   }
   if (![...orders.values()].some((order) => order.length > 1)) return;
-  const catalog = await loadCatalog(ctx, organizationId, master);
+  const catalog = await loadCatalog(
+    ctx,
+    organizationId,
+    master,
+    loadOrganizationMenus(ctx, organizationId),
+  );
   const pairs = new Map<
     string,
     { onlinePosProductId: number; productId: Id<"products">; occurredAt: number }
@@ -223,10 +234,12 @@ async function loadSold(
     .take(MAX_SOLD);
 }
 
+// Menus are company-wide, so callers load them once for every master.
 async function loadCatalog(
   ctx: QueryCtx,
   organizationId: string,
   master: Doc<"onlinePosIntegrations">,
+  organizationMenus: Promise<Doc<"onlinePosMenus">[]>,
 ) {
   const catalogId = onlinePosCatalogId(master);
   const [mappings, menus] = await Promise.all([
@@ -236,12 +249,7 @@ async function loadCatalog(
         q.eq("organizationId", organizationId).eq("integrationId", catalogId),
       )
       .take(501),
-    ctx.db
-      .query("onlinePosMenus")
-      .withIndex("by_organizationId_and_integrationId", (q) =>
-        q.eq("organizationId", organizationId).eq("integrationId", catalogId),
-      )
-      .take(101),
+    organizationMenus,
   ]);
   return {
     products: new Map(
@@ -249,7 +257,9 @@ async function loadCatalog(
     ),
     menus: new Map(
       menus.flatMap((menu) =>
-        menuOnlinePosProductIds(menu).map((id) => [id, menu] as const),
+        menuOnlinePosProductIds(menu, catalogId).map(
+          (id) => [id, menu] as const,
+        ),
       ),
     ),
   };
@@ -373,11 +383,17 @@ export const getUnmappedSales = query({
           additions: Doc<"productIngredientAdditions">[];
         }
       | undefined;
+    let organizationMenus: Promise<Doc<"onlinePosMenus">[]> | undefined;
     for (const master of masters) {
       const sold = await loadSold(ctx, organizationId, master, args.since);
       if (sold.length === 0) continue;
       const [catalog, modifierDefaults] = await Promise.all([
-        loadCatalog(ctx, organizationId, master),
+        loadCatalog(
+          ctx,
+          organizationId,
+          master,
+          (organizationMenus ??= loadOrganizationMenus(ctx, organizationId)),
+        ),
         ctx.db
           .query("onlinePosModifierMappings")
           .withIndex("by_organizationId_and_integrationId", (q) =>
@@ -476,10 +492,16 @@ export const getProductsWithoutIngredients = query({
     const { organizationId } = await requireCatalogManager(ctx);
     const masters = await loadMasters(ctx, organizationId);
     const productIds = new Set<Id<"products">>();
+    let organizationMenus: Promise<Doc<"onlinePosMenus">[]> | undefined;
     for (const master of masters) {
       const sold = await loadSold(ctx, organizationId, master, args.since);
       if (sold.length === 0) continue;
-      const catalog = await loadCatalog(ctx, organizationId, master);
+      const catalog = await loadCatalog(
+        ctx,
+        organizationId,
+        master,
+        (organizationMenus ??= loadOrganizationMenus(ctx, organizationId)),
+      );
       for (const row of sold) {
         const menu = catalog.menus.get(row.onlinePosProductId);
         if (menu) {
@@ -671,12 +693,7 @@ export const applyIdRemap = internalMutation({
           q.eq("organizationId", organizationId).eq("integrationId", master._id),
         )
         .take(MAX_MODIFIER_DEFAULTS + 1),
-      ctx.db
-        .query("onlinePosMenus")
-        .withIndex("by_organizationId_and_integrationId", (q) =>
-          q.eq("organizationId", organizationId).eq("integrationId", catalogId),
-        )
-        .take(101),
+      loadOrganizationMenus(ctx, organizationId),
       ctx.db
         .query("productIngredients")
         .withIndex("by_organizationId_and_productId", (q) =>
@@ -694,7 +711,6 @@ export const applyIdRemap = internalMutation({
     for (const [rows, table, key] of [
       [mappings, "onlinePosProductMappings", "products"],
       [modifiers, "onlinePosModifierMappings", "modifiers"],
-      [menus, "onlinePosMenus", "menus"],
     ] as const) {
       const used = new Set(rows.map((row) => row.onlinePosProductId));
       for (const row of rows) {
@@ -709,6 +725,30 @@ export const applyIdRemap = internalMutation({
         await ctx.db.patch(table, row._id, { onlinePosProductId: to });
         counts[key] += 1;
       }
+    }
+    const usedMenuIds = new Set(
+      menus.flatMap((menu) => menuOnlinePosProductIds(menu, catalogId)),
+    );
+    for (const menu of menus) {
+      let changed = false;
+      const links = menuLinks(menu).map((link) => {
+        const to =
+          link.integrationId === catalogId
+            ? remap.get(link.onlinePosProductId)
+            : undefined;
+        if (to === undefined) return link;
+        if (usedMenuIds.has(to)) {
+          counts.conflicts += 1;
+          return link;
+        }
+        usedMenuIds.delete(link.onlinePosProductId);
+        usedMenuIds.add(to);
+        changed = true;
+        counts.menus += 1;
+        return { ...link, onlinePosProductId: to };
+      });
+      if (changed)
+        await ctx.db.patch("onlinePosMenus", menu._id, menuLinksPatch(links));
     }
     const legacy = (integrationId?: Id<"onlinePosIntegrations">, companyId?: number) =>
       integrationId === master._id && companyId === master.companyId;
