@@ -28,7 +28,13 @@ import {
   getCurrentCount,
   getOpenAdHocCount,
 } from "./lib/countWindow";
-import { addStock, normalizeStock, setStock, toDefaultUnit } from "./lib/stock";
+import {
+  addStock,
+  findCountMovement,
+  normalizeStock,
+  setStock,
+  toDefaultUnit,
+} from "./lib/stock";
 import { createProductStockResolver } from "./lib/productStock";
 import { unitNameFor } from "../lib/unit-system";
 import { recordAudit, requireAuditReason } from "./lib/audit";
@@ -363,15 +369,6 @@ async function reconcileStock(
   },
 ) {
   const { organizationId, productId, quantity } = args;
-  const previousStock = await setStock(
-    ctx,
-    organizationId,
-    args.locationId,
-    productId,
-    quantity,
-    args.now,
-  );
-  if (!previousStock?.lastCountedAt) return;
   const product = await ctx.db.get("products", productId);
   const defaultUnit = product
     ? await ctx.db.get("units", product.defaultUnitId)
@@ -384,6 +381,22 @@ async function reconcileStock(
   ) {
     throw new ConvexError("Produktet eller standardenheden blev ikke fundet");
   }
+  const previousStock = await setStock(
+    ctx,
+    organizationId,
+    args.locationId,
+    productId,
+    quantity,
+    args.now,
+    {
+      countId: args.countId,
+      unitId: defaultUnit._id,
+      salesDeducted: args.onlinePosConnected,
+    },
+  );
+  // Svind is read from stockMovements; this frozen row serves the Count waste
+  // report and Counts whose previous Count predates the log.
+  if (!previousStock?.lastCountedAt) return;
   await ctx.db.insert("countReconciliationItems", {
     organizationId,
     countId: args.countId,
@@ -1527,9 +1540,10 @@ async function deductIngredientsToZero(
     }
     deltas.push({ productId: ingredient.ingredientProductId, quantity });
   }
-  await addStock(ctx, organizationId, locationId, productId, missing);
+  const movement = { kind: "recipe" as const, occurredAt: Date.now(), sourceId: productId };
+  await addStock(ctx, organizationId, locationId, productId, missing, movement);
   for (const delta of deltas) {
-    await addStock(ctx, organizationId, locationId, delta.productId, -delta.quantity);
+    await addStock(ctx, organizationId, locationId, delta.productId, -delta.quantity, movement);
   }
   return true;
 }
@@ -1653,7 +1667,67 @@ export const adjustLocationStock = mutation({
       .unique();
     const previous = stock?.quantity ?? 0;
     if (quantity === previous) return null;
-    await addStock(ctx, organizationId, location._id, product._id, quantity - previous);
+    const delta = quantity - previous;
+    const count =
+      stock?.lastCountedAt === undefined
+        ? null
+        : await findCountMovement(
+            ctx,
+            organizationId,
+            location._id,
+            product._id,
+            stock.lastCountedAt,
+            stock.lastCountedAt,
+          );
+    // With no other movement since the product's last Count, the correction fixes
+    // that Count: its counted quantity changes, so the svind report shows the
+    // corrected Count instead of the correction as svind.
+    let fixesCount = count !== null;
+    if (count) {
+      for await (const row of ctx.db
+        .query("stockMovements")
+        .withIndex("by_org_location_product_occurredAt", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", location._id)
+            .eq("productId", product._id)
+            .gte("occurredAt", count.occurredAt),
+        )) {
+        if (row.kind !== "count" && row.kind !== "correction") {
+          fixesCount = false;
+          break;
+        }
+      }
+    }
+    const factor = !count || !fixesCount
+      ? null
+      : count.unitId === product.defaultUnitId
+        ? 1
+        : await toDefaultUnit(ctx, organizationId, product._id, count.unitId, 1);
+    if (count && factor) {
+      const countDelta = delta / factor;
+      await ctx.db.patch("stockMovements", count._id, {
+        quantity: normalizeStock(count.quantity + countDelta),
+      });
+      const countId = count.sourceId as Id<"counts">;
+      for await (const item of ctx.db
+        .query("countReconciliationItems")
+        .withIndex("by_organizationId_and_countId", (q) =>
+          q.eq("organizationId", organizationId).eq("countId", countId),
+        )) {
+        if (item.productId !== product._id) continue;
+        await ctx.db.patch("countReconciliationItems", item._id, {
+          countedQuantity: normalizeStock(item.countedQuantity + countDelta),
+        });
+        break;
+      }
+    }
+    // Logged as a correction, which the svind report does not count as a movement.
+    await addStock(ctx, organizationId, location._id, product._id, delta, {
+      kind: "correction",
+      occurredAt: Date.now(),
+      sourceId: factor ? count?.sourceId : undefined,
+    });
     await recordAudit(ctx, auth, {
       action: "count.stockAdjusted",
       entityTable: "products",

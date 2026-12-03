@@ -558,7 +558,10 @@ async function applyTransferStock(
     factorToDefault?: number;
   }>,
   direction: 1 | -1,
+  transferId: Id<"transfers">,
+  transferredAt: number,
 ) {
+  const movement = { kind: "transfer" as const, occurredAt: transferredAt, sourceId: transferId };
   for (const item of items) {
     const product = await ctx.db.get("products", item.productId);
     if (!product || product.organizationId !== organizationId) continue;
@@ -568,8 +571,8 @@ async function applyTransferStock(
     const delta = normalizeStock(
       item.quantity * item.factorToDefault * direction,
     );
-    await addStock(ctx, organizationId, fromLocationId, item.productId, -delta);
-    await addStock(ctx, organizationId, toLocationId, item.productId, delta);
+    await addStock(ctx, organizationId, fromLocationId, item.productId, -delta, movement);
+    await addStock(ctx, organizationId, toLocationId, item.productId, delta, movement);
   }
 }
 
@@ -663,6 +666,8 @@ export async function insertTransfer(
       args.toLocationId,
       resolvedItems,
       1,
+      transferId,
+      args.transferredAt,
     );
   }
 
@@ -762,6 +767,8 @@ export const updateTransfer = mutation({
         transfer.toLocationId,
         existingItems,
         -1,
+        transfer._id,
+        transfer.transferredAt,
       );
       await applyTransferStock(
         ctx,
@@ -770,6 +777,8 @@ export const updateTransfer = mutation({
         args.toLocationId,
         resolvedItems,
         1,
+        transfer._id,
+        args.transferredAt,
       );
     }
 
@@ -870,6 +879,8 @@ export const deleteTransfer = mutation({
         transfer.toLocationId,
         items,
         -1,
+        transfer._id,
+        transfer.transferredAt,
       );
     }
     for (const item of items) {

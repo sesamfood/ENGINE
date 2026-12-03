@@ -1389,6 +1389,7 @@ export const registerWaste = mutation({
       location._id,
       product._id,
       -defaultQuantity,
+      { kind: "waste", occurredAt: now, sourceId: registrationId },
     );
     await addRegistrationStats(ctx, registration);
     await Promise.all([
@@ -1663,6 +1664,7 @@ async function voidRegistration(
     registration.locationId,
     registration.productId,
     registration.defaultQuantity,
+    { kind: "waste", occurredAt: registration.registeredAt, sourceId: registration._id, unitId: registration.defaultUnitId },
   );
   await decrementStats(ctx, registration, periods, true);
   await recordAudit(ctx, auth, {
