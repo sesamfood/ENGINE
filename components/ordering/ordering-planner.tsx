@@ -125,11 +125,16 @@ import {
 } from "@/lib/ordering-forecast";
 import { prepDaysAfter, windowCoverageDays } from "@/lib/prep-days";
 import { dateTimeFormatter, parseDateKey } from "@/lib/date";
+import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
 
 const numberFormatter = new Intl.NumberFormat("da-DK", {
   maximumFractionDigits: 6,
+});
+const stockFormatter = new Intl.NumberFormat("da-DK", {
+  maximumFractionDigits: 2,
+  signDisplay: "negative",
 });
 const priceFormatter = new Intl.NumberFormat("da-DK", {
   minimumFractionDigits: 2,
@@ -333,6 +338,10 @@ function Planner({
   }, [editOrder]);
   const internalProductIds = useMemo(
     () => new Set(internalSupplier?.productIds),
+    [internalSupplier],
+  );
+  const unitEnabled = useMemo(
+    () => orderUnitRule(internalSupplier ?? {}),
     [internalSupplier],
   );
   const supplierName = supplier?.name ?? internalSupplier?.name;
@@ -636,15 +645,21 @@ function Planner({
     ) {
       return [];
     }
-    // Internal orders start in the unit last ordered, suggested in whole units.
-    const recentUnit = internalSupplier
-      ? product.units.find(
-          (unit) =>
-            unit.id !== product.unitId &&
-            unit.id === recentUnitIds.get(product.id),
-        )
+    // Internal orders use the supplier's enabled units, starting in the unit
+    // last ordered and suggested in whole units.
+    const units = internalSupplier
+      ? product.units.filter((unit) => unitEnabled(product.id, unit.id))
+      : product.units;
+    // Keep a Produkt whose units are all disabled only to fix an order being edited.
+    if (!units.length && !editLines.has(product.id)) return [];
+    const internalUnit = internalSupplier
+      ? (units.find((unit) => unit.id === recentUnitIds.get(product.id)) ??
+        units.find((unit) => unit.id === product.unitId) ??
+        units[0])
       : undefined;
-    const orderUnitId = link?.unitId ?? recentUnit?.id ?? product.unitId;
+    const recentUnit =
+      internalUnit?.id === product.unitId ? undefined : internalUnit;
+    const orderUnitId = link?.unitId ?? internalUnit?.id ?? product.unitId;
     const factor = link?.factorToDefault ?? recentUnit?.factor;
     const catalogItem = link
       ? catalogByNumber.get(link.productNumber)
@@ -652,7 +667,7 @@ function Planner({
     const packs =
       product.forecast.suggested === null || !factor
         ? product.forecast.suggested
-        : Math.ceil(product.forecast.suggested / factor - 1e-9);
+        : Math.ceil(product.forecast.suggested / factor - 1e-9) || 0;
     const suggested =
       packs && catalogItem ? Math.max(packs, catalogItem.minOrder) : packs;
     const key = `${locationId}:${product.id}:${orderUnitId}`;
@@ -666,7 +681,16 @@ function Planner({
       (internalSupplier && (unitLines[key] ?? editStart)) || [
         { unitId: orderUnitId, input },
       ]
-    ).map((line) => ({ ...line, quantity: parseOrderQuantity(line.input) }));
+    ).map((line) => {
+      const quantity = parseOrderQuantity(line.input);
+      // Edited orders and drafts can hold a unit disabled since; it must be 0 or changed.
+      const disabled = !units.some((unit) => unit.id === line.unitId);
+      return {
+        ...line,
+        disabled,
+        quantity: disabled && quantity !== 0 ? null : quantity,
+      };
+    });
     const quantity = internalSupplier
       ? lines.some((line) => line.quantity === null)
         ? null
@@ -674,9 +698,19 @@ function Planner({
       : link && parsed !== null && !Number.isInteger(parsed)
         ? null
         : parsed;
+    // Stock is kept in the default unit; show it in the first order unit.
+    const stockUnit = link
+      ? { name: link.unitName, factor: link.factorToDefault }
+      : product.units.find((unit) => unit.id === lines[0]?.unitId);
     return [
       {
         ...product,
+        orderUnits: units,
+        stock:
+          product.stock !== null && stockUnit?.factor
+            ? product.stock / stockUnit.factor
+            : product.stock,
+        stockUnitName: stockUnit?.factor ? stockUnit.name : product.unitName,
         key,
         input,
         quantity,
@@ -851,10 +885,10 @@ function Planner({
                 disabled={busy}
               >
                 <SelectTrigger
-                  aria-label="Prepdag"
+                  aria-label="Intern levering"
                   className="h-11 w-full"
                 >
-                  <span className="text-muted-foreground">Prepdag</span>
+                  <span className="text-muted-foreground">Intern levering</span>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1085,7 +1119,7 @@ function Planner({
   function unitLinesInput(row: (typeof rows)[number]) {
     const setLines = (lines: { unitId: Id<"units">; input: string }[]) =>
       setUnitLines((current) => ({ ...current, [row.key]: lines }));
-    const unusedUnits = row.units.filter(
+    const unusedUnits = row.orderUnits.filter(
       (unit) => !row.lines.some((line) => line.unitId === unit.id),
     );
     return (
@@ -1097,10 +1131,11 @@ function Planner({
             .filter(
               (unit) =>
                 unit.id === line.unitId ||
-                !row.lines.some((other) => other.unitId === unit.id),
+                (row.orderUnits.some((item) => item.id === unit.id) &&
+                  !row.lines.some((other) => other.unitId === unit.id)),
             )
             .map((unit) => ({ value: unit.id, label: unit.name }));
-          const update = (next: Partial<(typeof row.lines)[number]>) =>
+          const update = (next: { unitId?: Id<"units">; input?: string }) =>
             setLines(
               row.lines.map((item, itemIndex) => ({
                 unitId: item.unitId,
@@ -1109,8 +1144,8 @@ function Planner({
               })),
             );
           return (
+            <div key={index} className="flex flex-col gap-1">
             <Field
-              key={index}
               orientation="horizontal"
               data-invalid={line.quantity === null}
             >
@@ -1168,6 +1203,10 @@ function Planner({
                 </Button>
               ) : null}
             </Field>
+            {line.disabled && line.quantity === null ? (
+              <FieldError>Enheden kan ikke længere bestilles. Vælg en anden.</FieldError>
+            ) : null}
+            </div>
           );
         })}
         <div className="flex flex-wrap gap-1">
@@ -1613,9 +1652,9 @@ function Planner({
                       <TableCell className="whitespace-normal">
                         {row.stock === null
                           ? "Ukendt"
-                          : numberFormatter.format(row.stock)}
+                          : stockFormatter.format(row.stock)}
                         <div className="text-xs text-muted-foreground">
-                          {row.unitName}
+                          {row.stockUnitName}
                         </div>
                       </TableCell>
                       <TableCell className="whitespace-normal">
@@ -1707,10 +1746,11 @@ function Planner({
           <AppBottomBar>
             <div className="mx-auto flex w-full max-w-(--container-page) flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               {navigation ? <div className="min-w-0" inert={busy}>{navigation}</div> : null}
-              <div className="flex flex-col gap-2 sm:ml-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-              <div className="flex items-center gap-1">
-                <p className="font-medium">
-                  {plannedCount} produkter i bestillingen
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:ml-auto sm:gap-4">
+              <div className="flex flex-1 basis-32 items-center gap-1 sm:flex-initial">
+                <p className="text-sm font-medium sm:text-base">
+                  {plannedCount} produkter
+                  <span className="max-sm:sr-only"> i bestillingen</span>
                   {catalogSupplier && catalog
                     ? ` · ${priceFormatter.format(orderTotal)} kr.${missingPrices ? " (uden ukendte priser)" : ""}`
                     : ""}
@@ -1720,12 +1760,12 @@ function Planner({
                   content="Bestillingen og CSV-filen indeholder alle medtagne produkter med mængder over 0, også uden for søgningen."
                 />
               </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="ml-auto flex gap-2">
                   {editing ? (
                     <Button
                       size="lg"
                       variant="outline"
-                      className="h-12 flex-1 sm:flex-none"
+                      className="h-11 sm:h-12"
                       disabled={busy}
                       render={<Link href="/ordering/history" />}
                       nativeButton={false}
@@ -1736,7 +1776,7 @@ function Planner({
                   <Button
                     size="lg"
                     variant="outline"
-                    className="h-12 flex-1 sm:flex-none"
+                    className="h-11 max-sm:w-11 sm:h-12"
                     disabled={
                       !canExport ||
                       loading ||
@@ -1752,11 +1792,11 @@ function Planner({
                     ) : (
                       <DownloadIcon data-icon="inline-start" />
                     )}
-                    Eksportér CSV
+                    <span className="sr-only sm:not-sr-only">Eksportér CSV</span>
                   </Button>
                   <Button
                     size="lg"
-                    className="h-12 flex-1 sm:flex-none"
+                    className="h-11 sm:h-12"
                     disabled={
                       !canPlace ||
                       loading ||
