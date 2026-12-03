@@ -883,7 +883,7 @@ function ProductPicker({
                         </CardHeader>
                       </button>
                       {checked ? (
-                        <CardContent>
+                        <CardContent appearance="product">
                           <DropdownMenu>
                             <DropdownMenuTrigger
                               render={
