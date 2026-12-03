@@ -7,6 +7,7 @@ import {
   CheckIcon,
   PackageOpenIcon,
   PlusIcon,
+  RulerIcon,
   SearchIcon,
   StoreIcon,
 } from "lucide-react";
@@ -54,6 +55,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyDescription,
@@ -696,8 +705,8 @@ function ProductPicker({
         <DialogHeader>
           <DialogTitle>Produkter hos {name}</DialogTitle>
           <DialogDescription>
-            Tryk på et produkt for at vælge eller fravælge det. Fjern
-            fluebenet ved de enheder, et valgt produkt ikke kan bestilles i.
+            Tryk på et produkt for at vælge eller fravælge det. Vælg
+            enhederne for et valgt produkt under Enheder.
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-4">
@@ -799,32 +808,59 @@ function ProductPicker({
                       </button>
                       {checked && options.length > 1 ? (
                         <CardContent>
-                          <div
-                            role="group"
-                            aria-label={`Enheder for ${product.name}`}
-                            className="flex flex-wrap gap-1"
-                          >
-                            {options.map((unit) => {
-                              const key = `${product.id}:${unit.id}`;
-                              return (
-                                <label
-                                  key={unit.id}
-                                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
-                                >
-                                  <Checkbox
-                                    checked={!disabledUnits.has(key)}
-                                    onCheckedChange={(on) => {
-                                      const next = new Set(disabledUnits);
-                                      if (on) next.delete(key);
-                                      else next.add(key);
-                                      onDisabledUnitsChange(next);
-                                    }}
-                                  />
-                                  {unit.name}
-                                </label>
-                              );
-                            })}
-                          </div>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="lg"
+                                  className="min-h-11 w-full"
+                                  aria-label={`Vælg enheder for ${product.name}`}
+                                />
+                              }
+                            >
+                              <RulerIcon data-icon="inline-start" />
+                              Enheder
+                              <Badge variant="secondary">
+                                {
+                                  options.filter(
+                                    (unit) =>
+                                      !disabledUnits.has(
+                                        `${product.id}:${unit.id}`,
+                                      ),
+                                  ).length
+                                }
+                                /{options.length}
+                              </Badge>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent className="min-w-56">
+                              <DropdownMenuGroup>
+                                <DropdownMenuLabel>
+                                  Kan bestilles i
+                                </DropdownMenuLabel>
+                                {options.map((unit) => {
+                                  const key = `${product.id}:${unit.id}`;
+                                  return (
+                                    <DropdownMenuCheckboxItem
+                                      key={unit.id}
+                                      className="min-h-11"
+                                      closeOnClick={false}
+                                      checked={!disabledUnits.has(key)}
+                                      onCheckedChange={(on) => {
+                                        const next = new Set(disabledUnits);
+                                        if (on) next.delete(key);
+                                        else next.add(key);
+                                        onDisabledUnitsChange(next);
+                                      }}
+                                    >
+                                      {unit.name}
+                                    </DropdownMenuCheckboxItem>
+                                  );
+                                })}
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </CardContent>
                       ) : null}
                     </Card>
