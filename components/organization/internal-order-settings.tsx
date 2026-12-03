@@ -114,6 +114,7 @@ const weekdays = [
 
 type Settings = FunctionReturnType<typeof api.internalOrders.getSettings>;
 type Categories = FunctionReturnType<typeof api.catalog.listCategoryOptions>;
+type Units = FunctionReturnType<typeof api.catalog.listUnits>;
 type Products = NonNullable<
   ReturnType<
     typeof useCompleteCatalog<typeof api.catalog.listActiveProductsPage>
@@ -139,6 +140,7 @@ function SettingsContent() {
     api.catalog.listCategoryOptions,
     canManage ? {} : "skip",
   );
+  const units = useQuery(api.catalog.listUnits, canManage ? {} : "skip");
   const products = useCompleteCatalog(
     api.catalog.listActiveProductsPage,
     canManage ? {} : "skip",
@@ -148,7 +150,7 @@ function SettingsContent() {
   const [toAdd, setToAdd] = useState<string | null>(null);
 
   if (!canManage) return null;
-  if (!settings || !categories || !products) {
+  if (!settings || !categories || !units || !products) {
     return <FormCardSkeleton className="max-w-3xl" />;
   }
 
@@ -198,6 +200,7 @@ function SettingsContent() {
             name={locationName(locationId)}
             settings={settings}
             categories={categories}
+            units={units}
             products={products}
             onRemoved={() =>
               setAdded((current) => current.filter((id) => id !== locationId))
@@ -262,6 +265,7 @@ function SupplierCard({
   name,
   settings,
   categories,
+  units,
   products,
   onRemoved,
 }: {
@@ -269,6 +273,7 @@ function SupplierCard({
   name: string;
   settings: Settings;
   categories: Categories;
+  units: Units;
   products: Products;
   onRemoved: () => void;
 }) {
@@ -281,6 +286,7 @@ function SupplierCard({
   const [allDraft, setAllDraft] = useState<boolean | null>(null);
   const [orderingDraft, setOrderingDraft] = useState<Set<string> | null>(null);
   const [productDraft, setProductDraft] = useState<Set<string> | null>(null);
+  const [unitDraft, setUnitDraft] = useState<Set<string> | null>(null);
   const [windowDraft, setWindowDraft] = useState<number[] | null>(null);
   const [extraDraft, setExtraDraft] = useState<boolean | null>(null);
   const [choicesDraft, setChoicesDraft] = useState<string | null>(null);
@@ -292,6 +298,8 @@ function SupplierCard({
   const orderingIds =
     orderingDraft ?? new Set<string>(saved?.orderingLocationIds);
   const productIds = productDraft ?? new Set<string>(saved?.productIds);
+  const disabledUnitIds =
+    unitDraft ?? new Set<string>(saved?.disabledUnitIds);
   const orderWindows = windowDraft ?? saved?.orderWindowWeekdays ?? [];
   const allowExtraOrders = extraDraft ?? saved?.allowExtraOrders ?? true;
   const choicesInput =
@@ -314,6 +322,7 @@ function SupplierCard({
     allDraft !== null ||
     orderingDraft !== null ||
     productDraft !== null ||
+    unitDraft !== null ||
     windowDraft !== null ||
     extraDraft !== null ||
     choicesDraft !== null ||
@@ -339,6 +348,10 @@ function SupplierCard({
         productIds: [...productIds].filter((id) =>
           availableProducts.has(id),
         ) as Id<"products">[],
+        // Deleted units drop out on save.
+        disabledUnitIds: units
+          .filter((unit) => disabledUnitIds.has(unit.id))
+          .map((unit) => unit.id),
         orderWindowWeekdays: orderWindows,
         allowExtraOrders,
         planDayChoices,
@@ -350,6 +363,7 @@ function SupplierCard({
       setAllDraft(null);
       setOrderingDraft(null);
       setProductDraft(null);
+      setUnitDraft(null);
       setForecastDraft(null);
       toast.success(`${name} er gemt`);
     } catch (error) {
@@ -443,6 +457,35 @@ function SupplierCard({
               disabled={busy}
             />
           </Field>
+          <FieldSet data-disabled={busy}>
+            <div className="flex items-center gap-1">
+              <FieldLegend variant="label">Bestillingsenheder</FieldLegend>
+              <HelpTooltip
+                label="Bestillingsenheder"
+                content="Lokationer kan kun bestille i de valgte enheder. Et produkt uden en valgt enhed kan ikke bestilles."
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {units.map((unit) => (
+                <label
+                  key={unit.id}
+                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
+                >
+                  <Checkbox
+                    checked={!disabledUnitIds.has(unit.id)}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      const next = new Set(disabledUnitIds);
+                      if (checked) next.delete(unit.id);
+                      else next.add(unit.id);
+                      setUnitDraft(next);
+                    }}
+                  />
+                  <span className="min-w-0 truncate">{unit.name}</span>
+                </label>
+              ))}
+            </div>
+          </FieldSet>
           <FieldSet data-disabled={busy}>
             <div className="flex items-center gap-1">
               <FieldLegend variant="label">Bestillingsvinduer</FieldLegend>

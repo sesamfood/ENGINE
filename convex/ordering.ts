@@ -580,6 +580,7 @@ async function requireInternalSupplier(
   return {
     location,
     productIds: new Set(supplier.productIds),
+    disabledUnitIds: new Set(supplier.disabledUnitIds),
     orderWindows: supplier.orderWindowWeekdays ?? [],
     allowExtraOrders: supplier.allowExtraOrders !== false,
     planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -723,6 +724,7 @@ export const listInternalSuppliers = query({
       locationId: v.id("locations"),
       name: v.string(),
       productIds: v.array(v.id("products")),
+      disabledUnitIds: v.array(v.id("units")),
       orderWindowWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
       planDayChoices: v.number(),
@@ -751,6 +753,7 @@ export const listInternalSuppliers = query({
               locationId: supplier.locationId,
               name: location.name,
               productIds: supplier.productIds,
+              disabledUnitIds: supplier.disabledUnitIds ?? [],
               orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -875,7 +878,8 @@ async function prepareOrder(
       }
       if (
         internalSupplier &&
-        (await getProductUnitFactor(ctx, product, line.unitId)) === null
+        (internalSupplier.disabledUnitIds.has(line.unitId) ||
+          (await getProductUnitFactor(ctx, product, line.unitId)) === null)
       ) {
         throw new ConvexError(
           `${product.name} kan ikke bestilles i den valgte enhed. Opdatér planen.`,

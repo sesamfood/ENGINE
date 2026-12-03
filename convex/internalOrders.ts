@@ -76,6 +76,7 @@ export const getSettings = query({
         allLocations: v.boolean(),
         orderingLocationIds: v.array(v.id("locations")),
         productIds: v.array(v.id("products")),
+        disabledUnitIds: v.array(v.id("units")),
         orderWindowWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
         planDayChoices: v.number(),
@@ -112,6 +113,7 @@ export const getSettings = query({
                   locationIds.has(id),
                 ),
                 productIds: supplier.productIds,
+                disabledUnitIds: supplier.disabledUnitIds ?? [],
                 orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -135,6 +137,8 @@ export const saveSupplier = mutation({
     orderWindowWeekdays: v.optional(v.array(v.number())),
     allowExtraOrders: v.optional(v.boolean()),
     planDayChoices: v.optional(v.number()),
+    // Optional so older clients keep the stored units.
+    disabledUnitIds: v.optional(v.array(v.id("units"))),
     ...forecastSettingsFields,
   },
   returns: v.null(),
@@ -169,6 +173,15 @@ export const saveSupplier = mutation({
         throw new ConvexError("Et produkt blev ikke fundet. Opdatér siden.");
       }
     }
+    const disabledUnitIds = args.disabledUnitIds && [
+      ...new Set(args.disabledUnitIds),
+    ];
+    for (const unitId of disabledUnitIds ?? []) {
+      const unit = await ctx.db.get("units", unitId);
+      if (unit?.organizationId !== organizationId) {
+        throw new ConvexError("En enhed blev ikke fundet. Opdatér siden.");
+      }
+    }
     if (
       args.orderWindowWeekdays?.some(
         (day) => !Number.isInteger(day) || day < 0 || day > 6,
@@ -201,6 +214,7 @@ export const saveSupplier = mutation({
       ...(args.allowExtraOrders === undefined
         ? {}
         : { allowExtraOrders: args.allowExtraOrders }),
+      ...(disabledUnitIds ? { disabledUnitIds } : {}),
       active: args.active,
       allLocations: args.allLocations,
       orderingLocationIds,
