@@ -298,8 +298,14 @@ function SupplierCard({
   const orderingIds =
     orderingDraft ?? new Set<string>(saved?.orderingLocationIds);
   const productIds = productDraft ?? new Set<string>(saved?.productIds);
-  const disabledUnitIds =
-    unitDraft ?? new Set<string>(saved?.disabledUnitIds);
+  // Keys are `${productId}:${unitId}`.
+  const disabledUnits =
+    unitDraft ??
+    new Set(
+      saved?.disabledProductUnits.map(
+        (item) => `${item.productId}:${item.unitId}`,
+      ),
+    );
   const orderWindows = windowDraft ?? saved?.orderWindowWeekdays ?? [];
   const allowExtraOrders = extraDraft ?? saved?.allowExtraOrders ?? true;
   const choicesInput =
@@ -348,10 +354,14 @@ function SupplierCard({
         productIds: [...productIds].filter((id) =>
           availableProducts.has(id),
         ) as Id<"products">[],
-        // Deleted units drop out on save.
-        disabledUnitIds: units
-          .filter((unit) => disabledUnitIds.has(unit.id))
-          .map((unit) => unit.id),
+        // Units of unselected Produkter drop out on the server.
+        disabledProductUnits: [...disabledUnits].map((key) => {
+          const [productId, unitId] = key.split(":");
+          return {
+            productId: productId as Id<"products">,
+            unitId: unitId as Id<"units">,
+          };
+        }),
         orderWindowWeekdays: orderWindows,
         allowExtraOrders,
         planDayChoices,
@@ -457,35 +467,25 @@ function SupplierCard({
               disabled={busy}
             />
           </Field>
-          <FieldSet data-disabled={busy}>
+          <Field data-disabled={busy}>
             <div className="flex items-center gap-1">
-              <FieldLegend variant="label">Bestillingsenheder</FieldLegend>
+              <FieldLabel>Bestillingsenheder</FieldLabel>
               <HelpTooltip
                 label="Bestillingsenheder"
-                content="Lokationer kan kun bestille i de valgte enheder. Et produkt uden en valgt enhed kan ikke bestilles."
+                content="Vælg for hvert produkt, hvilke enheder lokationerne kan bestille i. Et produkt uden en valgt enhed kan ikke bestilles."
               />
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {units.map((unit) => (
-                <label
-                  key={unit.id}
-                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
-                >
-                  <Checkbox
-                    checked={!disabledUnitIds.has(unit.id)}
-                    disabled={busy}
-                    onCheckedChange={(checked) => {
-                      const next = new Set(disabledUnitIds);
-                      if (checked) next.delete(unit.id);
-                      else next.add(unit.id);
-                      setUnitDraft(next);
-                    }}
-                  />
-                  <span className="min-w-0 truncate">{unit.name}</span>
-                </label>
-              ))}
-            </div>
-          </FieldSet>
+            <ProductUnitPicker
+              name={name}
+              units={units}
+              products={products.filter((product) =>
+                productIds.has(product.id),
+              )}
+              disabled={disabledUnits}
+              onDisabledChange={setUnitDraft}
+              busy={busy}
+            />
+          </Field>
           <FieldSet data-disabled={busy}>
             <div className="flex items-center gap-1">
               <FieldLegend variant="label">Bestillingsvinduer</FieldLegend>
@@ -798,6 +798,139 @@ function ProductPicker({
         <DialogFooter className="items-center sm:justify-between">
           <span className="text-sm text-muted-foreground" role="status">
             {selectedCount} Produkter valgt
+          </span>
+          <DialogClose render={<Button type="button" size="lg" />}>
+            Færdig
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProductUnitPicker({
+  name,
+  units,
+  products,
+  disabled,
+  onDisabledChange,
+  busy,
+}: {
+  name: string;
+  units: Units;
+  products: Products;
+  disabled: Set<string>;
+  onDisabledChange: (disabled: Set<string>) => void;
+  busy: boolean;
+}) {
+  const [search, setSearch] = useState("");
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  // The default unit is not in product.units; only Produkter with a choice are listed.
+  const rows = products.flatMap((product) => {
+    const options = [
+      {
+        id: product.defaultUnitId,
+        name: unitNames.get(product.defaultUnitId) ?? "",
+      },
+      ...product.units.filter((unit) => unit.id !== product.defaultUnitId),
+    ];
+    return options.length > 1 ? [{ product, options }] : [];
+  });
+  const disabledCount = rows.reduce(
+    (count, { product, options }) =>
+      count +
+      options.filter((unit) => disabled.has(`${product.id}:${unit.id}`))
+        .length,
+    0,
+  );
+  const query = search.trim().toLocaleLowerCase("da");
+  const visible = rows.filter(
+    ({ product }) =>
+      !query || product.name.toLocaleLowerCase("da").includes(query),
+  );
+
+  return (
+    <Dialog>
+      <DialogTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="min-h-11 w-fit"
+            disabled={busy || !rows.length}
+          />
+        }
+      >
+        Vælg enheder
+        <Badge variant="secondary">{disabledCount} fravalgt</Badge>
+      </DialogTrigger>
+      <DialogContent className="grid max-h-(--spacing-viewport-inset) min-h-0 grid-rows-(--grid-rows-panel) overflow-hidden sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Bestillingsenheder hos {name}</DialogTitle>
+          <DialogDescription>
+            Fjern fluebenet ved de enheder, et produkt ikke kan bestilles i.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-col gap-4">
+          <InputGroup className="h-11">
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Søg efter produkt"
+              aria-label="Søg efter produkt"
+            />
+          </InputGroup>
+          <div className="flex min-h-0 flex-col divide-y overflow-y-auto">
+            {visible.length ? (
+              visible.map(({ product, options }) => (
+                <div key={product.id} className="py-3">
+                <FieldSet>
+                  <FieldLegend variant="label">{product.name}</FieldLegend>
+                  <div className="flex flex-wrap gap-2">
+                    {options.map((unit) => {
+                      const key = `${product.id}:${unit.id}`;
+                      return (
+                        <label
+                          key={unit.id}
+                          className="flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm"
+                        >
+                          <Checkbox
+                            checked={!disabled.has(key)}
+                            onCheckedChange={(checked) => {
+                              const next = new Set(disabled);
+                              if (checked) next.delete(key);
+                              else next.add(key);
+                              onDisabledChange(next);
+                            }}
+                          />
+                          {unit.name}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </FieldSet>
+                </div>
+              ))
+            ) : (
+              <Empty appearance="outlined">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <PackageOpenIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>Ingen produkter fundet</EmptyTitle>
+                  <EmptyDescription>Prøv en anden søgning.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </div>
+        </div>
+        <DialogFooter className="items-center sm:justify-between">
+          <span className="text-sm text-muted-foreground" role="status">
+            {disabledCount} enheder fravalgt
           </span>
           <DialogClose render={<Button type="button" size="lg" />}>
             Færdig

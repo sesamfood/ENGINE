@@ -339,8 +339,13 @@ function Planner({
     () => new Set(internalSupplier?.productIds),
     [internalSupplier],
   );
-  const disabledUnitIds = useMemo(
-    () => new Set<string>(internalSupplier?.disabledUnitIds),
+  const disabledProductUnits = useMemo(
+    () =>
+      new Set(
+        internalSupplier?.disabledProductUnits.map(
+          (item) => `${item.productId}:${item.unitId}`,
+        ),
+      ),
     [internalSupplier],
   );
   const supplierName = supplier?.name ?? internalSupplier?.name;
@@ -647,7 +652,9 @@ function Planner({
     // Internal orders use the supplier's enabled units, starting in the unit
     // last ordered and suggested in whole units.
     const units = internalSupplier
-      ? product.units.filter((unit) => !disabledUnitIds.has(unit.id))
+      ? product.units.filter(
+          (unit) => !disabledProductUnits.has(`${product.id}:${unit.id}`),
+        )
       : product.units;
     // Keep a Produkt whose units are all disabled only to fix an order being edited.
     if (!units.length && !editLines.has(product.id)) return [];

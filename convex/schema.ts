@@ -1496,8 +1496,10 @@ export default defineSchema({
     allLocations: v.optional(v.boolean()),
     orderingLocationIds: v.array(v.id("locations")),
     productIds: v.array(v.id("products")),
-    // Units locations cannot order in. Missing means none.
-    disabledUnitIds: v.optional(v.array(v.id("units"))),
+    // Units locations cannot order each Produkt in. Missing means none.
+    disabledProductUnits: v.optional(
+      v.array(v.object({ productId: v.id("products"), unitId: v.id("units") })),
+    ),
     // Forecast settings under Bestilling. Missing means the defaults.
     coverageDays: v.optional(v.number()),
     bufferPercent: v.optional(v.number()),
