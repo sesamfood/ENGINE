@@ -7,6 +7,7 @@ import {
   CheckIcon,
   PackageOpenIcon,
   PlusIcon,
+  RotateCcwIcon,
   RulerIcon,
   SearchIcon,
   StoreIcon,
@@ -60,7 +61,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -296,6 +299,10 @@ function SupplierCard({
   const [orderingDraft, setOrderingDraft] = useState<Set<string> | null>(null);
   const [productDraft, setProductDraft] = useState<Set<string> | null>(null);
   const [unitDraft, setUnitDraft] = useState<Set<string> | null>(null);
+  const [overrideDraft, setOverrideDraft] = useState<Map<
+    string,
+    boolean
+  > | null>(null);
   const [windowDraft, setWindowDraft] = useState<number[] | null>(null);
   const [extraDraft, setExtraDraft] = useState<boolean | null>(null);
   const [choicesDraft, setChoicesDraft] = useState<string | null>(null);
@@ -307,13 +314,15 @@ function SupplierCard({
   const orderingIds =
     orderingDraft ?? new Set<string>(saved?.orderingLocationIds);
   const productIds = productDraft ?? new Set<string>(saved?.productIds);
-  // Keys are `${productId}:${unitId}`.
-  const disabledUnits =
-    unitDraft ??
-    new Set(
-      saved?.disabledProductUnits.map(
-        (item) => `${item.productId}:${item.unitId}`,
-      ),
+  const disabledUnitIds = unitDraft ?? new Set<string>(saved?.disabledUnitIds);
+  // Keys are `${productId}:${unitId}`; values say whether the unit is enabled.
+  const unitOverrides =
+    overrideDraft ??
+    new Map(
+      saved?.unitOverrides.map((item) => [
+        `${item.productId}:${item.unitId}`,
+        item.enabled,
+      ]),
     );
   const orderWindows = windowDraft ?? saved?.orderWindowWeekdays ?? [];
   const allowExtraOrders = extraDraft ?? saved?.allowExtraOrders ?? true;
@@ -338,6 +347,7 @@ function SupplierCard({
     orderingDraft !== null ||
     productDraft !== null ||
     unitDraft !== null ||
+    overrideDraft !== null ||
     windowDraft !== null ||
     extraDraft !== null ||
     choicesDraft !== null ||
@@ -363,13 +373,23 @@ function SupplierCard({
         productIds: [...productIds].filter((id) =>
           availableProducts.has(id),
         ) as Id<"products">[],
-        // Units of unselected Produkter drop out on the server.
-        disabledProductUnits: [...disabledUnits].map((key) => {
+        // Deleted units drop out on save.
+        disabledUnitIds: units
+          .filter((unit) => disabledUnitIds.has(unit.id))
+          .map((unit) => unit.id),
+        // Overrides equal to the supplier-wide choice are dropped; those of
+        // unselected Produkter drop out on the server.
+        unitOverrides: [...unitOverrides].flatMap(([key, enabled]) => {
           const [productId, unitId] = key.split(":");
-          return {
-            productId: productId as Id<"products">,
-            unitId: unitId as Id<"units">,
-          };
+          return enabled === disabledUnitIds.has(unitId)
+            ? [
+                {
+                  productId: productId as Id<"products">,
+                  unitId: unitId as Id<"units">,
+                  enabled,
+                },
+              ]
+            : [];
         }),
         orderWindowWeekdays: orderWindows,
         allowExtraOrders,
@@ -383,6 +403,7 @@ function SupplierCard({
       setOrderingDraft(null);
       setProductDraft(null);
       setUnitDraft(null);
+      setOverrideDraft(null);
       setForecastDraft(null);
       toast.success(`${name} er gemt`);
     } catch (error) {
@@ -470,7 +491,7 @@ function SupplierCard({
               <FieldLabel>Produkter</FieldLabel>
               <HelpTooltip
                 label="Produkter"
-                content="Vælg de produkter, lokationerne kan bestille, og de enheder, hvert produkt kan bestilles i. Et produkt uden en valgt enhed kan ikke bestilles."
+                content="Vælg de produkter, lokationerne kan bestille. Under Enheder på et produkt kan du afvige fra bestillingsenhederne for netop det produkt."
               />
             </div>
             <ProductPicker
@@ -480,11 +501,41 @@ function SupplierCard({
               products={products}
               selected={productIds}
               onSelectedChange={setProductDraft}
-              disabledUnits={disabledUnits}
-              onDisabledUnitsChange={setUnitDraft}
+              disabledUnitIds={disabledUnitIds}
+              unitOverrides={unitOverrides}
+              onUnitOverridesChange={setOverrideDraft}
               disabled={busy}
             />
           </Field>
+          <FieldSet data-disabled={busy}>
+            <div className="flex items-center gap-1">
+              <FieldLegend variant="label">Bestillingsenheder</FieldLegend>
+              <HelpTooltip
+                label="Bestillingsenheder"
+                content="Gælder alle produkter hos leverandøren. Under Enheder på et produkt kan du tilpasse enhederne for netop det produkt. Et produkt uden en valgt enhed kan ikke bestilles."
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {units.map((unit) => (
+                <label
+                  key={unit.id}
+                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
+                >
+                  <Checkbox
+                    checked={!disabledUnitIds.has(unit.id)}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      const next = new Set(disabledUnitIds);
+                      if (checked) next.delete(unit.id);
+                      else next.add(unit.id);
+                      setUnitDraft(next);
+                    }}
+                  />
+                  <span className="min-w-0 truncate">{unit.name}</span>
+                </label>
+              ))}
+            </div>
+          </FieldSet>
           <FieldSet data-disabled={busy}>
             <div className="flex items-center gap-1">
               <FieldLegend variant="label">Bestillingsvinduer</FieldLegend>
@@ -612,8 +663,9 @@ function ProductPicker({
   products,
   selected,
   onSelectedChange,
-  disabledUnits,
-  onDisabledUnitsChange,
+  disabledUnitIds,
+  unitOverrides,
+  onUnitOverridesChange,
   disabled,
 }: {
   name: string;
@@ -622,11 +674,14 @@ function ProductPicker({
   products: Products;
   selected: Set<string>;
   onSelectedChange: (selected: Set<string>) => void;
-  // Keys are `${productId}:${unitId}`.
-  disabledUnits: Set<string>;
-  onDisabledUnitsChange: (disabled: Set<string>) => void;
+  disabledUnitIds: Set<string>;
+  // Keys are `${productId}:${unitId}`; values say whether the unit is enabled.
+  unitOverrides: Map<string, boolean>;
+  onUnitOverridesChange: (overrides: Map<string, boolean>) => void;
   disabled: boolean;
 }) {
+  const unitEnabled = (key: string, unitId: string) =>
+    unitOverrides.get(key) ?? !disabledUnitIds.has(unitId);
   const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
   // The default unit is not in product.units.
   const unitOptions = (product: Products[number]) => [
@@ -640,8 +695,8 @@ function ProductPicker({
     (count, product) =>
       selected.has(product.id)
         ? count +
-          unitOptions(product).filter((unit) =>
-            disabledUnits.has(`${product.id}:${unit.id}`),
+          unitOptions(product).filter(
+            (unit) => !unitEnabled(`${product.id}:${unit.id}`, unit.id),
           ).length
         : count,
     0,
@@ -705,8 +760,8 @@ function ProductPicker({
         <DialogHeader>
           <DialogTitle>Produkter hos {name}</DialogTitle>
           <DialogDescription>
-            Tryk på et produkt for at vælge eller fravælge det. Vælg
-            enhederne for et valgt produkt under Enheder.
+            Tryk på et produkt for at vælge eller fravælge det. Under Enheder
+            kan du afvige fra bestillingsenhederne for et valgt produkt.
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-4">
@@ -806,7 +861,7 @@ function ProductPicker({
                           </CardDescription>
                         </CardHeader>
                       </button>
-                      {checked && options.length > 1 ? (
+                      {checked ? (
                         <CardContent>
                           <DropdownMenu>
                             <DropdownMenuTrigger
@@ -824,11 +879,11 @@ function ProductPicker({
                               Enheder
                               <Badge variant="secondary">
                                 {
-                                  options.filter(
-                                    (unit) =>
-                                      !disabledUnits.has(
-                                        `${product.id}:${unit.id}`,
-                                      ),
+                                  options.filter((unit) =>
+                                    unitEnabled(
+                                      `${product.id}:${unit.id}`,
+                                      unit.id,
+                                    ),
                                   ).length
                                 }
                                 /{options.length}
@@ -846,12 +901,13 @@ function ProductPicker({
                                       key={unit.id}
                                       className="min-h-11"
                                       closeOnClick={false}
-                                      checked={!disabledUnits.has(key)}
+                                      checked={unitEnabled(key, unit.id)}
                                       onCheckedChange={(on) => {
-                                        const next = new Set(disabledUnits);
-                                        if (on) next.delete(key);
-                                        else next.add(key);
-                                        onDisabledUnitsChange(next);
+                                        const next = new Map(unitOverrides);
+                                        if (on === !disabledUnitIds.has(unit.id))
+                                          next.delete(key);
+                                        else next.set(key, on);
+                                        onUnitOverridesChange(next);
                                       }}
                                     >
                                       {unit.name}
@@ -859,6 +915,27 @@ function ProductPicker({
                                   );
                                 })}
                               </DropdownMenuGroup>
+                              {options.some((unit) =>
+                                unitOverrides.has(`${product.id}:${unit.id}`),
+                              ) ? (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    className="min-h-11"
+                                    closeOnClick={false}
+                                    onClick={() => {
+                                      const next = new Map(unitOverrides);
+                                      for (const unit of options) {
+                                        next.delete(`${product.id}:${unit.id}`);
+                                      }
+                                      onUnitOverridesChange(next);
+                                    }}
+                                  >
+                                    <RotateCcwIcon />
+                                    Brug bestillingsenhederne
+                                  </DropdownMenuItem>
+                                </>
+                              ) : null}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </CardContent>

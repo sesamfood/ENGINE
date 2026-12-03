@@ -28,10 +28,11 @@ import {
 
 const MAX_LOCATIONS = 200;
 const MAX_SUPPLIER_PRODUCTS = 2000;
-const MAX_DISABLED_UNITS = 5000;
-const productUnitValidator = v.object({
+const MAX_UNIT_SETTINGS = 5000;
+const unitOverrideValidator = v.object({
   productId: v.id("products"),
   unitId: v.id("units"),
+  enabled: v.boolean(),
 });
 const MAX_OPEN_ORDERS = 100;
 const MAX_ORDER_LINES = 200;
@@ -81,7 +82,8 @@ export const getSettings = query({
         allLocations: v.boolean(),
         orderingLocationIds: v.array(v.id("locations")),
         productIds: v.array(v.id("products")),
-        disabledProductUnits: v.array(productUnitValidator),
+        disabledUnitIds: v.array(v.id("units")),
+        unitOverrides: v.array(unitOverrideValidator),
         orderWindowWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
         planDayChoices: v.number(),
@@ -118,7 +120,8 @@ export const getSettings = query({
                   locationIds.has(id),
                 ),
                 productIds: supplier.productIds,
-                disabledProductUnits: supplier.disabledProductUnits ?? [],
+                disabledUnitIds: supplier.disabledUnitIds ?? [],
+                unitOverrides: supplier.unitOverrides ?? [],
                 orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -143,7 +146,9 @@ export const saveSupplier = mutation({
     allowExtraOrders: v.optional(v.boolean()),
     planDayChoices: v.optional(v.number()),
     // Optional so older clients keep the stored units.
-    disabledProductUnits: v.optional(v.array(productUnitValidator)),
+    // Optional so older clients keep the stored units.
+    disabledUnitIds: v.optional(v.array(v.id("units"))),
+    unitOverrides: v.optional(v.array(unitOverrideValidator)),
     ...forecastSettingsFields,
   },
   returns: v.null(),
@@ -178,23 +183,29 @@ export const saveSupplier = mutation({
         throw new ConvexError("Et produkt blev ikke fundet. Opdatér siden.");
       }
     }
-    // Only Produkter the supplier offers keep disabled units.
+    const disabledUnitIds = args.disabledUnitIds && [
+      ...new Set(args.disabledUnitIds),
+    ];
+    // Only Produkter the supplier offers keep overrides.
     const offered = new Set(productIds);
-    const disabledProductUnits = args.disabledProductUnits && [
+    const unitOverrides = args.unitOverrides && [
       ...new Map(
-        args.disabledProductUnits
+        args.unitOverrides
           .filter((item) => offered.has(item.productId))
           .map((item) => [`${item.productId}:${item.unitId}`, item]),
       ).values(),
     ];
     if (
-      disabledProductUnits &&
-      disabledProductUnits.length > MAX_DISABLED_UNITS
+      (disabledUnitIds?.length ?? 0) + (unitOverrides?.length ?? 0) >
+      MAX_UNIT_SETTINGS
     ) {
-      throw new ConvexError("Der er fravalgt for mange enheder");
+      throw new ConvexError("Der er tilpasset for mange enheder");
     }
     const checkedUnits = new Set<Id<"units">>();
-    for (const { unitId } of disabledProductUnits ?? []) {
+    for (const unitId of [
+      ...(disabledUnitIds ?? []),
+      ...(unitOverrides ?? []).map((item) => item.unitId),
+    ]) {
       if (checkedUnits.has(unitId)) continue;
       const unit = await ctx.db.get("units", unitId);
       if (unit?.organizationId !== organizationId) {
@@ -234,7 +245,8 @@ export const saveSupplier = mutation({
       ...(args.allowExtraOrders === undefined
         ? {}
         : { allowExtraOrders: args.allowExtraOrders }),
-      ...(disabledProductUnits ? { disabledProductUnits } : {}),
+      ...(disabledUnitIds ? { disabledUnitIds } : {}),
+      ...(unitOverrides ? { unitOverrides } : {}),
       active: args.active,
       allLocations: args.allLocations,
       orderingLocationIds,

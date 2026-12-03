@@ -1,3 +1,4 @@
+import { orderUnitRule } from "../lib/internal-order-units";
 import { getOnlinePosOrganizationSettings } from "./integrations/onlinepos/lib/connections";
 import {
   catalogProviders,
@@ -580,11 +581,7 @@ async function requireInternalSupplier(
   return {
     location,
     productIds: new Set(supplier.productIds),
-    disabledProductUnits: new Set(
-      supplier.disabledProductUnits?.map(
-        (item) => `${item.productId}:${item.unitId}`,
-      ),
-    ),
+    unitEnabled: orderUnitRule(supplier),
     orderWindows: supplier.orderWindowWeekdays ?? [],
     allowExtraOrders: supplier.allowExtraOrders !== false,
     planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -728,8 +725,13 @@ export const listInternalSuppliers = query({
       locationId: v.id("locations"),
       name: v.string(),
       productIds: v.array(v.id("products")),
-      disabledProductUnits: v.array(
-        v.object({ productId: v.id("products"), unitId: v.id("units") }),
+      disabledUnitIds: v.array(v.id("units")),
+      unitOverrides: v.array(
+        v.object({
+          productId: v.id("products"),
+          unitId: v.id("units"),
+          enabled: v.boolean(),
+        }),
       ),
       orderWindowWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
@@ -759,7 +761,8 @@ export const listInternalSuppliers = query({
               locationId: supplier.locationId,
               name: location.name,
               productIds: supplier.productIds,
-              disabledProductUnits: supplier.disabledProductUnits ?? [],
+              disabledUnitIds: supplier.disabledUnitIds ?? [],
+              unitOverrides: supplier.unitOverrides ?? [],
               orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -884,9 +887,7 @@ async function prepareOrder(
       }
       if (
         internalSupplier &&
-        (internalSupplier.disabledProductUnits.has(
-          `${product._id}:${line.unitId}`,
-        ) ||
+        (!internalSupplier.unitEnabled(product._id, line.unitId) ||
           (await getProductUnitFactor(ctx, product, line.unitId)) === null)
       ) {
         throw new ConvexError(

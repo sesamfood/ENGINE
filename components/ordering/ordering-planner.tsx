@@ -125,6 +125,7 @@ import {
 } from "@/lib/ordering-forecast";
 import { prepDaysAfter, windowCoverageDays } from "@/lib/prep-days";
 import { dateTimeFormatter, parseDateKey } from "@/lib/date";
+import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
 
@@ -339,13 +340,8 @@ function Planner({
     () => new Set(internalSupplier?.productIds),
     [internalSupplier],
   );
-  const disabledProductUnits = useMemo(
-    () =>
-      new Set(
-        internalSupplier?.disabledProductUnits.map(
-          (item) => `${item.productId}:${item.unitId}`,
-        ),
-      ),
+  const unitEnabled = useMemo(
+    () => orderUnitRule(internalSupplier ?? {}),
     [internalSupplier],
   );
   const supplierName = supplier?.name ?? internalSupplier?.name;
@@ -652,9 +648,7 @@ function Planner({
     // Internal orders use the supplier's enabled units, starting in the unit
     // last ordered and suggested in whole units.
     const units = internalSupplier
-      ? product.units.filter(
-          (unit) => !disabledProductUnits.has(`${product.id}:${unit.id}`),
-        )
+      ? product.units.filter((unit) => unitEnabled(product.id, unit.id))
       : product.units;
     // Keep a Produkt whose units are all disabled only to fix an order being edited.
     if (!units.length && !editLines.has(product.id)) return [];
