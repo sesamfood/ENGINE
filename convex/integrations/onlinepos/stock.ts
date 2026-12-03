@@ -373,7 +373,13 @@ async function applyOrder(
       const refundToWaste = entry.isRefund === true &&
         (previousRefundPolicy.get(entry.externalId) ?? settings.stockRefundsToWaste ?? false);
       nextEntries.push({ ...entry, eligible, refundToWaste });
-      if (!eligible) continue;
+      // Since-last-Count mode moves `start` to each new Count, so a sale synced after the
+      // Count it precedes is not eligible. The log still needs it for that period's svind.
+      const logStart =
+        settings.stockSyncSinceLastCount && activationAt >= connection.connectedAt
+          ? Math.min(start, activationAt)
+          : start;
+      if (!eligible && entry.occurredAt < logStart) continue;
       const converted = await toDefaultUnit(
         ctx,
         order.organizationId,
@@ -383,8 +389,10 @@ async function applyOrder(
       );
       if (converted === null)
         throw new ConvexError("En lagerenhed mangler sin omregning");
-      if (refundToWaste) refundQuantities.set(entry.occurredAt,
-        (refundQuantities.get(entry.occurredAt) ?? 0) - converted);
+      if (refundToWaste) {
+        if (eligible) refundQuantities.set(entry.occurredAt,
+          (refundQuantities.get(entry.occurredAt) ?? 0) - converted);
+      }
       // A refund sent to Waste returns and removes the same stock, so it nets out of the log.
       else {
         const at = await salesBucketAt(ctx, order, productId, entry.occurredAt);
@@ -393,7 +401,7 @@ async function applyOrder(
         row.quantity = normalizeStock(row.quantity - converted);
         stockLog.set(key, row);
       }
-      if (countedAt === null || entry.occurredAt >= countedAt) after += converted;
+      if (eligible && (countedAt === null || entry.occurredAt >= countedAt)) after += converted;
     }
     let wasteAfter = 0;
     let wasteBefore = 0;
@@ -634,6 +642,7 @@ export const applyPage = internalMutation({
         if (
           (previous.applied.length === 0 &&
             !previous.wasteRegistrationIds?.length &&
+            !previous.stockLog?.length &&
             previous.unmappedQuantity === 0) ||
           previous.connectionId !== connection._id
         )

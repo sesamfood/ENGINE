@@ -2248,6 +2248,12 @@ export default defineSchema({
       "locationId",
       "occurredAt",
     ])
+    .index("by_org_location_product_occurredAt", [
+      "organizationId",
+      "locationId",
+      "productId",
+      "occurredAt",
+    ])
     .index("by_org_location_product_kind_occurredAt", [
       "organizationId",
       "locationId",

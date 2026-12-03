@@ -826,7 +826,7 @@ export const voidBadDelivery = mutation({
           delivery.locationId,
           item.productId,
           item.defaultQuantity,
-          { kind: "badDelivery", occurredAt: delivery.registeredAt, sourceId: delivery._id },
+          { kind: "badDelivery", occurredAt: delivery.registeredAt, sourceId: delivery._id, unitId: item.defaultUnitId },
         );
       }
     }

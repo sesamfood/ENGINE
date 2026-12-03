@@ -68,23 +68,34 @@ export async function addStock(
   locationId: Id<"locations">,
   productId: Id<"products">,
   delta: number,
-  movement: { kind: StockMovementKind; occurredAt: number; sourceId?: string },
+  movement: {
+    kind: StockMovementKind;
+    occurredAt: number;
+    sourceId?: string;
+    // The default unit delta was recorded in, when it may have changed since.
+    unitId?: Id<"units">;
+  },
 ) {
-  delta = normalizeStock(delta);
-  if (delta === 0) return;
   const product = await ctx.db.get("products", productId);
-  if (product?.organizationId === organizationId) {
-    await ctx.db.insert("stockMovements", {
-      organizationId,
-      locationId,
-      productId,
-      unitId: product.defaultUnitId,
-      kind: movement.kind,
-      quantity: delta,
-      occurredAt: movement.occurredAt,
-      sourceId: movement.sourceId,
-    });
-  }
+  if (product?.organizationId !== organizationId) return;
+  const unitId = movement.unitId ?? product.defaultUnitId;
+  const logged = normalizeStock(delta);
+  if (logged === 0) return;
+  delta =
+    unitId === product.defaultUnitId
+      ? logged
+      : await toDefaultUnit(ctx, organizationId, productId, unitId, logged) ??
+        logged;
+  await ctx.db.insert("stockMovements", {
+    organizationId,
+    locationId,
+    productId,
+    unitId,
+    kind: movement.kind,
+    quantity: logged,
+    occurredAt: movement.occurredAt,
+    sourceId: movement.sourceId,
+  });
   const current = await findStock(ctx, organizationId, locationId, productId);
   if (
     current?.lastCountedAt !== undefined &&

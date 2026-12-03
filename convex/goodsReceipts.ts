@@ -695,7 +695,8 @@ export const registerTransferReceipt = mutation({
     }
 
     // Transfer stock moves when it is received.
-    const movement = { kind: "transfer" as const, occurredAt: Date.now(), sourceId: transfer._id };
+    const receivedAt = Date.now();
+    const movement = { kind: "transfer" as const, occurredAt: receivedAt, sourceId: transfer._id };
     for (const {
       item,
       unitId,
@@ -770,7 +771,7 @@ export const registerTransferReceipt = mutation({
     const receiptUpdate = {
       stockApplied: true,
       receiptStatus: "registered",
-      receiptRegisteredAt: Date.now(),
+      receiptRegisteredAt: receivedAt,
       receiptRegisteredBy: userIdentifier,
       receiptRegisteredByName: userName,
       receiptComment: comment,

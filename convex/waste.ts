@@ -1664,7 +1664,7 @@ async function voidRegistration(
     registration.locationId,
     registration.productId,
     registration.defaultQuantity,
-    { kind: "waste", occurredAt: registration.registeredAt, sourceId: registration._id },
+    { kind: "waste", occurredAt: registration.registeredAt, sourceId: registration._id, unitId: registration.defaultUnitId },
   );
   await decrementStats(ctx, registration, periods, true);
   await recordAudit(ctx, auth, {

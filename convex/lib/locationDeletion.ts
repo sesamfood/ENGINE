@@ -169,6 +169,12 @@ export async function deleteLocationWithAuth(
         )
         .first(),
       ctx.db
+        .query("stockMovements")
+        .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
+          q.eq("organizationId", organizationId).eq("locationId", location._id),
+        )
+        .first(),
+      ctx.db
         .query("employeeLocationAssignments")
         .withIndex("by_organizationId_and_locationId_and_employeeId", (q) =>
           q.eq("organizationId", organizationId).eq("locationId", location._id),
