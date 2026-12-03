@@ -457,33 +457,23 @@ function SupplierCard({
             </FieldSet>
           )}
           <Field data-disabled={busy}>
-            <FieldLabel>Produkter</FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel>Produkter</FieldLabel>
+              <HelpTooltip
+                label="Produkter"
+                content="Vælg de produkter, lokationerne kan bestille, og de enheder, hvert produkt kan bestilles i. Et produkt uden en valgt enhed kan ikke bestilles."
+              />
+            </div>
             <ProductPicker
               name={name}
               categories={categories}
+              units={units}
               products={products}
               selected={productIds}
               onSelectedChange={setProductDraft}
+              disabledUnits={disabledUnits}
+              onDisabledUnitsChange={setUnitDraft}
               disabled={busy}
-            />
-          </Field>
-          <Field data-disabled={busy}>
-            <div className="flex items-center gap-1">
-              <FieldLabel>Bestillingsenheder</FieldLabel>
-              <HelpTooltip
-                label="Bestillingsenheder"
-                content="Vælg for hvert produkt, hvilke enheder lokationerne kan bestille i. Et produkt uden en valgt enhed kan ikke bestilles."
-              />
-            </div>
-            <ProductUnitPicker
-              name={name}
-              units={units}
-              products={products.filter((product) =>
-                productIds.has(product.id),
-              )}
-              disabled={disabledUnits}
-              onDisabledChange={setUnitDraft}
-              busy={busy}
             />
           </Field>
           <FieldSet data-disabled={busy}>
@@ -609,18 +599,44 @@ function SupplierCard({
 function ProductPicker({
   name,
   categories,
+  units,
   products,
   selected,
   onSelectedChange,
+  disabledUnits,
+  onDisabledUnitsChange,
   disabled,
 }: {
   name: string;
   categories: Categories;
+  units: Units;
   products: Products;
   selected: Set<string>;
   onSelectedChange: (selected: Set<string>) => void;
+  // Keys are `${productId}:${unitId}`.
+  disabledUnits: Set<string>;
+  onDisabledUnitsChange: (disabled: Set<string>) => void;
   disabled: boolean;
 }) {
+  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
+  // The default unit is not in product.units.
+  const unitOptions = (product: Products[number]) => [
+    {
+      id: product.defaultUnitId,
+      name: unitNames.get(product.defaultUnitId) ?? "",
+    },
+    ...product.units.filter((unit) => unit.id !== product.defaultUnitId),
+  ];
+  const disabledCount = products.reduce(
+    (count, product) =>
+      selected.has(product.id)
+        ? count +
+          unitOptions(product).filter((unit) =>
+            disabledUnits.has(`${product.id}:${unit.id}`),
+          ).length
+        : count,
+    0,
+  );
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const selectedCount = products.filter((product) =>
@@ -672,12 +688,16 @@ function ProductPicker({
         <PackageOpenIcon data-icon="inline-start" />
         Vælg produkter
         <Badge variant="secondary">{selectedCount} valgt</Badge>
+        {disabledCount ? (
+          <Badge variant="secondary">{disabledCount} enheder fravalgt</Badge>
+        ) : null}
       </DialogTrigger>
       <DialogContent className="grid max-h-(--spacing-viewport-inset) min-h-0 grid-rows-(--grid-rows-panel) overflow-hidden sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle>Produkter hos {name}</DialogTitle>
           <DialogDescription>
-            Tryk på et produkt for at vælge eller fravælge det.
+            Tryk på et produkt for at vælge eller fravælge det. Fjern
+            fluebenet ved de enheder, et valgt produkt ikke kan bestilles i.
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-4">
@@ -742,18 +762,19 @@ function ProductPicker({
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                 {visible.map((product) => {
                   const checked = selected.has(product.id);
+                  const options = unitOptions(product);
                   return (
-                    <button
+                    <Card
                       key={product.id}
-                      type="button"
-                      aria-pressed={checked}
-                      className="group rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
-                      onClick={() => toggle([product.id], !checked)}
+                      appearance="product"
+                      highlight={checked ? "selection" : undefined}
+                      className="relative h-full"
                     >
-                      <Card
-                        appearance="product"
-                        highlight={checked ? "selection" : undefined}
-                        className="relative h-full"
+                      <button
+                        type="button"
+                        aria-pressed={checked}
+                        className="flex flex-col rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                        onClick={() => toggle([product.id], !checked)}
                       >
                         <ProductCardMedia
                           imageUrl={product.imageUrl}
@@ -775,8 +796,38 @@ function ProductPicker({
                               .join(" · ")}
                           </CardDescription>
                         </CardHeader>
-                      </Card>
-                    </button>
+                      </button>
+                      {checked && options.length > 1 ? (
+                        <CardContent>
+                          <div
+                            role="group"
+                            aria-label={`Enheder for ${product.name}`}
+                            className="flex flex-wrap gap-1"
+                          >
+                            {options.map((unit) => {
+                              const key = `${product.id}:${unit.id}`;
+                              return (
+                                <label
+                                  key={unit.id}
+                                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
+                                >
+                                  <Checkbox
+                                    checked={!disabledUnits.has(key)}
+                                    onCheckedChange={(on) => {
+                                      const next = new Set(disabledUnits);
+                                      if (on) next.delete(key);
+                                      else next.add(key);
+                                      onDisabledUnitsChange(next);
+                                    }}
+                                  />
+                                  {unit.name}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </CardContent>
+                      ) : null}
+                    </Card>
                   );
                 })}
               </div>
@@ -798,139 +849,7 @@ function ProductPicker({
         <DialogFooter className="items-center sm:justify-between">
           <span className="text-sm text-muted-foreground" role="status">
             {selectedCount} Produkter valgt
-          </span>
-          <DialogClose render={<Button type="button" size="lg" />}>
-            Færdig
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ProductUnitPicker({
-  name,
-  units,
-  products,
-  disabled,
-  onDisabledChange,
-  busy,
-}: {
-  name: string;
-  units: Units;
-  products: Products;
-  disabled: Set<string>;
-  onDisabledChange: (disabled: Set<string>) => void;
-  busy: boolean;
-}) {
-  const [search, setSearch] = useState("");
-  const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
-  // The default unit is not in product.units; only Produkter with a choice are listed.
-  const rows = products.flatMap((product) => {
-    const options = [
-      {
-        id: product.defaultUnitId,
-        name: unitNames.get(product.defaultUnitId) ?? "",
-      },
-      ...product.units.filter((unit) => unit.id !== product.defaultUnitId),
-    ];
-    return options.length > 1 ? [{ product, options }] : [];
-  });
-  const disabledCount = rows.reduce(
-    (count, { product, options }) =>
-      count +
-      options.filter((unit) => disabled.has(`${product.id}:${unit.id}`))
-        .length,
-    0,
-  );
-  const query = search.trim().toLocaleLowerCase("da");
-  const visible = rows.filter(
-    ({ product }) =>
-      !query || product.name.toLocaleLowerCase("da").includes(query),
-  );
-
-  return (
-    <Dialog>
-      <DialogTrigger
-        render={
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className="min-h-11 w-fit"
-            disabled={busy || !rows.length}
-          />
-        }
-      >
-        Vælg enheder
-        <Badge variant="secondary">{disabledCount} fravalgt</Badge>
-      </DialogTrigger>
-      <DialogContent className="grid max-h-(--spacing-viewport-inset) min-h-0 grid-rows-(--grid-rows-panel) overflow-hidden sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>Bestillingsenheder hos {name}</DialogTitle>
-          <DialogDescription>
-            Fjern fluebenet ved de enheder, et produkt ikke kan bestilles i.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-col gap-4">
-          <InputGroup className="h-11">
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            <InputGroupInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Søg efter produkt"
-              aria-label="Søg efter produkt"
-            />
-          </InputGroup>
-          <div className="flex min-h-0 flex-col divide-y overflow-y-auto">
-            {visible.length ? (
-              visible.map(({ product, options }) => (
-                <div key={product.id} className="py-3">
-                <FieldSet>
-                  <FieldLegend variant="label">{product.name}</FieldLegend>
-                  <div className="flex flex-wrap gap-2">
-                    {options.map((unit) => {
-                      const key = `${product.id}:${unit.id}`;
-                      return (
-                        <label
-                          key={unit.id}
-                          className="flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm"
-                        >
-                          <Checkbox
-                            checked={!disabled.has(key)}
-                            onCheckedChange={(checked) => {
-                              const next = new Set(disabled);
-                              if (checked) next.delete(key);
-                              else next.add(key);
-                              onDisabledChange(next);
-                            }}
-                          />
-                          {unit.name}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </FieldSet>
-                </div>
-              ))
-            ) : (
-              <Empty appearance="outlined">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <PackageOpenIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>Ingen produkter fundet</EmptyTitle>
-                  <EmptyDescription>Prøv en anden søgning.</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            )}
-          </div>
-        </div>
-        <DialogFooter className="items-center sm:justify-between">
-          <span className="text-sm text-muted-foreground" role="status">
-            {disabledCount} enheder fravalgt
+            {disabledCount ? ` · ${disabledCount} enheder fravalgt` : ""}
           </span>
           <DialogClose render={<Button type="button" size="lg" />}>
             Færdig
