@@ -28,6 +28,7 @@ import {
 
 const MAX_LOCATIONS = 200;
 const MAX_SUPPLIER_PRODUCTS = 2000;
+const MAX_DISABLED_UNITS = 500;
 const MAX_OPEN_ORDERS = 100;
 const MAX_ORDER_LINES = 200;
 
@@ -176,6 +177,9 @@ export const saveSupplier = mutation({
     const disabledUnitIds = args.disabledUnitIds && [
       ...new Set(args.disabledUnitIds),
     ];
+    if (disabledUnitIds && disabledUnitIds.length > MAX_DISABLED_UNITS) {
+      throw new ConvexError("Der er fravalgt for mange enheder");
+    }
     for (const unitId of disabledUnitIds ?? []) {
       const unit = await ctx.db.get("units", unitId);
       if (unit?.organizationId !== organizationId) {
