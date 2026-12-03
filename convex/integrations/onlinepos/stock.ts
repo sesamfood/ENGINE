@@ -23,7 +23,7 @@ import {
   stockSalesFingerprint,
   type StockSale,
 } from "../../lib/salesStock";
-import { normalizeStock, toDefaultUnit } from "../../lib/stock";
+import { findCountMovement, normalizeStock, toDefaultUnit } from "../../lib/stock";
 import { dayStartOf, salesOrderExternalId } from "../../lib/salesRollup";
 import { resolveTimeZone } from "../../lib/timeZone";
 import { reconcileOnlinePosWaste } from "../../waste";
@@ -207,6 +207,80 @@ export async function queueStockSync(
   });
 }
 
+type SalesOrderKey = Pick<Doc<"salesOrders">, "organizationId" | "locationId" | "dayStart">;
+type SalesLogRow = NonNullable<Doc<"salesStockApplications">["stockLog"]>[number];
+
+// Sales are logged as one row per product and business day, split at the product's
+// Counts so every row falls inside one Count period.
+async function salesBucketAt(
+  ctx: MutationCtx,
+  order: SalesOrderKey,
+  productId: Id<"products">,
+  occurredAt: number,
+) {
+  const dayStart = Math.min(order.dayStart, occurredAt);
+  const count = await findCountMovement(
+    ctx,
+    order.organizationId,
+    order.locationId,
+    productId,
+    dayStart,
+    occurredAt,
+  );
+  return count?.occurredAt ?? dayStart;
+}
+
+// Replaces an order's previous sales rows in stockMovements with its new ones.
+// Sales change current stock through applyOrder's own rules, not addStock.
+async function logSales(
+  ctx: MutationCtx,
+  order: SalesOrderKey,
+  previous: SalesLogRow[],
+  next: SalesLogRow[],
+) {
+  const deltas = new Map<string, SalesLogRow>();
+  for (const [sign, rows] of [[-1, previous], [1, next]] as const) {
+    for (const row of rows) {
+      const key = `${row.productId}:${row.unitId}:${row.at}`;
+      const delta = deltas.get(key) ?? { ...row, quantity: 0 };
+      delta.quantity = normalizeStock(delta.quantity + sign * row.quantity);
+      deltas.set(key, delta);
+    }
+  }
+  for (const delta of deltas.values()) {
+    if (delta.quantity === 0) continue;
+    const rows = await ctx.db
+      .query("stockMovements")
+      .withIndex(
+        "by_org_location_product_kind_occurredAt",
+        (q) =>
+          q
+            .eq("organizationId", order.organizationId)
+            .eq("locationId", order.locationId)
+            .eq("productId", delta.productId)
+            .eq("kind", "sale")
+            .eq("occurredAt", delta.at),
+      )
+      .take(10);
+    const current = rows.find((row) => row.unitId === delta.unitId);
+    if (!current) {
+      await ctx.db.insert("stockMovements", {
+        organizationId: order.organizationId,
+        locationId: order.locationId,
+        productId: delta.productId,
+        unitId: delta.unitId,
+        kind: "sale",
+        quantity: delta.quantity,
+        occurredAt: delta.at,
+      });
+      continue;
+    }
+    const quantity = normalizeStock(current.quantity + delta.quantity);
+    if (quantity === 0) await ctx.db.delete("stockMovements", current._id);
+    else await ctx.db.patch("stockMovements", current._id, { quantity });
+  }
+}
+
 async function applyOrder(
   ctx: MutationCtx,
   settings: Doc<"onlinePosIntegrations">,
@@ -248,6 +322,7 @@ async function applyOrder(
   );
   const nextEntries: Doc<"salesStockApplications">["entries"] = [];
   const applied: Doc<"salesStockApplications">["applied"] = [];
+  const stockLog = new Map<string, NonNullable<Doc<"salesStockApplications">["stockLog"]>[number]>();
   for (const productId of productIds) {
     const [product, stock] = await Promise.all([
       ctx.db.get("products", productId),
@@ -310,6 +385,14 @@ async function applyOrder(
         throw new ConvexError("En lagerenhed mangler sin omregning");
       if (refundToWaste) refundQuantities.set(entry.occurredAt,
         (refundQuantities.get(entry.occurredAt) ?? 0) - converted);
+      // A refund sent to Waste returns and removes the same stock, so it nets out of the log.
+      else {
+        const at = await salesBucketAt(ctx, order, productId, entry.occurredAt);
+        const key = `${productId}:${product.defaultUnitId}:${at}`;
+        const row = stockLog.get(key) ?? { productId, unitId: product.defaultUnitId, at, quantity: 0 };
+        row.quantity = normalizeStock(row.quantity - converted);
+        stockLog.set(key, row);
+      }
       if (countedAt === null || entry.occurredAt >= countedAt) after += converted;
     }
     let wasteAfter = 0;
@@ -355,6 +438,8 @@ async function applyOrder(
         countedAt,
       });
   }
+  const nextStockLog = [...stockLog.values()].filter((row) => row.quantity !== 0);
+  await logSales(ctx, order, previous?.stockLog ?? [], nextStockLog);
   const wasteRegistrationIds = previousWaste.length || refunds.length
     ? await reconcileOnlinePosWaste(ctx, order.organizationId, order.locationId, previousWaste, refunds)
     : [];
@@ -377,6 +462,7 @@ async function applyOrder(
     unmappedQuantity,
     entries: fingerprint === "" ? (previous?.entries ?? []) : nextEntries,
     applied,
+    stockLog: nextStockLog,
   };
   if (previous) await ctx.db.replace(previous._id, value);
   else await ctx.db.insert("salesStockApplications", value);

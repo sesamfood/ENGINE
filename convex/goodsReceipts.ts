@@ -694,6 +694,8 @@ export const registerTransferReceipt = mutation({
       await validateUnusedDeliveryNote(ctx, organizationId, args.deliveryNoteStorageId);
     }
 
+    // Transfer stock moves when it is received.
+    const movement = { kind: "transfer" as const, occurredAt: Date.now(), sourceId: transfer._id };
     for (const {
       item,
       unitId,
@@ -713,6 +715,7 @@ export const registerTransferReceipt = mutation({
           transfer.fromLocationId,
           item.productId,
           -defaultQuantity,
+          movement,
         );
         await addStock(
           ctx,
@@ -720,6 +723,7 @@ export const registerTransferReceipt = mutation({
           transfer.toLocationId,
           item.productId,
           defaultQuantity,
+          movement,
         );
       }
       await ctx.db.patch("transferItems", item._id, {
@@ -737,6 +741,7 @@ export const registerTransferReceipt = mutation({
         transfer.fromLocationId,
         item.productId,
         -item.defaultQuantity,
+        movement,
       );
       await addStock(
         ctx,
@@ -744,6 +749,7 @@ export const registerTransferReceipt = mutation({
         transfer.toLocationId,
         item.productId,
         item.defaultQuantity,
+        movement,
       );
       await ctx.db.insert("transferItems", {
         organizationId,
@@ -967,6 +973,7 @@ export const createManualReceipt = mutation({
         location._id,
         item.productId,
         item.defaultQuantity,
+        { kind: "goodsReceipt", occurredAt: args.receivedAt, sourceId: manualGoodsReceiptId },
       );
       await ctx.db.insert("manualGoodsReceiptItems", {
         organizationId,

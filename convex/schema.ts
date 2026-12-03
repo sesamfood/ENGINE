@@ -398,6 +398,13 @@ export default defineSchema({
       quantity: v.number(),
       countedAt: v.union(v.number(), v.null()),
     })),
+    // Sales written to stockMovements, so a re-application can replace them.
+    stockLog: v.optional(v.array(v.object({
+      productId: v.id("products"),
+      unitId: v.id("units"),
+      at: v.number(),
+      quantity: v.number(),
+    }))),
   })
     .index("by_organizationId_and_locationId_and_externalId", ["organizationId", "locationId", "externalId"])
     .index("by_organizationId_and_locationId_and_dayStart", ["organizationId", "locationId", "dayStart"])
@@ -2205,6 +2212,50 @@ export default defineSchema({
       "productId",
     ])
     .index("by_organizationId_and_productId", ["organizationId", "productId"]),
+
+  // Every stock change, dated by its business time. "count" rows are balances
+  // (the counted quantity); all other kinds are signed deltas. Quantities are in
+  // unitId, the product's default unit when the row was written.
+  stockMovements: defineTable({
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    productId: v.id("products"),
+    unitId: v.id("units"),
+    kind: v.union(
+      v.literal("count"),
+      v.literal("correction"),
+      v.literal("sale"),
+      v.literal("transfer"),
+      v.literal("goodsReceipt"),
+      v.literal("waste"),
+      v.literal("staffFood"),
+      v.literal("badDelivery"),
+      v.literal("purchase"),
+      v.literal("invoice"),
+      v.literal("recipe"),
+    ),
+    quantity: v.number(),
+    occurredAt: v.number(),
+    // Id of the source record. Sales rows are daily totals and have none.
+    sourceId: v.optional(v.string()),
+    // Count rows: the previous logged count of the product, in unitId.
+    previousCountAt: v.optional(v.number()),
+    previousCountQuantity: v.optional(v.number()),
+    salesDeducted: v.optional(v.boolean()),
+  })
+    .index("by_organizationId_and_locationId_and_occurredAt", [
+      "organizationId",
+      "locationId",
+      "occurredAt",
+    ])
+    .index("by_org_location_product_kind_occurredAt", [
+      "organizationId",
+      "locationId",
+      "productId",
+      "kind",
+      "occurredAt",
+    ])
+    .index("by_organizationId_and_sourceId", ["organizationId", "sourceId"]),
 
   kioskSettings: defineTable({
     organizationId: v.string(),

@@ -1284,6 +1284,7 @@ export const register = mutation({
           location._id,
           entry.productId,
           -entry.quantity,
+          { kind: "staffFood", occurredAt: now, sourceId: registrationId },
         );
       }
     }
@@ -1357,6 +1358,7 @@ export const voidCheckout = mutation({
           row.locationId,
           entry.productId,
           entry.quantity,
+          { kind: "staffFood", occurredAt: row.registeredAt, sourceId: row._id },
         );
       }
     }

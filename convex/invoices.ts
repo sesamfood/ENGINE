@@ -538,23 +538,12 @@ export const create = mutation({
     });
     for (const item of resolvedItems)
       await ctx.db.insert("invoiceItems", { ...item, invoiceId });
-    for (const [productId, quantity] of deductions) {
-      const stock = await ctx.db
-        .query("locationStock")
-        .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
-          q
-            .eq("organizationId", organizationId)
-            .eq("locationId", location._id)
-            .eq("productId", productId),
-        )
-        .unique();
-      if (
-        stock?.lastCountedAt !== undefined &&
-        args.soldAt < stock.lastCountedAt
-      )
-        continue;
-      await addStock(ctx, organizationId, location._id, productId, -quantity);
-    }
+    for (const [productId, quantity] of deductions)
+      await addStock(ctx, organizationId, location._id, productId, -quantity, {
+        kind: "invoice",
+        occurredAt: args.soldAt,
+        sourceId: invoiceId,
+      });
     await recordAudit(ctx, auth, {
       action: "invoices.create",
       entityTable: "invoices",

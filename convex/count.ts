@@ -363,15 +363,6 @@ async function reconcileStock(
   },
 ) {
   const { organizationId, productId, quantity } = args;
-  const previousStock = await setStock(
-    ctx,
-    organizationId,
-    args.locationId,
-    productId,
-    quantity,
-    args.now,
-  );
-  if (!previousStock?.lastCountedAt) return;
   const product = await ctx.db.get("products", productId);
   const defaultUnit = product
     ? await ctx.db.get("units", product.defaultUnitId)
@@ -384,6 +375,22 @@ async function reconcileStock(
   ) {
     throw new ConvexError("Produktet eller standardenheden blev ikke fundet");
   }
+  const previousStock = await setStock(
+    ctx,
+    organizationId,
+    args.locationId,
+    productId,
+    quantity,
+    args.now,
+    {
+      countId: args.countId,
+      unitId: defaultUnit._id,
+      salesDeducted: args.onlinePosConnected,
+    },
+  );
+  // Svind is read from stockMovements; this frozen row serves the Count waste
+  // report and Counts whose previous Count predates the log.
+  if (!previousStock?.lastCountedAt) return;
   await ctx.db.insert("countReconciliationItems", {
     organizationId,
     countId: args.countId,
@@ -1527,9 +1534,10 @@ async function deductIngredientsToZero(
     }
     deltas.push({ productId: ingredient.ingredientProductId, quantity });
   }
-  await addStock(ctx, organizationId, locationId, productId, missing);
+  const movement = { kind: "recipe" as const, occurredAt: Date.now(), sourceId: productId };
+  await addStock(ctx, organizationId, locationId, productId, missing, movement);
   for (const delta of deltas) {
-    await addStock(ctx, organizationId, locationId, delta.productId, -delta.quantity);
+    await addStock(ctx, organizationId, locationId, delta.productId, -delta.quantity, movement);
   }
   return true;
 }
@@ -1653,7 +1661,11 @@ export const adjustLocationStock = mutation({
       .unique();
     const previous = stock?.quantity ?? 0;
     if (quantity === previous) return null;
-    await addStock(ctx, organizationId, location._id, product._id, quantity - previous);
+    // Logged as a correction, which the svind report does not count as a movement.
+    await addStock(ctx, organizationId, location._id, product._id, quantity - previous, {
+      kind: "correction",
+      occurredAt: Date.now(),
+    });
     await recordAudit(ctx, auth, {
       action: "count.stockAdjusted",
       entityTable: "products",

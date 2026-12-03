@@ -1693,6 +1693,14 @@ export const placeSupermarketOrder = mutation({
       addedToStock: shouldAddToStock,
     });
 
+    // A purchase is dated by day: today means now, an earlier day means its end.
+    const purchasedAt = Math.min(
+      Date.now(),
+      zonedStart(
+        addDays(args.purchasedAt, 1),
+        await resolveTimeZone(ctx, organizationId, location._id),
+      ) - 1,
+    );
     for (const line of resolvedLines) {
       await ctx.db.insert("orderLines", {
         organizationId,
@@ -1713,6 +1721,7 @@ export const placeSupermarketOrder = mutation({
           location._id,
           line.productId,
           line.defaultQuantity,
+          { kind: "purchase", occurredAt: purchasedAt, sourceId: orderId },
         );
       }
     }
