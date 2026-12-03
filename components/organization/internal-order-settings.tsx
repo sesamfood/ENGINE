@@ -507,35 +507,56 @@ function SupplierCard({
               disabled={busy}
             />
           </Field>
-          <FieldSet data-disabled={busy}>
+          <Field data-disabled={busy}>
             <div className="flex items-center gap-1">
-              <FieldLegend variant="label">Bestillingsenheder</FieldLegend>
+              <FieldLabel>Bestillingsenheder</FieldLabel>
               <HelpTooltip
                 label="Bestillingsenheder"
                 content="Gælder alle produkter hos leverandøren. Under Enheder på et produkt kan du tilpasse enhederne for netop det produkt. Et produkt uden en valgt enhed kan ikke bestilles."
               />
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {units.map((unit) => (
-                <label
-                  key={unit.id}
-                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
-                >
-                  <Checkbox
-                    checked={!disabledUnitIds.has(unit.id)}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    className="min-h-11 w-fit"
                     disabled={busy}
-                    onCheckedChange={(checked) => {
-                      const next = new Set(disabledUnitIds);
-                      if (checked) next.delete(unit.id);
-                      else next.add(unit.id);
-                      setUnitDraft(next);
-                    }}
                   />
-                  <span className="min-w-0 truncate">{unit.name}</span>
-                </label>
-              ))}
-            </div>
-          </FieldSet>
+                }
+              >
+                <RulerIcon data-icon="inline-start" />
+                Vælg enheder
+                <Badge variant="secondary">
+                  {units.filter((unit) => !disabledUnitIds.has(unit.id)).length}
+                  /{units.length}
+                </Badge>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="min-w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Kan bestilles i</DropdownMenuLabel>
+                  {units.map((unit) => (
+                    <DropdownMenuCheckboxItem
+                      key={unit.id}
+                      className="min-h-11"
+                      closeOnClick={false}
+                      checked={!disabledUnitIds.has(unit.id)}
+                      onCheckedChange={(checked) => {
+                        const next = new Set(disabledUnitIds);
+                        if (checked) next.delete(unit.id);
+                        else next.add(unit.id);
+                        setUnitDraft(next);
+                      }}
+                    >
+                      {unit.name}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Field>
           <FieldSet data-disabled={busy}>
             <div className="flex items-center gap-1">
               <FieldLegend variant="label">Bestillingsvinduer</FieldLegend>
