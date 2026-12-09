@@ -117,3 +117,128 @@ test("tidszonegenopbygning bevarer omsætningen og kan genstartes", async () => 
   );
   vi.useRealTimers();
 });
+
+async function seedLiveLocation(t: ReturnType<typeof convexTest>) {
+  return await t.run(async (ctx) => {
+    const organizationId = "org-live";
+    await ctx.db.insert("integrationSettings", {
+      organizationId,
+      integration: "onlinepos",
+      enabled: true,
+      updatedAt: Date.now(),
+    });
+    const locationId = await ctx.db.insert("locations", {
+      organizationId,
+      name: "Centrum",
+      normalizedName: "centrum",
+      timeZone: "Europe/Copenhagen",
+    });
+    const statusId = await ctx.db.insert("onlinePosSyncStatus", {
+      organizationId,
+      locationId,
+      state: "idle",
+      runToken: "run-1",
+      updatedAt: Date.now(),
+    });
+    return { organizationId, locationId, statusId };
+  });
+}
+
+const saleLine = {
+  externalId: "line-1",
+  orderNumber: 7,
+  occurredAt: Date.UTC(2026, 7, 10, 10),
+  externalProductId: "42",
+  productName: "Burger",
+  quantity: 2,
+  unitPrice: 5_000,
+  revenue: 10_000,
+  paymentType: "card",
+  department: "counter",
+};
+
+test("uændrede salgslinjer giver ingen ændringer ved ny indlæsning", async () => {
+  const t = convexTest(schema, modules);
+  const { organizationId, locationId, statusId } = await seedLiveLocation(t);
+  const args = {
+    organizationId,
+    locationId,
+    runToken: "run-1",
+    timeZone: "Europe/Copenhagen",
+    lines: [saleLine],
+  };
+  expect(await t.mutation(internal.onlinePosSync.ingestSalesBatch, args)).toEqual({ changed: true });
+  const before = await t.run((ctx) => ctx.db.get("onlinePosSyncStatus", statusId));
+  const productsBefore = await t.run((ctx) => ctx.db.query("onlinePosSoldProducts").collect());
+
+  expect(await t.mutation(internal.onlinePosSync.ingestSalesBatch, args)).toEqual({ changed: false });
+  const after = await t.run((ctx) => ctx.db.get("onlinePosSyncStatus", statusId));
+  const productsAfter = await t.run((ctx) => ctx.db.query("onlinePosSoldProducts").collect());
+  expect(after).toEqual(before);
+  expect(productsAfter).toEqual(productsBefore);
+});
+
+test("gemt dag serialiseres som kildelinjerne til reconcile-hash", async () => {
+  const t = convexTest(schema, modules);
+  const { organizationId, locationId } = await seedLiveLocation(t);
+  await t.mutation(internal.onlinePosSync.ingestSalesBatch, {
+    organizationId,
+    locationId,
+    runToken: "run-1",
+    timeZone: "Europe/Copenhagen",
+    lines: [saleLine],
+  });
+  const page = await t.query(internal.onlinePosSync.getStoredDayHashPage, {
+    organizationId,
+    locationId,
+    runToken: "run-1",
+    dayStart: dayStartOf(saleLine.occurredAt, "Europe/Copenhagen"),
+    cursor: null,
+  });
+  expect(page.eligible).toBe(true);
+  expect(page.lines).toEqual([
+    JSON.stringify([
+      saleLine.externalId,
+      saleLine.orderNumber,
+      saleLine.occurredAt,
+      saleLine.externalProductId,
+      saleLine.quantity,
+      saleLine.unitPrice,
+      saleLine.revenue,
+      saleLine.paymentType,
+      saleLine.department,
+      saleLine.productName,
+    ]),
+  ]);
+  expect(page.dailySummary).toEqual({ revenue: 10_000, orderCount: 1, itemCount: 2 });
+});
+
+test("reconcile af én dag markerer kun lagerændring fra den dag", async () => {
+  const t = convexTest(schema, modules);
+  const { organizationId, locationId, statusId } = await seedLiveLocation(t);
+  await t.mutation(internal.onlinePosSync.ingestSalesBatch, {
+    organizationId,
+    locationId,
+    runToken: "run-1",
+    timeZone: "Europe/Copenhagen",
+    lines: [saleLine],
+  });
+  const dayStart = dayStartOf(saleLine.occurredAt, "Europe/Copenhagen");
+  await t.run((ctx) =>
+    ctx.db.patch("onlinePosSyncStatus", statusId, {
+      stockChangedFrom: undefined,
+      stockFullSyncRevision: undefined,
+    }),
+  );
+  await t.mutation(internal.onlinePosSync.deleteDayOrdersPage, {
+    organizationId,
+    locationId,
+    runToken: "run-1",
+    dayStart,
+    cursor: null,
+  });
+  const status = await t.run((ctx) => ctx.db.get("onlinePosSyncStatus", statusId));
+  expect(status?.stockChangedFrom).toBe(dayStart);
+  expect(status?.stockFullSyncRevision).toBeUndefined();
+  expect(status?.stockRemovedRevision).toBe(status?.stockRevision);
+});
