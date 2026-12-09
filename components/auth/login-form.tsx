@@ -9,7 +9,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Spinner } from "@/components/ui/spinner";
-import posthog from "posthog-js";
+import { captureEvent, identifyUser } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 
 function loginError(
@@ -80,8 +80,8 @@ export function LoginForm({
 
       const userId = result.data?.user?.id;
       if (userId) {
-        posthog.identify(userId);
-        posthog.capture("user_logged_in", {
+        identifyUser(userId);
+        captureEvent("user_logged_in", {
           login_method: identifier.includes("@") ? "email" : "username",
         });
       }

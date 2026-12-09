@@ -81,7 +81,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { captureEvent } from "@/lib/analytics";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
 
@@ -362,7 +362,7 @@ function ManualGoodsReceiptForm({
         ...(deliveryNoteStorageId ? { deliveryNoteStorageId } : {}),
         ...(order ? { orderId: order.id } : {}),
       });
-      posthog.capture("manual_goods_receipt_created", {
+      captureEvent("manual_goods_receipt_created", {
         item_count: validated.items.length,
         has_delivery_note_photo: Boolean(photo),
         from_order: Boolean(order),
