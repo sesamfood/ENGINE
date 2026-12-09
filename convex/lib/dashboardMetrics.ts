@@ -3007,7 +3007,7 @@ const predictedSalesRevenue: MetricComputer = async (ctx, params) => {
         ? Math.min(...forecasts.map(({ forecast }) => forecast.updatedAt!))
         : null,
       staleLocationCount: forecasts.filter(
-        ({ forecast }) => now - forecast.updatedAt! > 8 * 3_600_000,
+        ({ forecast }) => now - forecast.updatedAt! > 18 * 3_600_000,
       ).length,
       errorLocationCount: forecasts.filter(({ forecast }) =>
         Boolean(forecast.warning),
