@@ -4,7 +4,7 @@ export function normalizeProductSearch(value: string) {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .toLocaleLowerCase("da-DK")
+    .toLowerCase()
     .replace(/æ/g, "ae")
     .replace(/ø/g, "o")
     .replace(/[^a-z0-9]+/g, " ")
@@ -64,11 +64,15 @@ const synonyms = new Map(
 );
 const phraseSynonyms = [...synonyms]
   .filter(([term]) => term.includes(" "))
-  .sort(([left], [right]) => right.length - left.length);
+  .sort(([left], [right]) => right.length - left.length)
+  .map(
+    ([phrase, replacement]) =>
+      [phrase, new RegExp(`\\b${phrase}\\b`, "g"), replacement] as const,
+  );
 
 function synonymText(value: string) {
-  for (const [phrase, replacement] of phraseSynonyms) {
-    value = value.replace(new RegExp(`\\b${phrase}\\b`, "g"), replacement);
+  for (const [phrase, pattern, replacement] of phraseSynonyms) {
+    if (value.includes(phrase)) value = value.replace(pattern, replacement);
   }
   return value
     .split(" ")
@@ -76,7 +80,8 @@ function synonymText(value: string) {
     .join(" ");
 }
 
-function editDistance(left: string, right: string) {
+// Entry j is the edit distance between `left` and the first j characters of `right`.
+function prefixEditDistances(left: string, right: string) {
   let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
 
   for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
@@ -92,17 +97,29 @@ function editDistance(left: string, right: string) {
     previous = current;
   }
 
-  return previous[right.length];
+  return previous;
+}
+
+type PreparedSearch = { normalized: string; synonym: string };
+
+// Normalize the query once per search instead of once per scored product.
+function prepareSearch(search: string): PreparedSearch {
+  const normalized = normalizeProductSearch(search.slice(0, 200));
+  return { normalized, synonym: synonymText(normalized) };
 }
 
 export function productNameSearchScore(name: string, search: string) {
+  return preparedNameScore(name, prepareSearch(search));
+}
+
+function preparedNameScore(name: string, search: PreparedSearch) {
   const normalizedName = normalizeProductSearch(name);
-  const normalizedSearch = normalizeProductSearch(search.slice(0, 200));
+  const normalizedSearch = search.normalized;
   const direct = subsequenceScore(normalizedName, normalizedSearch);
   if (direct !== null) return direct;
   const synonymMatch = subsequenceScore(
     synonymText(normalizedName),
-    synonymText(normalizedSearch),
+    search.synonym,
   );
   if (synonymMatch !== null) return 4 + synonymMatch / 10;
   const words = normalizedName.split(" ");
@@ -112,12 +129,12 @@ export function productNameSearchScore(name: string, search: string) {
     const tolerance = Math.max(1, Math.floor(term.length / 3));
     let best = Number.POSITIVE_INFINITY;
     for (const word of words) {
-      for (
-        let length = Math.max(1, term.length - tolerance);
-        length <= Math.min(word.length, term.length + tolerance);
-        length += 1
-      ) {
-        best = Math.min(best, editDistance(term, word.slice(0, length)));
+      const maxLength = Math.min(word.length, term.length + tolerance);
+      const minLength = Math.max(1, term.length - tolerance);
+      if (maxLength < minLength) continue;
+      const distances = prefixEditDistances(term, word.slice(0, maxLength));
+      for (let length = minLength; length <= maxLength; length += 1) {
+        best = Math.min(best, distances[length]);
       }
     }
     if (best > tolerance) return null;
@@ -139,24 +156,35 @@ export function productSearchScore(
   search: string,
   productType?: ProductType | null,
 ) {
+  return preparedProductScore(
+    name,
+    categoryPath,
+    prepareSearch(search),
+    productType,
+  );
+}
+
+function preparedProductScore(
+  name: string,
+  categoryPath: string,
+  search: PreparedSearch,
+  productType?: ProductType | null,
+) {
   if (productType) {
     categoryPath = [categoryPath, productTypeTerms[productType]]
       .filter(Boolean)
       .join(" · ");
   }
-  const nameScore = productNameSearchScore(name, search);
-  const categoryMatch = productNameSearchScore(categoryPath, search);
+  const nameScore = preparedNameScore(name, search);
+  // Name scores are at most 19 and category scores at least 20.
+  if (nameScore !== null) return nameScore;
+  const categoryMatch = preparedNameScore(categoryPath, search);
   const categoryScore = categoryMatch === null ? null : 20 + categoryMatch;
-  if (nameScore === null && categoryScore === null && categoryPath) {
-    const combinedScore = productNameSearchScore(
-      `${name} ${categoryPath}`,
-      search,
-    );
+  if (categoryScore === null && categoryPath) {
+    const combinedScore = preparedNameScore(`${name} ${categoryPath}`, search);
     return combinedScore === null ? null : 40 + combinedScore;
   }
-  if (nameScore === null) return categoryScore;
-  if (categoryScore === null) return nameScore;
-  return Math.min(nameScore, categoryScore);
+  return categoryScore;
 }
 
 export function searchProducts<T>(
@@ -169,10 +197,16 @@ export function searchProducts<T>(
   },
 ) {
   if (!normalizeProductSearch(search)) return [...products];
+  const prepared = prepareSearch(search);
   return products
     .flatMap((product) => {
       const { name, categoryPath = "", productType } = fields(product);
-      const score = productSearchScore(name, categoryPath, search, productType);
+      const score = preparedProductScore(
+        name,
+        categoryPath,
+        prepared,
+        productType,
+      );
       return score === null ? [] : [{ product, name, score }];
     })
     .sort(

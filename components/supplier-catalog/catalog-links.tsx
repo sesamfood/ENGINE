@@ -10,7 +10,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   CreatableCombobox,
@@ -107,6 +107,8 @@ const priceFormatter = new Intl.NumberFormat("da-DK", {
 });
 const numberFormatter = new Intl.NumberFormat("da-DK");
 const NEW_UNIT = "new-unit";
+// Rendering thousands of rows with comboboxes freezes the page, so show them in pages.
+const ROW_PAGE_SIZE = 100;
 
 /** One row per catalog item; each item is linked to an Engine product. */
 export function SupplierCatalogLinks({
@@ -120,6 +122,7 @@ export function SupplierCatalogLinks({
   const { products: catalog, reload } = useSupplierCatalog(supplierCatalog);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [rowLimit, setRowLimit] = useState(ROW_PAGE_SIZE);
 
   const linkedByNumber = useMemo(
     () =>
@@ -152,20 +155,22 @@ export function SupplierCatalogLinks({
       })),
     [options],
   );
-
-  if (!options || catalog === undefined) {
-    return <Skeleton className="h-96 w-full" />;
-  }
+  const productsById = useMemo(
+    () =>
+      new Map((options?.products ?? []).map((product) => [product.id, product])),
+    [options],
+  );
 
   // Linked items missing from the catalog stay visible so they can be removed.
-  const rows: CatalogRow[] = [
-    ...(catalog ?? []).map((item) => ({ ...item, inCatalog: true })),
-    ...[...linkedByNumber.values()].flatMap((product) =>
-      product.link &&
-      !(catalog ?? []).some(
-        (item) => item.productNumber === product.link?.productNumber,
-      )
-        ? [
+  const rows = useMemo<CatalogRow[]>(() => {
+    const catalogNumbers = new Set(
+      (catalog ?? []).map((item) => item.productNumber),
+    );
+    return [
+      ...(catalog ?? []).map((item) => ({ ...item, inCatalog: true })),
+      ...[...linkedByNumber.values()].flatMap((product) =>
+        product.link && !catalogNumbers.has(product.link.productNumber)
+          ? [
             {
               productNumber: product.link.productNumber,
               name: product.link.productName,
@@ -177,8 +182,14 @@ export function SupplierCatalogLinks({
             },
           ]
         : [],
-    ),
-  ];
+      ),
+    ];
+  }, [catalog, linkedByNumber]);
+
+  if (!options || catalog === undefined) {
+    return <Skeleton className="h-96 w-full" />;
+  }
+
   const missingCount = rows.filter(
     (row) => !linkedByNumber.has(row.productNumber),
   ).length;
@@ -232,7 +243,10 @@ export function SupplierCatalogLinks({
             variant="outline"
             value={[filter]}
             onValueChange={(values) => {
-              if (values[0]) setFilter(values[0]);
+              if (values[0]) {
+                setFilter(values[0]);
+                setRowLimit(ROW_PAGE_SIZE);
+              }
             }}
             aria-label={`Status for ${supplierName}-produktkoblinger`}
           >
@@ -251,7 +265,10 @@ export function SupplierCatalogLinks({
               placeholder={`Søg ${supplierName}-produkter`}
               aria-label={`Søg ${supplierName}-produkter`}
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setRowLimit(ROW_PAGE_SIZE);
+              }}
             />
           </InputGroup>
         </div>
@@ -265,37 +282,50 @@ export function SupplierCatalogLinks({
             </EmptyHeader>
           </Empty>
         ) : (
-          <Table>
-            <TableHeader className="hidden sm:table-header-group">
-              <TableRow>
-                <TableHead>{supplierName}-produkt</TableHead>
-                <TableHead className="w-1/2">Produkt og enhed</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map((row) => (
-                <TableRow
-                  key={row.productNumber}
-                  className="flex flex-col sm:table-row"
-                >
-                  <TableCell className="whitespace-normal">
-                    <CatalogItem row={row} />
-                  </TableCell>
-                  <TableCell>
-                    <CatalogItemLinkEditor
-                      catalog={supplierCatalog}
-                      row={row}
-                      linked={linkedByNumber.get(row.productNumber) ?? null}
-                      products={options.products}
-                      productOptions={productOptions}
-                      canAddUnit={canAddUnit}
-                      linkUnitCounts={linkUnitCounts}
-                    />
-                  </TableCell>
+          <>
+            <Table>
+              <TableHeader className="hidden sm:table-header-group">
+                <TableRow>
+                  <TableHead>{supplierName}-produkt</TableHead>
+                  <TableHead className="w-1/2">Produkt og enhed</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {filtered.slice(0, rowLimit).map((row) => (
+                  <TableRow
+                    key={row.productNumber}
+                    className="flex flex-col sm:table-row"
+                  >
+                    <TableCell className="whitespace-normal">
+                      <CatalogItem row={row} />
+                    </TableCell>
+                    <TableCell>
+                      <CatalogItemLinkEditor
+                        catalog={supplierCatalog}
+                        row={row}
+                        linked={linkedByNumber.get(row.productNumber) ?? null}
+                        products={options.products}
+                        productsById={productsById}
+                        productOptions={productOptions}
+                        canAddUnit={canAddUnit}
+                        linkUnitCounts={linkUnitCounts}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {filtered.length > rowLimit ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 self-center"
+                onClick={() => setRowLimit((limit) => limit + ROW_PAGE_SIZE)}
+              >
+                Vis flere ({filtered.length - rowLimit} tilbage)
+              </Button>
+            ) : null}
+          </>
         )}
       </CardContent>
     </Card>
@@ -318,11 +348,12 @@ function CatalogItem({ row }: { row: CatalogRow }) {
   );
 }
 
-function CatalogItemLinkEditor({
+const CatalogItemLinkEditor = memo(function CatalogItemLinkEditor({
   catalog,
   row,
   linked,
   products,
+  productsById,
   productOptions,
   canAddUnit,
   linkUnitCounts,
@@ -331,6 +362,7 @@ function CatalogItemLinkEditor({
   row: CatalogRow;
   linked: EngineProduct | null;
   products: EngineProduct[];
+  productsById: ReadonlyMap<Id<"products">, EngineProduct>;
   productOptions: ComboboxOption[];
   canAddUnit: boolean;
   linkUnitCounts: ReadonlyMap<string, number>;
@@ -341,18 +373,19 @@ function CatalogItemLinkEditor({
   const [pendingId, setPendingId] = useState<Id<"products"> | null>(null);
   const [addingUnit, setAddingUnit] = useState(false);
   const [creatingProduct, setCreatingProduct] = useState(false);
-  const selected =
-    products.find((product) => product.id === (pendingId ?? linked?.id)) ??
-    null;
+  const [open, setOpen] = useState(false);
+  const selectedId = pendingId ?? linked?.id;
+  const selected = (selectedId && productsById.get(selectedId)) || null;
+  // Fuzzy suggestions are costly across every row, so build them only while open.
   const suggestions = useMemo(
     () =>
-      linked || pendingId
+      !open || linked || pendingId
         ? []
         : suggestProducts(
             products.filter((product) => !product.link),
             row.name,
-          ),
-    [linked, pendingId, products, row.name],
+          ).map((product) => ({ value: product.id, label: product.name })),
+    [linked, open, pendingId, products, row.name],
   );
   const suggestedUnitId = selected
     ? suggestUnitId(selected.units, row.unitAmount)
@@ -392,7 +425,7 @@ function CatalogItemLinkEditor({
       if (linked) void save(null);
       return;
     }
-    const product = products.find((item) => item.id === value);
+    const product = productsById.get(value as Id<"products">);
     if (!product) return;
     const unitId =
       product.id === linked?.id
@@ -403,17 +436,24 @@ function CatalogItemLinkEditor({
   }
 
   // Products linked to another catalog item can't be chosen until that link is removed.
-  // productOptions is built from products in the same order.
-  const options = productOptions.map((option, index) => {
-    const number = products[index]?.link?.productNumber;
-    return number && number !== row.productNumber
-      ? {
-          ...option,
-          label: `${option.label} (koblet til ${number})`,
-          disabled: true,
-        }
-      : option;
-  });
+  // productOptions is built from products in the same order. While closed, the plain
+  // options are enough: the selected product is never linked to another item.
+  const options = useMemo(
+    () =>
+      open
+        ? productOptions.map((option, index) => {
+            const number = products[index]?.link?.productNumber;
+            return number && number !== row.productNumber
+              ? {
+                  ...option,
+                  label: `${option.label} (koblet til ${number})`,
+                  disabled: true,
+                }
+              : option;
+          })
+        : productOptions,
+    [open, productOptions, products, row.productNumber],
+  );
   const unitItems = [
     ...(selected?.units ?? [])
       .map((unit) => ({
@@ -436,12 +476,10 @@ function CatalogItemLinkEditor({
           productSearch
           options={options}
           suggestionLabel="Forslag ud fra navnet"
-          suggestionOptions={suggestions.map((product) => ({
-            value: product.id,
-            label: product.name,
-          }))}
+          suggestionOptions={suggestions}
           value={selected?.id ?? null}
           onValueChange={chooseProduct}
+          onOpenChange={setOpen}
           placeholder="Søg efter produkt"
           ariaLabel={`Produkt for ${catalog.name}-varenummer ${row.productNumber}`}
           disabled={saving}
@@ -522,7 +560,7 @@ function CatalogItemLinkEditor({
       ) : null}
     </div>
   );
-}
+});
 
 function AddUnitDialog({
   supplierName,
