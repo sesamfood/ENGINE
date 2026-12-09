@@ -23,6 +23,7 @@ import {
   aggregateLocationLabel,
   cached,
   dateKey,
+  getOnlinePosSyncStatus,
   onlinePosDailyCoverage,
   workfeedMetricCoverage,
   zonedStart,
@@ -39,6 +40,9 @@ const MAX_PRODUCT_LABELS = 500;
 const MAX_DIMENSION_FILTER_VALUES = 500;
 const MAX_PRODUCT_OPTIONS = 500;
 const MAX_TOP_PRODUCT_OPTIONS = 10;
+const READ_BUDGET_CHECK_INTERVAL = 64;
+const GET_BATCH_SIZE = 64;
+const LOCATION_BATCH_SIZE = 16;
 // Leave room for another maximum-size document and the caller's remaining work.
 const READ_HEADROOM_BYTES = 2 * 1024 * 1024;
 
@@ -64,7 +68,9 @@ async function takeRows<Table extends GenericTableInfo>(
   const iterator = query[Symbol.asyncIterator]();
   try {
     while (rows.length < count) {
-      await readBudget(ctx);
+      if (rows.length % READ_BUDGET_CHECK_INTERVAL === 0) {
+        await readBudget(ctx);
+      }
       const next = await iterator.next();
       if (next.done) break;
       rows.push(next.value);
@@ -75,19 +81,26 @@ async function takeRows<Table extends GenericTableInfo>(
   return rows;
 }
 
-async function getRow<Table extends TableNames>(
+async function getRows<Table extends TableNames>(
   ctx: QueryCtx,
   params: DashboardMetricParams,
-  id: Id<Table>,
-) {
-  return await cached(
-    params,
-    `custom-document:${params.organizationId}:${id}`,
-    async () => {
-      await readBudget(ctx);
-      return await ctx.db.get(id);
-    },
-  );
+  ids: Iterable<Id<Table>>,
+): Promise<Array<Doc<Table> | null>> {
+  const uniqueIds = [...new Set(ids)];
+  const results: Array<Doc<Table> | null> = [];
+  for (let start = 0; start < uniqueIds.length; start += GET_BATCH_SIZE) {
+    const batch = uniqueIds.slice(start, start + GET_BATCH_SIZE);
+    await readBudget(ctx);
+    const loaded = await Promise.all(
+      batch.map((id) =>
+        cached(params, `custom-document:${params.organizationId}:${id}`, () =>
+          ctx.db.get(id),
+        ),
+      ),
+    );
+    results.push(...loaded);
+  }
+  return results;
 }
 
 function rawCacheKey(params: DashboardMetricParams, dataset: string) {
@@ -191,18 +204,62 @@ async function locationRows<Table extends GenericTableInfo>(
   return await cached(params, rawCacheKey(params, dataset), async () => {
     const rows: DocumentByInfo<Table>[] = [];
     let truncated = false;
-    for (const location of params.locations) {
+    for (
+      let start = 0;
+      start < params.locations.length;
+      start += LOCATION_BATCH_SIZE
+    ) {
       const remaining = maxRows - rows.length;
       if (remaining <= 0) {
         truncated = true;
         break;
       }
-      const part = await takeRows(ctx, load(location.id), remaining + 1);
-      rows.push(...part.slice(0, remaining));
-      if (part.length > remaining) {
+      const batch = params.locations.slice(start, start + LOCATION_BATCH_SIZE);
+      const cap = Math.ceil((remaining + 1) / batch.length);
+      const parts = await Promise.all(
+        batch.map((location) => takeRows(ctx, load(location.id), cap)),
+      );
+      if (batch.length === 1) {
+        const part = parts[0];
+        rows.push(...part.slice(0, remaining));
+        if (part.length > remaining) {
+          truncated = true;
+          break;
+        }
+        continue;
+      }
+      const batchTotal = parts.reduce((sum, part) => sum + part.length, 0);
+      if (rows.length + batchTotal > maxRows) {
+        for (const part of parts) {
+          const left = maxRows - rows.length;
+          if (left <= 0) break;
+          rows.push(...part.slice(0, left));
+        }
         truncated = true;
         break;
       }
+      const saturated: Id<"locations">[] = [];
+      for (let index = 0; index < batch.length; index += 1) {
+        if (parts[index].length >= cap) {
+          saturated.push(batch[index].id);
+        } else {
+          rows.push(...parts[index]);
+        }
+      }
+      for (const locationId of saturated) {
+        const left = maxRows - rows.length;
+        if (left <= 0) {
+          truncated = true;
+          break;
+        }
+        const part = await takeRows(ctx, load(locationId), left + 1);
+        rows.push(...part.slice(0, left));
+        if (part.length > left) {
+          truncated = true;
+          break;
+        }
+      }
+      if (truncated) break;
     }
     return { rows, truncated };
   });
@@ -230,16 +287,16 @@ async function wasteRows(
     { key: string; label: string }
   >();
   if (dimensionId === "category") {
-    const products = [];
-    for (const productId of new Set(result.rows.map((row) => row.productId))) {
-      products.push(await getRow(ctx, params, productId));
-    }
-    const categories = [];
-    for (const categoryId of new Set(
-      products.flatMap((product) => product?.categoryId ?? []),
-    )) {
-      categories.push(await getRow(ctx, params, categoryId));
-    }
+    const products = await getRows(
+      ctx,
+      params,
+      result.rows.map((row) => row.productId),
+    );
+    const categories = await getRows(
+      ctx,
+      params,
+      products.flatMap((product) => (product?.categoryId ? [product.categoryId] : [])),
+    );
     const names = new Map(
       categories.flatMap((category) =>
         category ? [[category._id, category.name] as const] : [],
@@ -363,46 +420,104 @@ async function transferRows(
       const byId = new Map<Id<"transfers">, Doc<"transfers">>();
       let truncated = false;
       let scanned = 0;
-      locations: for (const location of params.locations) {
-        for (const direction of ["from", "to"] as const) {
-          const remaining = MAX_ROWS - scanned;
-          if (remaining <= 0) {
-            truncated = true;
-            break locations;
-          }
-          const part = await takeRows(
-            ctx,
-            direction === "from"
-              ? ctx.db
-                  .query("transfers")
-                  .withIndex(
-                    "by_organizationId_and_fromLocationId_and_transferredAt",
-                    (q) =>
-                      q
-                        .eq("organizationId", params.organizationId)
-                        .eq("fromLocationId", location.id)
-                        .gte("transferredAt", params.previousFrom)
-                        .lt("transferredAt", params.to),
-                  )
-              : ctx.db
-                  .query("transfers")
-                  .withIndex(
-                    "by_organizationId_and_toLocationId_and_transferredAt",
-                    (q) =>
-                      q
-                        .eq("organizationId", params.organizationId)
-                        .eq("toLocationId", location.id)
-                        .gte("transferredAt", params.previousFrom)
-                        .lt("transferredAt", params.to),
-                  ),
-            remaining + 1,
-          );
+      const tasks = params.locations.flatMap((location) => [
+        { locationId: location.id, direction: "from" as const },
+        { locationId: location.id, direction: "to" as const },
+      ]);
+      const queryFor = (locationId: Id<"locations">, direction: "from" | "to") =>
+        direction === "from"
+          ? ctx.db
+              .query("transfers")
+              .withIndex(
+                "by_organizationId_and_fromLocationId_and_transferredAt",
+                (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("fromLocationId", locationId)
+                    .gte("transferredAt", params.previousFrom)
+                    .lt("transferredAt", params.to),
+              )
+          : ctx.db
+              .query("transfers")
+              .withIndex(
+                "by_organizationId_and_toLocationId_and_transferredAt",
+                (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("toLocationId", locationId)
+                    .gte("transferredAt", params.previousFrom)
+                    .lt("transferredAt", params.to),
+              );
+      for (let start = 0; start < tasks.length; start += LOCATION_BATCH_SIZE) {
+        const remaining = MAX_ROWS - scanned;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const batch = tasks.slice(start, start + LOCATION_BATCH_SIZE);
+        const cap = Math.ceil((remaining + 1) / batch.length);
+        const parts = await Promise.all(
+          batch.map((task) =>
+            takeRows(ctx, queryFor(task.locationId, task.direction), cap),
+          ),
+        );
+        if (batch.length === 1) {
+          const part = parts[0];
           scanned += part.length;
           for (const transfer of part.slice(0, remaining)) {
             byId.set(transfer._id, transfer);
           }
-          if (part.length > remaining) truncated = true;
+          if (part.length > remaining) {
+            truncated = true;
+            break;
+          }
+          continue;
         }
+        const batchTotal = parts.reduce((sum, part) => sum + part.length, 0);
+        if (scanned + batchTotal > MAX_ROWS) {
+          for (const part of parts) {
+            const left = MAX_ROWS - scanned;
+            if (left <= 0) break;
+            for (const transfer of part.slice(0, left)) {
+              byId.set(transfer._id, transfer);
+            }
+            scanned += Math.min(part.length, left);
+          }
+          truncated = true;
+          break;
+        }
+        const saturated: typeof batch = [];
+        for (let index = 0; index < batch.length; index += 1) {
+          if (parts[index].length >= cap) {
+            saturated.push(batch[index]);
+          } else {
+            scanned += parts[index].length;
+            for (const transfer of parts[index]) {
+              byId.set(transfer._id, transfer);
+            }
+          }
+        }
+        for (const task of saturated) {
+          const left = MAX_ROWS - scanned;
+          if (left <= 0) {
+            truncated = true;
+            break;
+          }
+          const part = await takeRows(
+            ctx,
+            queryFor(task.locationId, task.direction),
+            left + 1,
+          );
+          scanned += part.length;
+          for (const transfer of part.slice(0, left)) {
+            byId.set(transfer._id, transfer);
+          }
+          if (part.length > left) {
+            truncated = true;
+            break;
+          }
+        }
+        if (truncated) break;
       }
       return { rows: [...byId.values()], truncated };
     },
@@ -452,25 +567,73 @@ async function transferRows(
       const items: Doc<"transferItems">[] = [];
       let itemRowsTruncated =
         truncated || detailedTransfers.length < scoped.length;
-      for (const transfer of detailedTransfers) {
+      const itemsQuery = (transferId: Id<"transfers">) =>
+        ctx.db
+          .query("transferItems")
+          .withIndex("by_organizationId_and_transferId", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("transferId", transferId),
+          );
+      for (
+        let start = 0;
+        start < detailedTransfers.length;
+        start += LOCATION_BATCH_SIZE
+      ) {
         const remaining = MAX_ROWS - items.length;
         if (remaining <= 0) {
           itemRowsTruncated = true;
           break;
         }
-        const part = await takeRows(
-          ctx,
-          ctx.db
-            .query("transferItems")
-            .withIndex("by_organizationId_and_transferId", (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("transferId", transfer._id),
-            ),
-          remaining + 1,
+        const batch = detailedTransfers.slice(
+          start,
+          start + LOCATION_BATCH_SIZE,
         );
-        items.push(...part.slice(0, remaining));
-        if (part.length > remaining) itemRowsTruncated = true;
+        const cap = Math.ceil((remaining + 1) / batch.length);
+        const parts = await Promise.all(
+          batch.map((transfer) => takeRows(ctx, itemsQuery(transfer._id), cap)),
+        );
+        if (batch.length === 1) {
+          const part = parts[0];
+          items.push(...part.slice(0, remaining));
+          if (part.length > remaining) {
+            itemRowsTruncated = true;
+            break;
+          }
+          continue;
+        }
+        const batchTotal = parts.reduce((sum, part) => sum + part.length, 0);
+        if (items.length + batchTotal > MAX_ROWS) {
+          for (const part of parts) {
+            const left = MAX_ROWS - items.length;
+            if (left <= 0) break;
+            items.push(...part.slice(0, left));
+          }
+          itemRowsTruncated = true;
+          break;
+        }
+        const saturated: Id<"transfers">[] = [];
+        for (let index = 0; index < batch.length; index += 1) {
+          if (parts[index].length >= cap) {
+            saturated.push(batch[index]._id);
+          } else {
+            items.push(...parts[index]);
+          }
+        }
+        for (const transferId of saturated) {
+          const left = MAX_ROWS - items.length;
+          if (left <= 0) {
+            itemRowsTruncated = true;
+            break;
+          }
+          const part = await takeRows(ctx, itemsQuery(transferId), left + 1);
+          items.push(...part.slice(0, left));
+          if (part.length > left) {
+            itemRowsTruncated = true;
+            break;
+          }
+        }
+        if (itemRowsTruncated && items.length >= MAX_ROWS) break;
       }
       return { items, truncated: itemRowsTruncated };
     },
@@ -588,13 +751,14 @@ async function shiftRows(
           .lt("startsAt", params.to),
       ),
   );
-  const employeeIds = [...new Set(result.rows.map((row) => row.employeeId))];
-  const employees = [];
-  if (dimensionId === "employee") {
-    for (const employeeId of employeeIds) {
-      employees.push(await getRow(ctx, params, employeeId));
-    }
-  }
+  const employees =
+    dimensionId === "employee"
+      ? await getRows(
+          ctx,
+          params,
+          result.rows.map((row) => row.employeeId),
+        )
+      : [];
   const employeeNames = new Map(
     employees.flatMap((employee) =>
       employee ? [[employee._id, employee.displayName] as const] : [],
@@ -925,10 +1089,11 @@ async function woltOrderItemRows(
       ),
     ),
   ];
-  const products = [];
-  for (const productId of productIds.slice(0, MAX_PRODUCT_LABELS)) {
-    products.push(await getRow(ctx, params, productId));
-  }
+  const products = await getRows(
+    ctx,
+    params,
+    productIds.slice(0, MAX_PRODUCT_LABELS),
+  );
   const productNames = new Map(
     products.flatMap((product) =>
       product ? [[product._id, product.name] as const] : [],
@@ -1082,30 +1247,23 @@ async function productDailyCovers(
   params: DashboardMetricParams,
 ) {
   if (spec.measure === "lines") return false;
-  for (const location of params.locations) {
-    const status = await cached(
-      params,
-      `custom-onlinepos-status:${location.id}`,
-      async () => {
-        await readBudget(ctx);
-        return await ctx.db
-          .query("onlinePosSyncStatus")
-          .withIndex("by_organizationId_and_locationId", (q) =>
-            q
-              .eq("organizationId", params.organizationId)
-              .eq("locationId", location.id),
-          )
-          .unique();
-      },
-    );
-    if (
-      status?.productDailyFrom === undefined ||
-      status.productDailyFrom > params.previousFrom
-    ) {
-      return false;
-    }
-  }
-  return true;
+  await readBudget(ctx);
+  const statusCache = params.sharedCache ?? params.cache;
+  const statuses = await Promise.all(
+    params.locations.map((location) =>
+      getOnlinePosSyncStatus(
+        ctx,
+        params.organizationId,
+        location.id,
+        statusCache,
+      ),
+    ),
+  );
+  return statuses.every(
+    (status) =>
+      status?.productDailyFrom !== undefined &&
+      status.productDailyFrom <= params.previousFrom,
+  );
 }
 
 async function salesProductDailyLines(
@@ -1211,31 +1369,36 @@ async function salesLineRows(
   const productIdByOnlinePosId = new Map<string, Id<"products">>();
   let mappingsTruncated = false;
   if (dimensionId === "product") {
-    for (const location of params.locations) {
-      const master = await cached(
-        params,
-        `custom-onlinepos-master:${location.id}`,
-        () =>
-          getOnlinePosLocationMaster(ctx, params.organizationId, location.id),
-      );
-      const catalogId = onlinePosCatalogId(master);
-      catalogByLocation.set(location.id, catalogId);
-      const mappings = await cached(
-        params,
-        `custom-onlinepos-mappings:${catalogId ?? "legacy"}`,
-        () =>
-          takeRows(
-            ctx,
-            ctx.db
-              .query("onlinePosProductMappings")
-              .withIndex("by_organizationId_and_integrationId", (q) =>
-                q
-                  .eq("organizationId", params.organizationId)
-                  .eq("integrationId", catalogId),
-              ),
-            MAX_PRODUCT_OPTIONS + 1,
-          ),
-      );
+    const loaded = await Promise.all(
+      params.locations.map(async (location) => {
+        const master = await cached(
+          params,
+          `custom-onlinepos-master:${location.id}`,
+          () =>
+            getOnlinePosLocationMaster(ctx, params.organizationId, location.id),
+        );
+        const catalogId = onlinePosCatalogId(master);
+        const mappings = await cached(
+          params,
+          `custom-onlinepos-mappings:${catalogId ?? "legacy"}`,
+          () =>
+            takeRows(
+              ctx,
+              ctx.db
+                .query("onlinePosProductMappings")
+                .withIndex("by_organizationId_and_integrationId", (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("integrationId", catalogId),
+                ),
+              MAX_PRODUCT_OPTIONS + 1,
+            ),
+        );
+        return { locationId: location.id, catalogId, mappings };
+      }),
+    );
+    for (const { locationId, catalogId, mappings } of loaded) {
+      catalogByLocation.set(locationId, catalogId);
       mappingsTruncated ||= mappings.length > MAX_PRODUCT_OPTIONS;
       for (const mapping of mappings.slice(0, MAX_PRODUCT_OPTIONS)) {
         productIdByOnlinePosId.set(
@@ -1385,18 +1548,18 @@ async function availableComparison(
     query.dataset === "salesDaily" ||
     salesDailyRollupMeasure(query, dimensionId)
   ) {
-    for (const location of params.locations) {
-      const coverage = await cached(
-        params,
-        `custom-daily-coverage:${params.organizationId}:${location.id}`,
-        async () => {
-          await readBudget(ctx);
-          return await onlinePosDailyCoverage(ctx, {
-            organizationId: params.organizationId,
-            locationId: location.id,
-          });
-        },
-      );
+    await readBudget(ctx);
+    const statusCache = params.sharedCache ?? params.cache;
+    const coverages = await Promise.all(
+      params.locations.map((location) =>
+        onlinePosDailyCoverage(ctx, {
+          organizationId: params.organizationId,
+          locationId: location.id,
+          cache: statusCache,
+        }),
+      ),
+    );
+    for (const coverage of coverages) {
       from = Math.max(from, coverage.from);
       through = Math.min(through, coverage.through);
     }

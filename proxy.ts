@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 import { isAuthenticated } from "@/lib/auth-server";
-import { operationList } from "@/lib/api/v1/contract";
+import { apiV1RouteMethods } from "@/lib/api/v1/route-methods";
 import {
   ApiProblem,
   createApiRequestId,
@@ -40,7 +40,7 @@ const methodsByTemplate = new Map<string, Set<string>>([
   ["/api/v1/openapi.json", new Set(["GET"])],
 ]);
 
-for (const operation of operationList) {
+for (const operation of apiV1RouteMethods) {
   const methods = methodsByTemplate.get(operation.path) ?? new Set<string>();
   methods.add(operation.method);
   methodsByTemplate.set(operation.path, methods);
@@ -169,7 +169,7 @@ export default async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest|onnx|txt)).*)",
     "/(api|trpc)(.*)",
   ],
 };

@@ -19,6 +19,7 @@ function makeAuth(overrides: Partial<TestAuth> = {}): TestAuth {
     permissions: new Set(["count.register"]),
     locationScope: { all: true, ids: new Set() },
     disabledFeatures: new Set(),
+    entitlements: null,
     supportGrantId: null,
     readOnly: false,
     principalKind: "user",

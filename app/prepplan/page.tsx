@@ -1,17 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useAccess, useKiosk, usePermission } from "@/components/app-shell";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { RowsSkeleton } from "@/components/page-skeletons";
+import { PrepPlan } from "@/components/prepplan/prep-plan";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-
-const PrepPlan = dynamic(
-  () =>
-    import("@/components/prepplan/prep-plan").then((module) => module.PrepPlan),
-  { loading: () => <RowsSkeleton /> },
-);
 
 function PrepPlanContent() {
   const access = useAccess();

@@ -60,6 +60,15 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/receipt-scan/models/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
     ];
   },
   env: {
@@ -70,10 +79,18 @@ const nextConfig: NextConfig = {
     // their data from Convex, so reusing a visited page's server payload is
     // safe and skips a server round trip on navigation.
     staleTimes: { dynamic: 300 },
+    optimizePackageImports: [
+      "@base-ui/react",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+      "@dnd-kit/utilities",
+      "convex-helpers",
+    ],
     turbopackFileSystemCacheForDev: false,
     turbopackFileSystemCacheForBuild: true,
   },
   images: {
+    formats: ["image/avif", "image/webp"],
     remotePatterns: convexUrl
       ? [new URL("/api/storage/**", convexUrl)]
       : [],

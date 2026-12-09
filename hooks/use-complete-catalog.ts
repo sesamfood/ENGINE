@@ -9,7 +9,8 @@ import {
   type PaginatedQueryReference,
 } from "convex/react";
 import { usePaginatedQuery } from "convex-helpers/react/cache/hooks";
-import { authClient } from "@/lib/auth-client";
+import { useActiveOrganization } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 
 const COMPLETE_CATALOG_PAGE_SIZE = 100;
 
@@ -18,20 +19,20 @@ export function useCompleteCatalog<Query extends PaginatedQueryReference>(
   query: Query,
   args: (PaginatedQueryArgs<Query> & Record<string, Value | undefined>) | "skip",
 ) {
-  const { data: session } = authClient.useSession();
-  const organizationId = session?.session.activeOrganizationId;
-  const key = args !== "skip" && organizationId && session?.user.id
+  const organizationId = useActiveOrganization().data?.id;
+  const userId = useShellBoot()?.data?.userId ?? null;
+  const key = args !== "skip" && organizationId
     ? JSON.stringify([
         getFunctionName(query),
         convexToJson(args),
-        session.user.id,
+        userId,
         organizationId,
       ])
     : null;
   const [completed, setCompleted] = useState<{
     key: string | null;
     products: PaginatedQueryItem<Query>[] | undefined;
-  }>({ key: null, products: undefined });
+  }>(() => ({ key, products: undefined }));
   const changed = completed.key !== key;
   const enabled = key !== null && !changed;
   // An organization change must also reset the pager's implicit organization.

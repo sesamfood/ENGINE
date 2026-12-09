@@ -64,7 +64,7 @@ import { getUserErrorMessage } from "@/lib/user-errors";
 import { useConvex, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { ChevronDownIcon, PlusIcon, SaveIcon, TriangleAlertIcon } from "lucide-react";
-import posthog from "posthog-js";
+import { captureEvent } from "@/lib/analytics";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -805,7 +805,7 @@ export function TransferForm({
       };
       if (transfer) {
         await updateTransfer({ transferId: transfer.id, ...payload });
-        posthog.capture("transfer_updated", {
+        captureEvent("transfer_updated", {
           item_count: lines.length,
           total_quantity: lines.reduce((sum, line) => sum + line.quantity, 0),
           has_temperature_deviations: Boolean(
@@ -824,13 +824,13 @@ export function TransferForm({
           confirmedTemperatureDeviations &&
           confirmedTemperatureDeviations.length > 0
         ) {
-          posthog.capture("transfer_created_with_temperature_deviation", {
+          captureEvent("transfer_created_with_temperature_deviation", {
             item_count: lines.length,
             total_quantity: lines.reduce((sum, line) => sum + line.quantity, 0),
             deviation_count: confirmedTemperatureDeviations.length,
           });
         } else {
-          posthog.capture("transfer_created", {
+          captureEvent("transfer_created", {
             item_count: lines.length,
             total_quantity: lines.reduce((sum, line) => sum + line.quantity, 0),
           });

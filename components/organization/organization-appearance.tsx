@@ -37,11 +37,10 @@ import { Input } from "@/components/ui/input";
 import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { useAccess, usePermission } from "@/components/app-shell";
-import { authClient } from "@/lib/auth-client";
 import { compressImage } from "@/lib/compress-image";
 import { cn } from "@/lib/utils";
 import { OrganizationThemeCard } from "./organization-theme-card";
-import { useSupportSession } from "@/lib/active-organization";
+import { useActiveOrganization, useSupportSession } from "@/lib/active-organization";
 import { SupportUnavailable } from "@/components/platform/support-unavailable";
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024;
@@ -198,6 +197,7 @@ function LogoUploadCard({
               src={shownLogo}
               alt={`${organizationName} ${title.toLocaleLowerCase("da")}`}
               fill
+              sizes={wide ? "384px" : "128px"}
               className={wide ? "object-contain" : "object-cover"}
               onLoad={(event) => {
                 if (wide) {
@@ -309,7 +309,7 @@ export function OrganizationAppearance() {
 }
 
 function OrganizationAppearanceContent() {
-  const organization = authClient.useActiveOrganization();
+  const organization = useActiveOrganization();
   const access = useAccess();
   const canManage = usePermission("organization.settings");
   const branding = useQuery(api.organization.getBranding, canManage ? {} : "skip");
@@ -362,11 +362,9 @@ function OrganizationAppearanceContent() {
           organizationName={organization.data.name}
           onUpload={async (storageId) => {
             await setLogo({ storageId });
-            await organization.refetch();
           }}
           onRemove={async () => {
             await removeLogo({});
-            await organization.refetch();
           }}
         />
 

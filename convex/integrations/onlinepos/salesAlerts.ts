@@ -57,6 +57,13 @@ export async function recordSoldProducts(
     quantity: number;
     orderKey: string;
   }>,
+  pairLines: Array<{
+    externalId: string;
+    externalProductId: string;
+    occurredAt: number;
+    quantity: number;
+    orderKey: string;
+  }> = lines,
 ) {
   const latest = new Map<number, { name: string; occurredAt: number }>();
   for (const line of lines) {
@@ -104,7 +111,7 @@ export async function recordSoldProducts(
       });
     }
   }
-  await recordModifierPairs(ctx, organizationId, master, lines);
+  await recordModifierPairs(ctx, organizationId, master, pairLines);
 }
 
 const MAX_PAIR_LINES = 500;

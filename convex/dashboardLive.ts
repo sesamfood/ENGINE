@@ -174,20 +174,38 @@ export const getMetric = action({
         }
       }));
     }
+    const madeExternalRequests = missing.length > 0 && configured && !limited;
     if (fresh.length) {
-      await ctx.runMutation(internal.dashboardLive.storeRatings, { organizationId: before.organizationId, ratings: fresh });
+      const verified = locations.flatMap((location) =>
+        location.placeId && lookups.get(location.placeId)?.kind === "success"
+          ? [{ locationId: location.id, placeId: location.placeId }]
+          : [],
+      );
+      await Promise.all([
+        ctx.runMutation(internal.dashboardLive.storeRatings, {
+          organizationId: before.organizationId,
+          ratings: fresh,
+        }),
+        ...(verified.length
+          ? [
+              ctx.runMutation(internal.googlePlaces.markVerified, {
+                organizationId: before.organizationId,
+                locations: verified,
+              }),
+            ]
+          : []),
+      ]);
     }
-    const verified = locations.flatMap((location) =>
-      location.placeId && lookups.get(location.placeId)?.kind === "success"
-        ? [{ locationId: location.id, placeId: location.placeId }]
-        : [],
-    );
-    if (verified.length) {
-      await ctx.runMutation(internal.googlePlaces.markVerified, { organizationId: before.organizationId, locations: verified });
-    }
-    const after: Infer<typeof contextValidator> = await ctx.runQuery(internal.dashboardLive.getAuthorizedContext, queryArgs);
-    if (JSON.stringify(after) !== args.expectedContext) {
-      throw new ConvexError("Adgangen eller lokationsvalget er ændret. Opdatér målingen.");
+    if (madeExternalRequests) {
+      const after: Infer<typeof contextValidator> = await ctx.runQuery(
+        internal.dashboardLive.getAuthorizedContext,
+        queryArgs,
+      );
+      if (JSON.stringify(after) !== args.expectedContext) {
+        throw new ConvexError(
+          "Adgangen eller lokationsvalget er ændret. Opdatér målingen.",
+        );
+      }
     }
     const result: LiveMetricResult = {
       result: { unit: metricRegistry[args.metricId].unit, scaleMax: 5, series: [], truncated: before.truncated || before.locations.length > limit },

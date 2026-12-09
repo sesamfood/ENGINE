@@ -1,5 +1,13 @@
 import { ConvexError, v } from "convex/values";
-import { env, internalMutation, mutation, query } from "../../_generated/server";
+import { internal } from "../../_generated/api";
+import {
+  env,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type ActionCtx,
+} from "../../_generated/server";
 import {
   requireAllLocationAccess,
   requireHumanPrincipal,
@@ -7,10 +15,14 @@ import {
 } from "../../lib/auth";
 import { recordAudit } from "../../lib/audit";
 import { isIntegrationEnabled, requireIntegrationEnabled } from "../state";
-import { ensureOrganizationCredentialKey } from "../credentials";
+import {
+  ensureOrganizationCredentialKey,
+  organizationCredentialKey,
+} from "../credentials";
 import {
   decryptWoltSecret,
   encryptWoltSecret,
+  type WoltCredentials,
   woltOAuthRedirectUri,
   woltWioRedirectUris,
 } from "./lib/crypto";
@@ -190,6 +202,87 @@ export const save = mutation({
     return null;
   },
 });
+
+export type WoltCredentialsLookupResult = {
+  credentials: WoltCredentials | null;
+  key: string | null;
+  needsUpgrade: boolean;
+};
+
+export const readForOrganization = internalQuery({
+  args: { organizationId: v.string() },
+  returns: v.union(
+    v.object({
+      credentials: v.union(woltCredentialsValidator, v.null()),
+      key: v.union(v.string(), v.null()),
+      needsUpgrade: v.boolean(),
+    }),
+    v.null(),
+  ),
+  handler: async (ctx, { organizationId }): Promise<WoltCredentialsLookupResult | null> => {
+    if (!await isIntegrationEnabled(ctx, organizationId, "wolt")) return null;
+    const [integration, key] = await Promise.all([
+      ctx.db
+        .query("woltIntegrations")
+        .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+        .unique(),
+      organizationCredentialKey(ctx, organizationId),
+    ]);
+    const credentials = integration?.credentials;
+    if (!credentials) return { credentials: null, key, needsUpgrade: false };
+    const needsUpgrade =
+      !key ||
+      !credentials.clientSecretCiphertext.startsWith("v3.") ||
+      !credentials.webhookSecretCiphertext.startsWith("v3.") ||
+      Boolean(
+        credentials.wioApiKeyCiphertext &&
+          !credentials.wioApiKeyCiphertext.startsWith("v3."),
+      );
+    if (needsUpgrade) {
+      return { credentials: null, key, needsUpgrade: true };
+    }
+    return {
+      credentials: {
+        environment: credentials.environment,
+        clientId: credentials.clientId,
+        clientSecret: await decryptWoltSecret(credentials.clientSecretCiphertext, organizationId, key),
+        webhookSecret: await decryptWoltSecret(credentials.webhookSecretCiphertext, organizationId, key),
+        wioApiKey: credentials.wioApiKeyCiphertext
+          ? await decryptWoltSecret(credentials.wioApiKeyCiphertext, organizationId, key)
+          : null,
+        wioRedirectUris: credentials.wioRedirectUris,
+      },
+      key,
+      needsUpgrade: false,
+    };
+  },
+});
+
+export async function loadWoltCredentialsAndKey(
+  ctx: ActionCtx,
+  organizationId: string,
+): Promise<{ credentials: WoltCredentials; key: string } | null> {
+  const result: WoltCredentialsLookupResult | null = await ctx.runQuery(
+    internal.woltCredentials.readForOrganization,
+    { organizationId },
+  );
+  if (!result) return null;
+  if (!result.needsUpgrade) {
+    if (!result.credentials || !result.key) return null;
+    return { credentials: result.credentials, key: result.key };
+  }
+  const credentials: WoltCredentials | null = await ctx.runMutation(
+    internal.woltCredentials.getForOrganization,
+    { organizationId },
+  );
+  if (!credentials) return null;
+  const key: string =
+    result.key ??
+    (await ctx.runMutation(internal.integrations.credentials.ensureKey, {
+      organizationId,
+    }));
+  return { credentials, key };
+}
 
 export const getForOrganization = internalMutation({
   args: { organizationId: v.string() },

@@ -3,6 +3,8 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
+import { ensureOrganizationCredentialKey } from "./integrations/credentials";
+import { encryptWoltSecret } from "./integrations/wolt/lib/crypto";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -317,4 +319,38 @@ test("udløbne og afbrudte jobs bliver terminale og rydder engangskoder", async 
     authorizationCodeCiphertext: "",
   });
   expect(terminal.webhook?.state).toBe("deadLetter");
+});
+
+test("webhook-læsning af nøgler er en query, og health skrives højst hvert 5. minut", async () => {
+  const t = convexTest(schema, modules);
+  const { connectionId } = await seedConnection(t);
+  await t.run(async (ctx) => {
+    const key = await ensureOrganizationCredentialKey(ctx, "org-1");
+    await ctx.db.insert("woltIntegrations", {
+      organizationId: "org-1",
+      enabled: true,
+      updatedAt: Date.now(),
+      credentials: {
+        environment: "development",
+        clientId: "client",
+        clientSecretCiphertext: await encryptWoltSecret("client-secret", "org-1", key),
+        webhookSecretCiphertext: await encryptWoltSecret("webhook-secret", "org-1", key),
+        wioRedirectUris: [],
+      },
+    });
+  });
+  const read = await t.query(internal.woltCredentials.readForOrganization, { organizationId: "org-1" });
+  expect(read?.needsUpgrade).toBe(false);
+  expect(read?.credentials?.webhookSecret).toBe("webhook-secret");
+
+  const receivedAt = Date.now();
+  for (const [index, offset] of [0, 60_000].entries()) {
+    await t.mutation(internal.woltSync.acceptWebhook, {
+      organizationId: "org-1",
+      envelope: { ...envelope, eventId: `burst-${index}` },
+      receivedAt: receivedAt + offset,
+    });
+  }
+  const connection = await t.run(async (ctx) => await ctx.db.get(connectionId));
+  expect(connection?.lastWebhookAt).toBe(receivedAt);
 });

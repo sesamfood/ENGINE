@@ -5,7 +5,7 @@ import {
   validateKpiMonth, type MonthlyKpiInputs,
 } from "../lib/dashboard/monthly-kpi";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import {
   requireBudgetManager, requireFinancialReportViewer, requireHumanPrincipal,
@@ -19,12 +19,12 @@ import {
   monthlyKpiInputsValidator, monthlyKpiReportValidator,
   nullableKpiNumber as nullableNumber,
 } from "./lib/monthlyKpiValidators";
-import { resolveTimeZone } from "./lib/timeZone";
+import { DEFAULT_TIME_ZONE, resolveLocationTimeZones, resolveTimeZone } from "./lib/timeZone";
 import { queueFinancialRange, readFinancialMonths } from "./integrations/onlinepos/financial";
 import { queueLaborMonth, readLaborMonths } from "./integrations/workfeed/labor";
 import { dateKey, zonedStart } from "../lib/date";
 import { metricRegistry } from "../lib/dashboard/registry";
-import type { MetricResult } from "../lib/dashboard/types";
+import { DEFAULT_CURRENCY, type MetricResult } from "../lib/dashboard/types";
 import { resolveMetricParams } from "./lib/dashboardMetrics";
 import { keyedMetricResultValidator, metricRequestValidator, rangeValidator, scopeValidator } from "./lib/dashboardValidators";
 
@@ -37,22 +37,71 @@ function requireMonth(month: string) {
   catch { throw new ConvexError("Vælg en gyldig måned"); }
 }
 
-async function selectedLocations(ctx: QueryCtx, auth: OrganizationAuth, locationIds: Id<"locations">[] | null) {
+type SelectedLocation = {
+  id: Id<"locations">;
+  name: string;
+  currency: string;
+  timeZone: string;
+};
+
+async function selectedLocationsWithTimeZone(
+  ctx: QueryCtx,
+  auth: OrganizationAuth,
+  locationIds: Id<"locations">[] | null,
+  knownOrgTimeZone?: string,
+): Promise<{ locations: SelectedLocation[]; orgTimeZone: string }> {
   const ids = locationIds === null && !auth.locationScope.all ? [...auth.locationScope.ids] : locationIds;
   if (ids && ids.length > 200) throw new ConvexError("Vælg højst 200 lokationer");
-  const locations = ids === null
-    ? await ctx.db.query("locations").withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", auth.organizationId)).take(201)
-    : await Promise.all([...new Set(ids)].map(async (id) => {
-      requireLocationAccess(auth, id);
-      return requireOrganizationLocation(ctx, auth.organizationId, id);
-    }));
+  const [locations, fetchedOrgTimeZone] = await Promise.all([
+    ids === null
+      ? ctx.db.query("locations").withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", auth.organizationId)).take(201)
+      : Promise.all([...new Set(ids)].map(async (id) => {
+          requireLocationAccess(auth, id);
+          return requireOrganizationLocation(ctx, auth.organizationId, id);
+        })),
+    knownOrgTimeZone === undefined
+      ? resolveTimeZone(ctx, auth.organizationId)
+      : Promise.resolve(knownOrgTimeZone),
+  ]);
   if (locations.length > 200) throw new ConvexError("Vælg højst 200 lokationer");
-  return Promise.all(locations.filter((location) => !location.hiddenFromDashboards).map(async (location) => ({
-    id: location._id,
-    name: location.name,
-    currency: await resolveLocationCurrency(ctx, auth.organizationId, location),
-    timeZone: await resolveTimeZone(ctx, auth.organizationId, location._id),
-  })));
+  const visible = locations.filter((location) => !location.hiddenFromDashboards);
+  const marketIds = [
+    ...new Set(
+      visible.flatMap((location) =>
+        location.marketId && (!location.currency || !location.timeZone)
+          ? [location.marketId]
+          : [],
+      ),
+    ),
+  ];
+  const markets = marketIds.length
+    ? await Promise.all(marketIds.map((marketId) => ctx.db.get("markets", marketId)))
+    : [];
+  const marketsById = new Map<Id<"markets">, Doc<"markets">>(
+    markets.flatMap((market) =>
+      market?.organizationId === auth.organizationId
+        ? [[market._id, market] as const]
+        : [],
+    ),
+  );
+  const timeZones = await resolveLocationTimeZones(
+    ctx,
+    auth.organizationId,
+    visible,
+    { marketsById, fallbackTimeZone: fetchedOrgTimeZone },
+  );
+  return {
+    orgTimeZone: fetchedOrgTimeZone,
+    locations: visible.map((location) => ({
+      id: location._id,
+      name: location.name,
+      currency:
+        location.currency ||
+        (location.marketId ? marketsById.get(location.marketId)?.currency : undefined) ||
+        DEFAULT_CURRENCY,
+      timeZone: timeZones.get(location._id) ?? fetchedOrgTimeZone ?? DEFAULT_TIME_ZONE,
+    })),
+  };
 }
 
 export async function latestBudget(ctx: QueryCtx, organizationId: string, locationId: Id<"locations">, month: string) {
@@ -77,24 +126,26 @@ export const getContext = query({
   }),
   handler: async (ctx) => {
     const auth = await requireFinancialReportViewer(ctx);
-    const locations = await selectedLocations(ctx, auth, null);
+    const { locations, orgTimeZone } = await selectedLocationsWithTimeZone(ctx, auth, null);
     return {
       locations: locations.map(({ id, name, currency }) => ({ id, name, currency })),
       organizationId: auth.organizationId,
-      timeZone: await resolveTimeZone(ctx, auth.organizationId),
+      timeZone: orgTimeZone,
       canManageBudgets: auth.principalKind !== "apiKey" && hasPermission(auth.role, auth.permissions, "dashboard.manageBudgets"),
       canSync: auth.principalKind !== "apiKey" && canSyncDashboardData(auth.permissions),
     };
   },
 });
 
-export async function readInputs(ctx: QueryCtx, args: { month: string; locationIds: Id<"locations">[] | null; now: number }): Promise<MonthlyKpiInputs> {
-  const auth = await requireFinancialReportViewer(ctx);
+async function readInputsWithAuth(
+  ctx: QueryCtx,
+  auth: OrganizationAuth,
+  args: { month: string; locations: readonly SelectedLocation[]; timeZone: string; now: number },
+): Promise<MonthlyKpiInputs> {
   const month = requireMonth(args.month);
   if (!Number.isFinite(new Date(args.now).getTime())) throw new ConvexError("Tidspunktet er ugyldigt");
   const now = args.now;
-  const locations = await selectedLocations(ctx, auth, args.locationIds);
-  const timeZone = await resolveTimeZone(ctx, auth.organizationId);
+  const { locations, timeZone } = args;
   const timeZones = [timeZone, ...locations.map((location) => location.timeZone)];
   const requests = kpiMonths(month).flatMap((period) => {
     const through = commonCutoff(period, now, timeZones);
@@ -159,6 +210,14 @@ export async function readInputs(ctx: QueryCtx, args: { month: string; locationI
   return { ...inputs, revision };
 }
 
+export async function readInputs(ctx: QueryCtx, args: { month: string; locationIds: Id<"locations">[] | null; now: number }): Promise<MonthlyKpiInputs> {
+  const auth = await requireFinancialReportViewer(ctx);
+  const month = requireMonth(args.month);
+  if (!Number.isFinite(new Date(args.now).getTime())) throw new ConvexError("Tidspunktet er ugyldigt");
+  const { locations, orgTimeZone } = await selectedLocationsWithTimeZone(ctx, auth, args.locationIds);
+  return await readInputsWithAuth(ctx, auth, { month, locations, timeZone: orgTimeZone, now: args.now });
+}
+
 const reportArgs = { month: v.string(), locationIds: locationIdsValidator, now: v.number() };
 export const getInputs = internalQuery({
   args: reportArgs, returns: monthlyKpiInputsValidator,
@@ -187,19 +246,17 @@ export const getWidgetMetrics = query({
       ? params.comparisonGroups ?? params.locations.map((location) => ({ key: location.id, label: location.name, locationIds: [location.id] }))
       : [{ key: "total", label: "Samlet", locationIds }];
     const currentMonth = dateKey(args.now, params.timeZone).slice(0, 7);
-    const inputsByMonth = new Map<string, MonthlyKpiInputs>();
-    const results = [];
-    for (const widget of args.widgets) {
-      const empty = (message: string) => ({ key: widget.key, result: { unit: "percent" as const, series: [], emptyMessage: message } });
+    const empty = (key: string, message: string) => ({
+      key,
+      result: { unit: "percent" as const, series: [], emptyMessage: message },
+    });
+    const parsedWidgets = args.widgets.map((widget) => {
       if (widget.metric.kind !== "builtin" || metricRegistry[widget.metric.id].source !== "monthlyReport") {
-        results.push(empty("Målingen er ikke en regnskabsmåling"));
-        continue;
+        return { kind: "empty" as const, key: widget.key, message: "Målingen er ikke en regnskabsmåling" };
       }
       if (widget.salesSource && widget.salesSource !== "onlinePos") {
-        results.push(empty("Økonomital bruger nettoomsætning fra POS som grundlag"));
-        continue;
+        return { kind: "empty" as const, key: widget.key, message: "Økonomital bruger nettoomsætning fra POS som grundlag" };
       }
-      const metricId = widget.metric.id;
       const range = widget.range ? { preset: widget.range } : args.range;
       let month: string | null = null;
       if (range.preset === "thisMonth") month = currentMonth;
@@ -210,21 +267,54 @@ export const getWidgetMetrics = query({
         } catch { /* Invalid dates are reported as an unsupported period. */ }
       }
       if (!month) {
-        results.push(empty("Vælg Denne måned eller en hel kalendermåned for økonomital"));
+        return { kind: "empty" as const, key: widget.key, message: "Vælg Denne måned eller en hel kalendermåned for økonomital" };
+      }
+      return { kind: "valid" as const, key: widget.key, metricId: widget.metric.id, month };
+    });
+    const distinctMonths = [
+      ...new Set(
+        parsedWidgets.flatMap((item) => (item.kind === "valid" ? [item.month] : [])),
+      ),
+    ];
+    const inputsByMonth = new Map<string, MonthlyKpiInputs>();
+    const reportByMonth = new Map<string, ReturnType<typeof buildMonthlyKpiReport>>();
+    if (distinctMonths.length > 0) {
+      const { locations } = await selectedLocationsWithTimeZone(
+        ctx,
+        auth,
+        locationIds,
+        params.timeZone,
+      );
+      const loaded = await Promise.all(
+        distinctMonths.map(async (month) => {
+          const inputs = await readInputsWithAuth(ctx, auth, {
+            month,
+            locations,
+            timeZone: params.timeZone,
+            now: args.now,
+          });
+          return [month, inputs] as const;
+        }),
+      );
+      for (const [month, inputs] of loaded) {
+        inputsByMonth.set(month, inputs);
+        reportByMonth.set(month, buildMonthlyKpiReport(inputs));
+      }
+    }
+    const results = [];
+    for (const item of parsedWidgets) {
+      if (item.kind === "empty") {
+        results.push(empty(item.key, item.message));
         continue;
       }
-      let inputs = inputsByMonth.get(month);
-      if (!inputs) {
-        inputs = await readInputs(ctx, { month, locationIds, now: args.now });
-        inputsByMonth.set(month, inputs);
-      }
-      const report = buildMonthlyKpiReport(inputs);
+      const { key, metricId, month } = item;
+      const monthInputs = inputsByMonth.get(month)!;
+      const report = reportByMonth.get(month)!;
       const row = report.rows.find((candidate) => candidate.id === metricId);
       if (!row || row.actual.value === null) {
-        results.push(empty(row?.actual.reason ?? "Økonomitallet mangler"));
+        results.push(empty(key, row?.actual.reason ?? "Økonomitallet mangler"));
         continue;
       }
-      const monthInputs = inputs;
       const series = groups.flatMap((group) => {
         const groupRow = buildMonthlyKpiReport({ ...monthInputs, locations: monthInputs.locations.filter((location) => group.locationIds.includes(location.id)) })
           .rows.find((candidate) => candidate.id === metricId);
@@ -241,7 +331,7 @@ export const getWidgetMetrics = query({
         const sources = labourSources(location);
         return sources.length === 1 ? [`${location.name} mangler ${sources[0] === "OnlinePOS" ? "Workfeed" : "OnlinePOS"}`] : [];
       }) : [];
-      results.push({ key: widget.key, result: {
+      results.push({ key, result: {
         unit: "percent" as const, series,
         ...(skipped.length ? { truncated: true, warning: { title: "Lokationer er ikke medregnet", items: skipped } } : {}),
         headlineTotal: row.actual.value, headlinePrevious: row.lastMonth.value, partialMessage: details.join(" · "),
@@ -391,11 +481,10 @@ export const requestSync = mutation({
     const auth = requireHumanPrincipal(await requireFinancialReportViewer(ctx));
     if (!canSyncDashboardData(auth.permissions)) throw new ConvexError("Du har ikke adgang til at opdatere dashboarddata");
     requireMonth(args.month);
-    const locations = await selectedLocations(ctx, auth, args.locationIds);
+    const { locations, orgTimeZone } = await selectedLocationsWithTimeZone(ctx, auth, args.locationIds);
     if (!locations.length) return { queued: 0 };
     const now = Date.now();
-    const timeZone = await resolveTimeZone(ctx, auth.organizationId);
-    const timeZones = [timeZone, ...locations.map((location) => location.timeZone)];
+    const timeZones = [orgTimeZone, ...locations.map((location) => location.timeZone)];
     const through = commonCutoff(args.month, now, timeZones)
       ?? commonCutoff(previousKpiMonth(args.month), now, timeZones);
     if (through === null) throw new ConvexError("Måneden har endnu ingen afsluttede dage");

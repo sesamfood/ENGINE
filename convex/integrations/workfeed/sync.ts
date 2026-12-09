@@ -28,9 +28,6 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 const HISTORY_MS = 30 * DAY_MS;
 const FORECAST_MS = 60 * DAY_MS;
 const CHUNK_MS = 7 * DAY_MS;
-const SHIFT_CHUNK_COUNT = Math.ceil(
-  (HISTORY_MS + FORECAST_MS + DAY_MS) / CHUNK_MS,
-);
 const STUCK_MS = 30 * 60 * 1_000;
 const MAX_LOCATIONS = 200;
 const MAX_ROLES = 1_000;
@@ -126,19 +123,30 @@ type ShiftChunkCompletion = {
   from: number;
   to: number;
   sourceHash?: string;
-  chunkIndex?: number;
 };
 
 function runToken(kind: "employees" | "shifts", now: number) {
   return `${kind}:${now}`;
 }
 
-function shiftWindow(now: number) {
+// Chunk boundaries sit on fixed 7-day epochs so a chunk keeps its start, and
+// its cached hash, across daily runs.
+export function shiftWindow(now: number) {
   const anchor = Math.floor(now / DAY_MS) * DAY_MS;
+  const windowStart =
+    Math.floor((anchor - HISTORY_MS) / CHUNK_MS) * CHUNK_MS;
+  const windowEnd =
+    Math.ceil((anchor + FORECAST_MS + DAY_MS) / CHUNK_MS) * CHUNK_MS;
   return {
-    windowStart: anchor - HISTORY_MS,
-    windowEnd: anchor + FORECAST_MS + DAY_MS,
+    windowStart,
+    windowEnd,
+    chunkCount: (windowEnd - windowStart) / CHUNK_MS,
   };
+}
+
+// Hash entries are stored as `${chunkStart}:${hash}`.
+export function shiftChunkHashEntry(from: number, sourceHash: string) {
+  return `${from}:${sourceHash}`;
 }
 
 async function hashShiftSnapshot(
@@ -210,13 +218,22 @@ async function finishShiftChunk(
   args: ShiftChunkCompletion,
 ) {
   const pendingShiftChunks = Math.max(0, (status.pendingShiftChunks ?? 1) - 1);
-  const shiftChunkHashes = [...(status.shiftChunkHashes ?? [])];
-  if (args.sourceHash !== undefined && args.chunkIndex !== undefined) {
-    shiftChunkHashes[args.chunkIndex] = args.sourceHash;
-  }
+  // Drops legacy index-based entries and chunks that left the window.
   const hashPatch =
-    args.sourceHash !== undefined && args.chunkIndex !== undefined
-      ? { shiftChunkHashes }
+    args.sourceHash !== undefined
+      ? {
+          shiftChunkHashes: [
+            ...(status.shiftChunkHashes ?? []).filter((entry) => {
+              const from = Number(entry.slice(0, entry.indexOf(":")));
+              return (
+                from >= args.windowStart &&
+                from < args.windowEnd &&
+                from !== args.from
+              );
+            }),
+            shiftChunkHashEntry(args.from, args.sourceHash),
+          ],
+        }
       : {};
   const nextFrom = args.to;
   const now = Date.now();
@@ -305,6 +322,7 @@ async function startSync(
       ? "shifts"
       : "employees";
   const token = runToken(kind, now);
+  const window = shiftWindow(now);
   if (status) {
     await ctx.db.patch(status._id, {
       state: "queued",
@@ -312,7 +330,7 @@ async function startSync(
       runToken: token,
       pendingShiftChunks:
         kind === "shifts"
-          ? SHIFT_CHUNK_COUNT
+          ? window.chunkCount
           : undefined,
       ...(kind === "employees"
         ? { lastEmployeeAttemptAt: now }
@@ -329,7 +347,7 @@ async function startSync(
       ...(kind === "employees"
         ? { lastEmployeeAttemptAt: now }
         : {
-            pendingShiftChunks: SHIFT_CHUNK_COUNT,
+            pendingShiftChunks: window.chunkCount,
             lastShiftAttemptAt: now,
           }),
       updatedAt: now,
@@ -342,7 +360,7 @@ async function startSync(
       runToken: token,
     });
   } else {
-    const { windowStart, windowEnd } = shiftWindow(now);
+    const { windowStart, windowEnd } = window;
     await ctx.scheduler.runAfter(0, internal.workfeedSync.syncShiftChunk, {
       organizationId,
       runToken: token,
@@ -634,9 +652,16 @@ export const savePayPeriod = internalMutation({
       )
       .unique();
     if (integration?.companyId !== args.companyId) return null;
-    await ctx.db.patch(integration._id, {
-      payPeriod: args.payPeriod ?? undefined,
-    });
+    const current = integration.payPeriod;
+    const next = args.payPeriod ?? undefined;
+    if (
+      current?.frequency === next?.frequency &&
+      current?.startsAt === next?.startsAt &&
+      current?.monthDay === next?.monthDay
+    ) {
+      return null;
+    }
+    await ctx.db.patch(integration._id, { payPeriod: next });
     return null;
   },
 });
@@ -707,7 +732,13 @@ export const upsertRoleBatch = internalMutation({
         updatedAt: now,
       };
       if (current) {
-        await ctx.db.patch(current._id, value);
+        if (
+          current.externalDepartmentId !== value.externalDepartmentId ||
+          current.name !== value.name ||
+          current.active !== value.active
+        ) {
+          await ctx.db.patch(current._id, value);
+        }
       } else {
         await ctx.db.insert("workfeedRoles", {
           organizationId: args.organizationId,
@@ -788,7 +819,19 @@ export const upsertEmployeeBatch = internalMutation({
           : {};
       if (currentEmployee?.organizationId === args.organizationId) {
         employeeId = currentEmployee._id;
-        await ctx.db.patch(employeeId, { ...employeeValue, ...roleNames });
+        const changed =
+          currentEmployee.firstName !== employeeValue.firstName ||
+          currentEmployee.lastName !== employeeValue.lastName ||
+          currentEmployee.displayName !== employeeValue.displayName ||
+          currentEmployee.normalizedName !== employeeValue.normalizedName ||
+          currentEmployee.imageUrl !== employeeValue.imageUrl ||
+          currentEmployee.active !== employeeValue.active ||
+          (roleNames.roleNames !== undefined &&
+            roleNames.roleNames.join("\n") !==
+              currentEmployee.roleNames?.join("\n"));
+        if (changed) {
+          await ctx.db.patch(employeeId, { ...employeeValue, ...roleNames });
+        }
       } else {
         employeeId = await ctx.db.insert("employees", {
           organizationId: args.organizationId,
@@ -868,7 +911,7 @@ export const completeEmployeeSnapshot = internalMutation({
               .eq("organizationId", args.organizationId)
               .eq("companyId", args.companyId),
         )
-        .paginate({ numItems: 10, cursor: args.cursor });
+        .paginate({ numItems: 100, cursor: args.cursor });
       const now = Date.now();
       for (const mapping of result.page) {
         const seen = mapping.syncToken === args.runToken;
@@ -946,12 +989,12 @@ export const completeEmployeeSnapshot = internalMutation({
 
     const now = Date.now();
     const shiftToken = runToken("shifts", now);
-    const { windowStart, windowEnd } = shiftWindow(now);
+    const { windowStart, windowEnd, chunkCount } = shiftWindow(now);
     await ctx.db.patch(status._id, {
       state: "queued",
       runKind: "shifts",
       runToken: shiftToken,
-      pendingShiftChunks: SHIFT_CHUNK_COUNT,
+      pendingShiftChunks: chunkCount,
       lastEmployeeSuccessAt: now,
       lastEmployeeCompanyId: args.companyId,
       lastShiftAttemptAt: now,
@@ -1286,31 +1329,20 @@ export const syncShiftChunk = internalAction({
           throw new Error("Workfeed-vagtudsnittet ændrede sig mellem to kald");
         }
       }
-      const chunkIndex = Math.round((args.from - args.windowStart) / CHUNK_MS);
-      if (
-        chunkIndex < 0 ||
-        chunkIndex >= SHIFT_CHUNK_COUNT ||
-        !Number.isInteger(chunkIndex)
-      ) {
+      if (args.from < args.windowStart || args.from >= args.windowEnd) {
         throw new Error("Ugyldigt interval i vagtsynkroniseringen");
       }
-      const [context, currentRunState]: [
-        ShiftSyncContext | null,
-        ShiftRunState | null,
-      ] = await Promise.all([
-        ctx.runQuery(internal.workfeedSync.getShiftSyncContext, {
+      // Run-token changes during the fetch are caught by the mutations below.
+      const context: ShiftSyncContext | null = await ctx.runQuery(
+        internal.workfeedSync.getShiftSyncContext,
+        {
           organizationId: args.organizationId,
           companyId: settings.companyId,
-        }),
-        ctx.runQuery(internal.workfeedSync.getShiftRunState, {
-          organizationId: args.organizationId,
-        }),
-      ]);
+        },
+      );
       if (
         !context ||
-        !currentRunState ||
-        currentRunState.runToken !== args.runToken ||
-        currentRunState.lastEmployeeCompanyId !== context.settings.companyId
+        runState.lastEmployeeCompanyId !== context.settings.companyId
       ) {
         throw new Error("Medarbejderdata skal synkroniseres først");
       }
@@ -1381,14 +1413,17 @@ export const syncShiftChunk = internalAction({
       const sourceHash = await shiftSourceHash(
         shifts,
         context.settings.companyId,
-        currentRunState.summaryTimeZone,
+        runState.summaryTimeZone,
       );
-      if (currentRunState.shiftChunkHashes[chunkIndex] === sourceHash) {
+      if (
+        runState.shiftChunkHashes.includes(
+          shiftChunkHashEntry(args.from, sourceHash),
+        )
+      ) {
         await ctx.runMutation(internal.workfeedSync.skipUnchangedShiftChunk, {
           ...args,
           companyId: context.settings.companyId,
           sourceHash,
-          chunkIndex,
         });
         return null;
       }
@@ -1410,7 +1445,6 @@ export const syncShiftChunk = internalAction({
         to: args.to,
         cursor: null,
         sourceHash,
-        chunkIndex,
       });
     } catch (error) {
       await ctx.runMutation(internal.workfeedSync.failSync, {
@@ -1433,7 +1467,8 @@ export const skipUnchangedShiftChunk = internalMutation({
     from: v.number(),
     to: v.number(),
     sourceHash: v.string(),
-    chunkIndex: v.number(),
+    // Accepted for jobs queued before chunk hashes were keyed by start.
+    chunkIndex: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -1445,10 +1480,15 @@ export const skipUnchangedShiftChunk = internalMutation({
       )
       .unique();
     if (status?.runToken !== args.runToken) return null;
-    if (status.shiftChunkHashes?.[args.chunkIndex] !== args.sourceHash) {
+    if (
+      !status.shiftChunkHashes?.includes(
+        shiftChunkHashEntry(args.from, args.sourceHash),
+      )
+    ) {
       throw new Error("Vagtdata ændrede sig under synkroniseringen");
     }
-    await finishShiftChunk(ctx, status, args);
+    // The stored hash is already current, so skip the hash write.
+    await finishShiftChunk(ctx, status, { ...args, sourceHash: undefined });
     return null;
   },
 });

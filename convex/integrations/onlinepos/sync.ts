@@ -42,6 +42,8 @@ import { recordSoldProducts } from "./salesAlerts";
 const SOURCE = "onlinePos";
 const STUCK_MS = 30 * 60 * 1_000;
 const OVERLAP_MS = 2 * 60 * 60 * 1_000;
+const LIVE_STOCK_OVERLAP_MS = 20 * 60 * 1_000;
+const QUIET_SYNC_MAX_AGE_MS = 60 * 60 * 1_000;
 const CHUNK_MS = 7 * 24 * 60 * 60 * 1_000;
 const HISTORY_MS = 90 * 24 * 60 * 60 * 1_000;
 const RETENTION_MS = 400 * 24 * 60 * 60 * 1_000;
@@ -55,6 +57,9 @@ const DELETE_PAGE = 40;
 const LINE_DELETE_PAGE = 100;
 const DELETE_WRITE_BUDGET = 500;
 const PRUNE_PAGE = 50;
+const PRUNE_LOCATIONS_PAGE = 25;
+const RECONCILE_HASH_ORDERS_PAGE = 50;
+const RECONCILE_HASH_MAX_PAGE_LINES = 4000;
 const RECONCILE_TRAILING_DAYS = 1;
 const RECONCILE_MAX_FAIL_RETRIES = 8;
 const RECONCILE_RETRY_BASE_MS = 60_000;
@@ -70,6 +75,7 @@ const rerollPhaseValidator = v.union(
 type SyncContext = {
   settings: { token: string; companyId: number };
   timeZone: string;
+  state: Doc<"onlinePosSyncStatus">["state"] | null;
   runToken: string | null;
   syncedThroughAt: number | null;
   backfillThroughAt: number | null;
@@ -96,6 +102,13 @@ const syncContextValidator = v.union(
   v.object({
     settings: settingsValidator,
     timeZone: v.string(),
+    state: v.union(
+      v.literal("idle"),
+      v.literal("queued"),
+      v.literal("running"),
+      v.literal("error"),
+      v.null(),
+    ),
     runToken: v.union(v.string(), v.null()),
     syncedThroughAt: v.union(v.number(), v.null()),
     backfillThroughAt: v.union(v.number(), v.null()),
@@ -119,7 +132,7 @@ const saleLineValidator = v.object({
 });
 
 function makeRunToken(now: number) {
-  return `sales:${now}`;
+  return `sales:${now}:${crypto.randomUUID().slice(0, 8)}`;
 }
 
 function backfillCoversHistory(
@@ -180,31 +193,37 @@ function trailingReconcileDays(now: number, timeZone: string) {
   return days;
 }
 
-async function saleLinesHash(lines: OnlinePosSaleLine[]) {
-  const serialized = lines
-    .map((line) =>
-      JSON.stringify([
-        line.externalId,
-        line.orderNumber,
-        line.occurredAt,
-        line.externalProductId,
-        line.quantity,
-        line.unitPrice,
-        line.revenue,
-        line.paymentType,
-        line.department,
-        line.productName,
-      ]),
-    )
-    .sort();
+function serializeSaleLineForHash(line: OnlinePosSaleLine) {
+  return JSON.stringify([
+    line.externalId,
+    line.orderNumber,
+    line.occurredAt,
+    line.externalProductId,
+    line.quantity,
+    line.unitPrice,
+    line.revenue,
+    line.paymentType,
+    line.department,
+    line.productName,
+  ]);
+}
+
+async function hashSerializedSaleLines(serialized: string[]) {
+  const sorted = [...serialized].sort();
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(JSON.stringify(["v1", serialized])),
+    new TextEncoder().encode(JSON.stringify(["v1", sorted])),
   );
   const hex = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   return `v1:${hex}`;
+}
+
+async function saleLinesHash(lines: OnlinePosSaleLine[]) {
+  return await hashSerializedSaleLines(
+    lines.map((line) => serializeSaleLineForHash(line)),
+  );
 }
 
 function withReconcileHash(
@@ -288,12 +307,15 @@ async function markStockChanged(
   status: Doc<"onlinePosSyncStatus">,
   from: number | undefined,
   full = false,
+  removed = false,
 ) {
   if (from === undefined) return;
+  const nextRevision = (status.stockRevision ?? 0) + 1;
   await ctx.db.patch(status._id, {
-    stockRevision: (status.stockRevision ?? 0) + 1,
+    stockRevision: nextRevision,
     stockChangedFrom: Math.min(status.stockChangedFrom ?? from, from),
-    ...(full ? { stockFullSyncRevision: (status.stockRevision ?? 0) + 1 } : {}),
+    ...(full ? { stockFullSyncRevision: nextRevision } : {}),
+    ...(removed ? { stockRemovedRevision: nextRevision } : {}),
   });
 }
 
@@ -308,6 +330,7 @@ async function startSync(
   locationId: Id<"locations">,
   options: {
     mode?: "incremental" | "reconcile";
+    stockOnly?: boolean;
     masterEnabled?: boolean;
     connection?: Doc<"onlinePosLocationIntegrations">;
   } = {},
@@ -367,24 +390,43 @@ async function startSync(
     return false;
   }
 
-  const token = makeRunToken(now);
-  if (status) {
-    await ctx.db.patch("onlinePosSyncStatus", status._id, {
-      state: "queued",
-      runToken: token,
-      lastAttemptAt: now,
-      lastError: undefined,
-      updatedAt: now,
-    });
-  } else {
-    await ctx.db.insert("onlinePosSyncStatus", {
-      organizationId,
-      locationId,
-      state: "queued",
-      runToken: token,
-      lastAttemptAt: now,
-      updatedAt: now,
-    });
+  // Frequent 10-minute live-stock ticks poll quietly without churning
+  // onlinePosSyncStatus when the location is already healthy, idle, and
+  // recently refreshed. Status is written only if new/changed lines arrive,
+  // an error occurs, or freshness exceeds QUIET_SYNC_MAX_AGE_MS.
+  const quiet =
+    options.stockOnly === true &&
+    !wantsReconcile &&
+    status != null &&
+    status.state === "idle" &&
+    status.runToken != null &&
+    status.syncedThroughAt != null &&
+    status.lastSuccessAt != null &&
+    status.stockChangedFrom === undefined &&
+    backfillCoversHistory(status, now) &&
+    now - status.lastSuccessAt < QUIET_SYNC_MAX_AGE_MS &&
+    now - status.syncedThroughAt < QUIET_SYNC_MAX_AGE_MS;
+
+  const token = quiet ? status.runToken! : makeRunToken(now);
+  if (!quiet) {
+    if (status) {
+      await ctx.db.patch("onlinePosSyncStatus", status._id, {
+        state: "queued",
+        runToken: token,
+        lastAttemptAt: now,
+        lastError: undefined,
+        updatedAt: now,
+      });
+    } else {
+      await ctx.db.insert("onlinePosSyncStatus", {
+        organizationId,
+        locationId,
+        state: "queued",
+        runToken: token,
+        lastAttemptAt: now,
+        updatedAt: now,
+      });
+    }
   }
 
   if (wantsReconcile) {
@@ -404,11 +446,13 @@ async function startSync(
     return true;
   }
 
-  // Incremental window overlaps the watermark by 2h so late-arriving lines are
-  // re-read cheaply (~200 lines) instead of being missed.
+  // Live-stock 10-minute polls use a tight 20-minute overlap so recent lines
+  // aren't re-fetched 12x; the 4-hour/manual incremental sync keeps 2h overlap
+  // to catch late-arriving lines.
+  const overlapMs = options.stockOnly ? LIVE_STOCK_OVERLAP_MS : OVERLAP_MS;
   const from =
     status?.syncedThroughAt != null
-      ? status.syncedThroughAt - OVERLAP_MS
+      ? status.syncedThroughAt - overlapMs
       : now - OVERLAP_MS;
   const to = now;
   await ctx.scheduler.runAfter(0, internal.onlinePosSync.syncLocationWindow, {
@@ -417,6 +461,7 @@ async function startSync(
     runToken: token,
     from,
     to,
+    ...(quiet ? { quiet: true } : {}),
   });
   return true;
 }
@@ -506,6 +551,7 @@ export const getLocationSyncContext = internalQuery({
         companyId: connection.companyId,
       },
       timeZone,
+      state: status?.state ?? null,
       runToken: status?.runToken ?? null,
       syncedThroughAt: status?.syncedThroughAt ?? null,
       backfillThroughAt: status?.backfillThroughAt ?? null,
@@ -978,21 +1024,29 @@ export const dispatchEnabledLocations = internalMutation({
     const result = await ctx.db
       .query("onlinePosLocationIntegrations")
       .paginate({ numItems: DISPATCH_PAGE, cursor: args.cursor });
-    const masterByOrg = new Map<string, boolean>();
+    const orgStateByOrg = new Map<
+      string,
+      { enabled: boolean; stockSyncEnabled: boolean }
+    >();
     for (const connection of result.page) {
-      if (args.stockOnly) {
-        const settings = await getOnlinePosOrganizationSettings(ctx, connection.organizationId);
-        if (!settings?.stockSyncEnabled) continue;
+      let orgState = orgStateByOrg.get(connection.organizationId);
+      if (orgState === undefined) {
+        const [settings, integrationEnabled] = await Promise.all([
+          getOnlinePosOrganizationSettings(ctx, connection.organizationId),
+          isIntegrationEnabled(ctx, connection.organizationId, "onlinepos"),
+        ]);
+        orgState = {
+          enabled: settings?.enabled === true && integrationEnabled,
+          stockSyncEnabled: settings?.stockSyncEnabled === true,
+        };
+        orgStateByOrg.set(connection.organizationId, orgState);
       }
-      let enabled = masterByOrg.get(connection.organizationId);
-      if (enabled === undefined) {
-        enabled = await isMasterEnabled(ctx, connection.organizationId);
-        masterByOrg.set(connection.organizationId, enabled);
-      }
-      if (!enabled) continue;
+      if (!orgState.enabled) continue;
+      if (args.stockOnly && !orgState.stockSyncEnabled) continue;
       await startSync(ctx, connection.organizationId, connection.locationId, {
         mode: args.kind,
-        masterEnabled: enabled,
+        stockOnly: args.stockOnly,
+        masterEnabled: orgState.enabled,
         connection,
       });
     }
@@ -1038,16 +1092,26 @@ export const completeLocationWindow = internalMutation({
     locationId: v.id("locations"),
     runToken: v.string(),
     to: v.number(),
+    quiet: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
     const status = await getStatus(ctx, args.organizationId, args.locationId);
-    if (status?.runToken !== args.runToken || status.dayStartRerollToken)
+    if (
+      status?.runToken !== args.runToken ||
+      status.dayStartRerollToken ||
+      (args.quiet && status.state !== "idle")
+    )
       return null;
     const now = Date.now();
     const syncedThroughAt = Math.max(status.syncedThroughAt ?? 0, args.to);
-    const updatedStatus = { ...status, syncedThroughAt };
+    const nextRunToken = args.quiet ? makeRunToken(now) : args.runToken;
+    const updatedStatus = {
+      ...status,
+      syncedThroughAt,
+      runToken: nextRunToken,
+    };
 
     if (status.pendingReconcileDayStart != null) {
       const token = makeRunToken(now);
@@ -1076,15 +1140,38 @@ export const completeLocationWindow = internalMutation({
       return null;
     }
 
+    const target = now - HISTORY_MS;
+    const edge =
+      updatedStatus.backfillThroughAt ?? updatedStatus.syncedThroughAt ?? now;
+    if (edge <= target) {
+      await ctx.db.patch("onlinePosSyncStatus", status._id, {
+        syncedThroughAt,
+        lastSuccessAt: now,
+        lastError: undefined,
+        updatedAt: now,
+        state: "idle",
+        runToken: nextRunToken,
+        lineIdsScoped: scopedLineIdsReady(updatedStatus),
+      });
+      await queueStockSync(ctx, status.organizationId, status.locationId);
+      return null;
+    }
+
     await ctx.db.patch("onlinePosSyncStatus", status._id, {
       syncedThroughAt,
       lastSuccessAt: now,
       lastError: undefined,
       updatedAt: now,
       state: "running",
+      runToken: nextRunToken,
       lineIdsScoped: scopedLineIdsReady(updatedStatus),
     });
-    await scheduleBackfillIfNeeded(ctx, updatedStatus, args.runToken);
+    await ctx.scheduler.runAfter(0, internal.onlinePosSync.backfillLocation, {
+      organizationId: status.organizationId,
+      locationId: status.locationId,
+      runToken: nextRunToken,
+      throughAt: edge,
+    });
     return null;
   },
 });
@@ -1148,16 +1235,17 @@ export const ingestSalesBatch = internalMutation({
     timeZone: v.string(),
     lines: v.array(saleLineValidator),
   },
-  returns: v.null(),
+  returns: v.object({ changed: v.boolean() }),
   handler: async (ctx, args) => {
-    if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
+    if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos"))
+      return { changed: false };
     const location = await ctx.db.get("locations", args.locationId);
     if (!location || location.organizationId !== args.organizationId) {
-      return null;
+      return { changed: false };
     }
     const status = await getStatus(ctx, args.organizationId, args.locationId);
     if (status?.runToken !== args.runToken || status.dayStartRerollToken)
-      return null;
+      return { changed: false };
     const timeZone = await resolveTimeZone(
       ctx,
       args.organizationId,
@@ -1346,8 +1434,14 @@ export const ingestSalesBatch = internalMutation({
 
     const now = Date.now();
     const maybeEmptyOrders = new Map<Id<"salesOrders">, string>();
-    const insertedOrders = new Set<Id<"salesOrders">>();
+    const changedOrderIds = new Set<Id<"salesOrders">>();
     const stockChangedOrders = new Set<Id<"salesOrders">>();
+    const changedLines: Array<(typeof lines)[number] & { orderKey: string }> =
+      [];
+    const changedOrderKeys = new Set<string>();
+    const batchLinesWithOrderKey: Array<
+      (typeof lines)[number] & { orderKey: string }
+    > = [];
     let fullStockSync = false;
     let stockChangedFrom: number | undefined;
     for (const line of lines) {
@@ -1358,6 +1452,8 @@ export const ingestSalesBatch = internalMutation({
         line.orderNumber,
         line.department,
       );
+      const lineWithOrderKey = { ...line, orderKey: key };
+      batchLinesWithOrderKey.push(lineWithOrderKey);
       let order = orderCache.get(key) ?? null;
       const existingLine = existingLineDocs.get(line.externalId);
       const stockChanged =
@@ -1384,6 +1480,7 @@ export const ingestSalesBatch = internalMutation({
           oldOrder.locationId === args.locationId
         ) {
           stockChangedOrders.add(oldOrder._id);
+          changedOrderIds.add(oldOrder._id);
           const nextRevenue = finiteSalesNumber(
             oldOrder.revenue - existingLine.revenue,
           );
@@ -1428,7 +1525,7 @@ export const ingestSalesBatch = internalMutation({
           source: SOURCE,
           updatedAt: now,
         });
-        insertedOrders.add(orderId);
+        changedOrderIds.add(orderId);
         order = {
           _id: orderId,
           locationId: args.locationId,
@@ -1492,6 +1589,7 @@ export const ingestSalesBatch = internalMutation({
             externalId: undefined,
             updatedAt: now,
           });
+          changedOrderIds.add(order._id);
           order = {
             ...order,
             revenue,
@@ -1547,6 +1645,8 @@ export const ingestSalesBatch = internalMutation({
             pricingVersion: 1,
             externalId: line.externalId,
           });
+          changedLines.push(lineWithOrderKey);
+          changedOrderKeys.add(key);
         }
       } else {
         await ctx.db.insert("salesLines", {
@@ -1563,6 +1663,8 @@ export const ingestSalesBatch = internalMutation({
           source: SOURCE,
           externalId: line.externalId,
         });
+        changedLines.push(lineWithOrderKey);
+        changedOrderKeys.add(key);
       }
       existingLines.set(line.externalId, {
         revenue: line.revenue,
@@ -1584,6 +1686,7 @@ export const ingestSalesBatch = internalMutation({
         .first();
       if (remainingLine) continue;
       await ctx.db.delete("salesOrders", orderId);
+      changedOrderIds.add(orderId);
       stockChangedOrders.delete(orderId);
       fullStockSync = true;
       orderCache.set(key, null);
@@ -1641,7 +1744,7 @@ export const ingestSalesBatch = internalMutation({
       number,
       Array<{ order: SalesOrderState; direction: 1 | -1 }>
     >();
-    for (const orderId of [...ordersBefore.keys(), ...insertedOrders]) {
+    for (const orderId of changedOrderIds) {
       const before = ordersBefore.get(orderId);
       const after = await ctx.db.get("salesOrders", orderId);
       if (
@@ -1730,22 +1833,20 @@ export const ingestSalesBatch = internalMutation({
         stockRevision: (status.stockRevision ?? 0) + 1,
       });
     }
-    await recordSoldProducts(
-      ctx,
-      args.organizationId,
-      args.locationId,
-      lines.map((line) => ({
-        ...line,
-        orderKey: orderKey(
-          args.locationId,
-          dayStartOf(line.occurredAt, timeZone),
-          line.orderNumber,
-          line.department,
-        ),
-      })),
-    );
+    if (changedLines.length > 0) {
+      const pairLines = batchLinesWithOrderKey.filter((line) =>
+        changedOrderKeys.has(line.orderKey),
+      );
+      await recordSoldProducts(
+        ctx,
+        args.organizationId,
+        args.locationId,
+        changedLines,
+        pairLines,
+      );
+    }
     await markStockChanged(ctx, status, stockChangedFrom, fullStockSync);
-    return null;
+    return { changed: changedLines.length > 0 || changedOrderIds.size > 0 };
   },
 });
 
@@ -1756,14 +1857,17 @@ export const syncLocationWindow = internalAction({
     runToken: v.string(),
     from: v.number(),
     to: v.number(),
+    quiet: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.runMutation(internal.onlinePosSync.markRunning, {
-      organizationId: args.organizationId,
-      locationId: args.locationId,
-      runToken: args.runToken,
-    });
+    if (!args.quiet) {
+      await ctx.runMutation(internal.onlinePosSync.markRunning, {
+        organizationId: args.organizationId,
+        locationId: args.locationId,
+        runToken: args.runToken,
+      });
+    }
     try {
       const context: SyncContext | null = await ctx.runQuery(
         internal.onlinePosSync.getLocationSyncContext,
@@ -1772,29 +1876,43 @@ export const syncLocationWindow = internalAction({
           locationId: args.locationId,
         },
       );
-      if (!context || context.runToken !== args.runToken) {
+      if (
+        !context ||
+        context.runToken !== args.runToken ||
+        (args.quiet && context.state !== "idle")
+      ) {
+        if (args.quiet) return null;
         throw new ConvexError("OnlinePOS-synkroniseringen er ikke aktiv");
       }
       const payload = await requestSales(context.settings, args.from, args.to);
       const lines = parseSaleLines(payload, context.timeZone);
+      let anyChanged = false;
       for (let index = 0; index < lines.length; index += LINE_BATCH_SIZE) {
         const batch: OnlinePosSaleLine[] = lines.slice(
           index,
           index + LINE_BATCH_SIZE,
         );
-        await ctx.runMutation(internal.onlinePosSync.ingestSalesBatch, {
-          organizationId: args.organizationId,
-          locationId: args.locationId,
-          runToken: args.runToken,
-          timeZone: context.timeZone,
-          lines: batch,
-        });
+        const result: { changed: boolean } = await ctx.runMutation(
+          internal.onlinePosSync.ingestSalesBatch,
+          {
+            organizationId: args.organizationId,
+            locationId: args.locationId,
+            runToken: args.runToken,
+            timeZone: context.timeZone,
+            lines: batch,
+          },
+        );
+        if (result.changed) anyChanged = true;
+      }
+      if (args.quiet && !anyChanged) {
+        return null;
       }
       await ctx.runMutation(internal.onlinePosSync.completeLocationWindow, {
         organizationId: args.organizationId,
         locationId: args.locationId,
         runToken: args.runToken,
         to: args.to,
+        ...(args.quiet ? { quiet: true } : {}),
       });
     } catch (error) {
       await ctx.runMutation(internal.onlinePosSync.failSync, {
@@ -2250,12 +2368,173 @@ export const deleteDayOrdersPage = internalMutation({
       if (rollupRows.length === remaining) isDone = false;
       remaining -= rollupRows.length;
     }
-    await markStockChanged(ctx, status, stockChangedFrom, true);
+    // Single-day reconcile only invalidates stock from args.dayStart onward
+    // (including removal checks for deleted orders) instead of triggering a
+    // full-history stock rescan back to stockHistoryStart.
+    await markStockChanged(ctx, status, stockChangedFrom, false, true);
 
     return {
       active: true,
       isDone,
       continueCursor: "",
+    };
+  },
+});
+
+const storedDayHashPageResultValidator = v.object({
+  eligible: v.boolean(),
+  lines: v.array(v.string()),
+  orderCount: v.number(),
+  revenue: v.number(),
+  itemCount: v.number(),
+  dailySummary: v.union(
+    v.object({
+      revenue: v.number(),
+      orderCount: v.number(),
+      itemCount: v.number(),
+    }),
+    v.null(),
+  ),
+  isDone: v.boolean(),
+  continueCursor: v.string(),
+});
+
+type StoredDayHashPageResult = typeof storedDayHashPageResultValidator.type;
+
+export const getStoredDayHashPage = internalQuery({
+  args: {
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    runToken: v.string(),
+    dayStart: v.number(),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: storedDayHashPageResultValidator,
+  handler: async (ctx, args): Promise<StoredDayHashPageResult> => {
+    const ineligible: StoredDayHashPageResult = {
+      eligible: false,
+      lines: [],
+      orderCount: 0,
+      revenue: 0,
+      itemCount: 0,
+      dailySummary: null,
+      isDone: true,
+      continueCursor: "",
+    };
+    let dailySummary: StoredDayHashPageResult["dailySummary"] = null;
+    if (args.cursor === null) {
+      const [status, daily] = await Promise.all([
+        ctx.db
+          .query("onlinePosSyncStatus")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q
+              .eq("organizationId", args.organizationId)
+              .eq("locationId", args.locationId),
+          )
+          .unique(),
+        ctx.db
+          .query("salesDaily")
+          .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+            q
+              .eq("organizationId", args.organizationId)
+              .eq("locationId", args.locationId)
+              .eq("dayStart", args.dayStart),
+          )
+          .unique(),
+      ]);
+      if (
+        status?.runToken !== args.runToken ||
+        status.dayStartRerollToken ||
+        status.pendingReconcileDayStart === args.dayStart
+      ) {
+        return ineligible;
+      }
+      if (daily) {
+        dailySummary = {
+          revenue: daily.revenue,
+          orderCount: daily.orderCount,
+          itemCount: daily.itemCount,
+        };
+      }
+    }
+
+    const page = await ctx.db
+      .query("salesOrders")
+      .withIndex("by_org_location_day_order_department", (q) =>
+        q
+          .eq("organizationId", args.organizationId)
+          .eq("locationId", args.locationId)
+          .eq("dayStart", args.dayStart),
+      )
+      .paginate({ numItems: RECONCILE_HASH_ORDERS_PAGE, cursor: args.cursor });
+
+    const prefix = `${args.locationId}:`;
+    const serialized: string[] = [];
+    let orderCount = 0;
+    let revenue = 0;
+    let itemCount = 0;
+    for (const order of page.page) {
+      if (order.source !== SOURCE) return ineligible;
+      const orderLines = await ctx.db
+        .query("salesLines")
+        .withIndex("by_organizationId_and_orderId", (q) =>
+          q.eq("organizationId", args.organizationId).eq("orderId", order._id),
+        )
+        .take(501);
+      if (orderLines.length === 0 || orderLines.length > 500) {
+        return ineligible;
+      }
+      let orderLineRevenue = 0;
+      let orderLineItems = 0;
+      for (const line of orderLines) {
+        if (
+          line.source !== SOURCE ||
+          line.locationId !== args.locationId ||
+          line.pricingVersion !== 1 ||
+          !line.externalId.startsWith(prefix)
+        ) {
+          return ineligible;
+        }
+        orderLineRevenue += line.revenue;
+        orderLineItems += line.quantity;
+        serialized.push(
+          serializeSaleLineForHash({
+            externalId: line.externalId.slice(prefix.length),
+            orderNumber: order.orderNumber,
+            occurredAt: line.occurredAt,
+            externalProductId: line.externalProductId,
+            productName: line.productName,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            revenue: line.revenue,
+            paymentType: order.paymentType,
+            department: order.department,
+          }),
+        );
+        if (serialized.length > RECONCILE_HASH_MAX_PAGE_LINES) {
+          return ineligible;
+        }
+      }
+      if (
+        orderLineRevenue !== order.revenue ||
+        orderLineItems !== order.itemCount
+      ) {
+        return ineligible;
+      }
+      orderCount += 1;
+      revenue += order.revenue;
+      itemCount += order.itemCount;
+    }
+
+    return {
+      eligible: true,
+      lines: serialized,
+      orderCount,
+      revenue,
+      itemCount,
+      dailySummary,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
     };
   },
 });
@@ -2395,6 +2674,73 @@ export const reconcileDayWindow = internalAction({
         return null;
       }
 
+      // First reconcile of a day has no storedHash yet; hash the stored day
+      // orders/lines so matching days skip destructive delete+reinsert.
+      if (storedHash === undefined) {
+        let hashCursor: string | null = null;
+        let eligible = true;
+        let totalOrders = 0;
+        let totalRevenue = 0;
+        let totalItems = 0;
+        let dailySummary: StoredDayHashPageResult["dailySummary"] = null;
+        const storedLines: string[] = [];
+        for (;;) {
+          const page: StoredDayHashPageResult = await ctx.runQuery(
+            internal.onlinePosSync.getStoredDayHashPage,
+            {
+              organizationId: args.organizationId,
+              locationId: args.locationId,
+              runToken: args.runToken,
+              dayStart: args.dayStart,
+              cursor: hashCursor,
+            },
+          );
+          if (!page.eligible) {
+            eligible = false;
+            break;
+          }
+          if (hashCursor === null) {
+            dailySummary = page.dailySummary;
+          }
+          totalOrders += page.orderCount;
+          totalRevenue += page.revenue;
+          totalItems += page.itemCount;
+          for (const entry of page.lines) storedLines.push(entry);
+          if (storedLines.length > lines.length) {
+            eligible = false;
+            break;
+          }
+          if (page.isDone) break;
+          hashCursor = page.continueCursor;
+        }
+        const dailyMatches =
+          totalOrders > 0
+            ? dailySummary !== null &&
+              dailySummary.orderCount === totalOrders &&
+              dailySummary.revenue === totalRevenue &&
+              dailySummary.itemCount === totalItems
+            : dailySummary === null ||
+              (dailySummary.orderCount === 0 &&
+                dailySummary.revenue === 0 &&
+                dailySummary.itemCount === 0);
+        if (
+          eligible &&
+          dailyMatches &&
+          storedLines.length === lines.length &&
+          (await hashSerializedSaleLines(storedLines)) === sourceHash
+        ) {
+          await ctx.runMutation(internal.onlinePosSync.completeReconcileDay, {
+            organizationId: args.organizationId,
+            locationId: args.locationId,
+            runToken: args.runToken,
+            dayStart: args.dayStart,
+            remainingDayStarts: args.remainingDayStarts,
+            sourceHash,
+          });
+          return null;
+        }
+      }
+
       const active: boolean = await ctx.runMutation(
         internal.onlinePosSync.markReconcilePending,
         {
@@ -2516,15 +2862,16 @@ export const failSync = internalMutation({
   },
 });
 
-// Deletes one location's expired lines, orders and product rollups. Returns
-// false when the write budget ran out and the location needs another pass.
+// Deletes one location's expired lines, orders and product rollups using the
+// shared mutation write budget. Returns false when more work remains.
 async function pruneLocationSales(
   ctx: MutationCtx,
   status: Doc<"onlinePosSyncStatus">,
   cutoff: number,
+  budget: { remaining: number },
 ) {
+  if (budget.remaining <= 0) return false;
   const { organizationId, locationId } = status;
-  let remaining = DELETE_WRITE_BUDGET;
   const orders = await ctx.db
     .query("salesOrders")
     .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
@@ -2535,7 +2882,7 @@ async function pruneLocationSales(
     )
     .take(PRUNE_PAGE);
   for (const order of orders) {
-    const limit = Math.min(LINE_DELETE_PAGE, remaining);
+    const limit = Math.min(LINE_DELETE_PAGE, budget.remaining);
     const lines = await ctx.db
       .query("salesLines")
       .withIndex("by_organizationId_and_orderId", (q) =>
@@ -2543,15 +2890,16 @@ async function pruneLocationSales(
       )
       .take(limit);
     for (const line of lines) await ctx.db.delete(line._id);
-    remaining -= lines.length;
-    if (lines.length === limit || remaining === 0) return false;
+    budget.remaining -= lines.length;
+    if (lines.length === limit || budget.remaining === 0) return false;
     await ctx.db.delete(order._id);
-    remaining--;
-    if (remaining === 0) return false;
+    budget.remaining--;
+    if (budget.remaining === 0) return false;
   }
   if (orders.length === PRUNE_PAGE) return false;
 
   // Rollup rows follow the same retention as the lines they aggregate.
+  const rollupLimit = Math.min(200, budget.remaining);
   const staleRollup = await ctx.db
     .query("salesProductDaily")
     .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
@@ -2560,9 +2908,10 @@ async function pruneLocationSales(
         .eq("locationId", locationId)
         .lt("dayStart", cutoff),
     )
-    .take(200);
+    .take(rollupLimit);
   for (const row of staleRollup) await ctx.db.delete(row._id);
-  return staleRollup.length < 200;
+  budget.remaining -= staleRollup.length;
+  return staleRollup.length < rollupLimit;
 }
 
 export const pruneSales = internalMutation({
@@ -2573,11 +2922,18 @@ export const pruneSales = internalMutation({
     // storage stays bounded by each organization's retention.
     const result = await ctx.db
       .query("onlinePosSyncStatus")
-      .paginate({ numItems: 1, cursor: args.cursor });
-    const status = result.page[0];
-    if (status && !status.dayStartRerollToken) {
-      const days = await salesRetentionDays(ctx, status.organizationId);
-      if (!(await pruneLocationSales(ctx, status, Date.now() - days * DAY_MS))) {
+      .paginate({ numItems: PRUNE_LOCATIONS_PAGE, cursor: args.cursor });
+    const now = Date.now();
+    const retentionByOrg = new Map<string, number>();
+    const budget = { remaining: DELETE_WRITE_BUDGET };
+    for (const status of result.page) {
+      if (status.dayStartRerollToken) continue;
+      let days = retentionByOrg.get(status.organizationId);
+      if (days === undefined) {
+        days = await salesRetentionDays(ctx, status.organizationId);
+        retentionByOrg.set(status.organizationId, days);
+      }
+      if (!(await pruneLocationSales(ctx, status, now - days * DAY_MS, budget))) {
         await ctx.scheduler.runAfter(0, internal.onlinePosSync.pruneSales, {
           cursor: args.cursor,
         });

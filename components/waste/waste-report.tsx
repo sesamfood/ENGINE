@@ -81,6 +81,7 @@ import {
   usePermission,
 } from "@/components/app-shell";
 import { downloadCsv } from "@/lib/download-csv";
+import { useShellBoot } from "@/lib/shell-boot";
 import { BadDeliveriesReportSection } from "./bad-deliveries-report-section";
 
 type Row = {
@@ -140,11 +141,8 @@ export function WasteReport() {
       : location === "all" || locations?.some((item) => item.id === location)
         ? location
         : "all";
-  const reportContext = useQuery(
-    api.employees.getContext,
-    canReport ? {} : "skip",
-  );
-  const timeZone = reportContext?.timeZone ?? DEFAULT_TIME_ZONE;
+  const orgTimeZone = useShellBoot()?.data?.organization?.timeZone;
+  const timeZone = orgTimeZone ?? DEFAULT_TIME_ZONE;
   const resolvedFrom =
     from ?? `${dateKey(todayTimestamp, timeZone).slice(0, 8)}01`;
   const resolvedTo = to ?? dateKey(todayTimestamp, timeZone);
@@ -168,7 +166,7 @@ export function WasteReport() {
   const rangeValid =
     Number.isFinite(startAt) && Number.isFinite(endAt) && startAt <= endAt;
   const args =
-    reportContext && rangeValid && canReport
+    orgTimeZone && rangeValid && canReport
       ? {
           startAt,
           endAt,

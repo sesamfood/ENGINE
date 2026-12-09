@@ -131,7 +131,13 @@ async function monthStatus(ctx: QueryCtx, args: Omit<MonthRequest, "through">) {
     ).unique();
 }
 
-export async function queueLaborMonth(ctx: MutationCtx, args: MonthRequest): Promise<boolean> {
+// `onlyMissing` skips a month already synced through `through`, however old the
+// sync is. The scheduled refresh uses it; manual refreshes still re-fetch.
+export async function queueLaborMonth(
+  ctx: MutationCtx,
+  args: MonthRequest,
+  onlyMissing = false,
+): Promise<boolean> {
   monthStart(args.month, args.through);
   const sourceResult = await currentSource(ctx, args.organizationId, args.locationId);
   if (sourceResult.kind === "unavailable") return false;
@@ -146,7 +152,7 @@ export async function queueLaborMonth(ctx: MutationCtx, args: MonthRequest): Pro
   if (status?.sourceKey === source.sourceKey && status.requestedThrough >= args.through && (
     (status.state === "ready" && status.coveredThrough === status.requestedThrough &&
       Number.isSafeInteger(status.laborCostMinor) &&
-      now - (status.lastSuccessAt ?? 0) < REFRESH_MS) ||
+      (onlyMissing || now - (status.lastSuccessAt ?? 0) < REFRESH_MS)) ||
     (status.state !== "ready" && now - status.lastAttemptAt < LEASE_MS)
   )) return false;
 
@@ -215,6 +221,7 @@ async function readStatus(
     return unavailable("Workfeed-løndata dækker ikke hele perioden");
   }
   let amount = status.laborCostMinor;
+  const lastSuccessAt = status.lastSuccessAt;
   if (status.coveredThrough !== through) {
     const from = monthStart(status.month, through);
     const rows = await ctx.db.query("workfeedLaborDaily")
@@ -224,7 +231,8 @@ async function readStatus(
       ).take(32);
     if (rows.length !== Number(through.slice(-2)) || rows.some((row, index) =>
       row.date !== addDays(from, index) || row.sourceKey !== status.sourceKey ||
-      row.currency !== status.currency || row.updatedAt !== status.lastSuccessAt ||
+      // Unchanged rows keep the timestamp of the run that last changed them.
+      row.currency !== status.currency || row.updatedAt > lastSuccessAt ||
       !Number.isSafeInteger(row.laborCostMinor),
     )) return unavailable("Workfeed-løndata dækker ikke hele perioden");
     amount = rows.reduce((sum, row) => sum + row.laborCostMinor, 0);
@@ -322,6 +330,8 @@ export const storeMonth = internalMutation({
           q.eq("organizationId", status.organizationId)
             .eq("locationId", status.locationId).eq("date", row.date),
         ).unique();
+      if (existing?.laborCostMinor === row.laborCostMinor &&
+        existing.currency === status.currency && existing.sourceKey === status.sourceKey) continue;
       const values = {
         organizationId: status.organizationId,
         locationId: status.locationId,
@@ -396,7 +406,7 @@ export const dispatchCurrent = internalMutation({
       const previousEnd = addDays(`${month}-01`, -1);
       const months = [{ month: previousEnd.slice(0, 7), through: previousEnd }];
       if (!today.endsWith("-01")) months.push({ month, through: addDays(today, -1) });
-      for (const range of months) await queueLaborMonth(ctx, { ...mapping, ...range });
+      for (const range of months) await queueLaborMonth(ctx, { ...mapping, ...range }, true);
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.workfeedLabor.dispatchCurrent, {
       cursor: page.continueCursor,
