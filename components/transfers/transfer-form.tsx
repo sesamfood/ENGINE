@@ -65,7 +65,7 @@ import { useConvex, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { ChevronDownIcon, PlusIcon, SaveIcon, TriangleAlertIcon } from "lucide-react";
 import { captureEvent } from "@/lib/analytics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 type LocationOption = {
@@ -172,10 +172,12 @@ type ValidatedTemperatures = {
   deviations: TemperatureDeviationConfirmation[];
 };
 
+const temperatureFormat = new Intl.NumberFormat("da-DK", {
+  maximumFractionDigits: 1,
+});
+
 function formatTemperature(value: number) {
-  return new Intl.NumberFormat("da-DK", {
-    maximumFractionDigits: 1,
-  }).format(value);
+  return temperatureFormat.format(value);
 }
 
 function parseTemperatureInput(value: string): number | null | undefined {
@@ -453,13 +455,16 @@ export function TransferForm({
       .values(),
   );
   const addedProductIds = new Set(lines.map((line) => line.productId));
-  const productOptions: ComboboxOption[] = (productSearchOptions ?? [])
-    .filter((product) => !addedProductIds.has(product.id))
-    .map((product) => ({
-      value: product.id,
-      label: product.name,
-      searchText: product.categoryPath,
-    }));
+  const productOptions = useMemo<ComboboxOption[]>(() => {
+    const addedProductIds = new Set(lines.map((line) => line.productId));
+    return (productSearchOptions ?? [])
+      .filter((product) => !addedProductIds.has(product.id))
+      .map((product) => ({
+        value: product.id,
+        label: product.name,
+        searchText: product.categoryPath,
+      }));
+  }, [lines, productSearchOptions]);
 
   const fromLocationOptions: ComboboxOption[] = (locations ?? []).map(
     (location) => ({

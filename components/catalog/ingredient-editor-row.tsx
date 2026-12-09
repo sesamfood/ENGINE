@@ -228,7 +228,7 @@ export function IngredientEditorRow({
           </SelectContent>
         </Select>
         <FieldError>{unitError}</FieldError>
-        {selectedProduct && canAddUnit ? (
+        {selectedProduct && canAddUnit && addingUnit ? (
           <AddProductUnitDialog
             open={addingUnit}
             onOpenChange={setAddingUnit}

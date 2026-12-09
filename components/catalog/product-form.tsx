@@ -168,6 +168,17 @@ type ProductOption = {
   units: Array<{ id: Id<"units">; name: string; factorToDefault?: number }>;
 };
 
+function productComboboxOption(option: ProductOption): ComboboxOption {
+  return {
+    value: option.id,
+    searchName: option.name,
+    searchText: option.categoryPath,
+    label: [option.name, option.categoryPath, option.archived ? "arkiveret" : null]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
 type OnlinePosProduct = {
   id: number;
   name: string;
@@ -816,11 +827,15 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     };
   }, [imagePreview]);
 
-  const categoryOptions: ComboboxOption[] =
-    options?.categories.map((category) => ({
-      value: `existing:${category.id}`,
-      label: category.name,
-    })) ?? [];
+  // Stable option arrays keep the many comboboxes from recomputing on every keystroke.
+  const categoryOptions = useMemo<ComboboxOption[]>(
+    () =>
+      options?.categories.map((category) => ({
+        value: `existing:${category.id}`,
+        label: category.name,
+      })) ?? [],
+    [options?.categories],
+  );
   const unitOptions: ComboboxOption[] =
     options?.units.map((unit) => ({
       value: `existing:${unit.id}`,
@@ -930,32 +945,14 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     return available;
   }, [activeProductOptions, product]);
 
-  const recipeProductComboboxOptions: ComboboxOption[] =
-    recipeProductOptions.map((option) => ({
-      value: option.id,
-      searchName: option.name,
-      searchText: option.categoryPath,
-      label: [
-        option.name,
-        option.categoryPath,
-        option.archived ? "arkiveret" : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    }));
-  const addableProductComboboxOptions: ComboboxOption[] =
-    addableProductOptions.map((option) => ({
-      value: option.id,
-      searchName: option.name,
-      searchText: option.categoryPath,
-      label: [
-        option.name,
-        option.categoryPath,
-        option.archived ? "arkiveret" : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    }));
+  const recipeProductComboboxOptions = useMemo(
+    () => recipeProductOptions.map(productComboboxOption),
+    [recipeProductOptions],
+  );
+  const addableProductComboboxOptions = useMemo(
+    () => addableProductOptions.map(productComboboxOption),
+    [addableProductOptions],
+  );
 
   const defaultRow = unitRows.find((row) => row.isDefault);
   const defaultUnitName = defaultRow

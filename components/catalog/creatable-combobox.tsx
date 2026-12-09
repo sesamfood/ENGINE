@@ -55,9 +55,12 @@ function suggestionSelectionValue(value: string) {
   return `${SUGGESTION_SELECTION_PREFIX}${value}`;
 }
 
-function optionLabel(options: ComboboxOption[], value: string) {
+function optionLabel(
+  optionsByValue: ReadonlyMap<string, ComboboxOption>,
+  value: string,
+) {
   return (
-    options.find((option) => option.value === value)?.label ??
+    optionsByValue.get(value)?.label ??
     (value.startsWith("new:") ? value.slice(4) : value)
   );
 }
@@ -67,6 +70,7 @@ export function CreatableCombobox({
   value,
   onValueChange,
   onInputValueChange,
+  onOpenChange,
   placeholder,
   suggestionLabel = "Forslag",
   suggestionOptions = [],
@@ -82,6 +86,7 @@ export function CreatableCombobox({
   value: string | null;
   onValueChange: (value: string | null) => void;
   onInputValueChange?: (value: string) => void;
+  onOpenChange?: (open: boolean) => void;
   placeholder: string;
   suggestionLabel?: string;
   suggestionOptions?: ComboboxOption[];
@@ -106,7 +111,14 @@ export function CreatableCombobox({
   const inputValue =
     inputState.selectionKey === selectionKey ? inputState.value : selectedLabel;
 
+  function updateOpen(nextOpen: boolean) {
+    setOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  }
+
+  // Skip filtering and item rendering while closed; large option lists are costly.
   const visibleOptions = useMemo(() => {
+    if (!open) return [];
     const query = inputValue.trim().toLocaleLowerCase("da");
     const matches = productSearch
       ? searchProducts(options, inputValue, (option) => ({
@@ -120,20 +132,21 @@ export function CreatableCombobox({
             ),
           )
         : options;
-    const exactMatch = options.some(
-      (option) => option.label.toLocaleLowerCase("da") === query,
-    );
-    if (allowCreate && query && !exactMatch) {
+    if (
+      allowCreate &&
+      query &&
+      !options.some((option) => option.label.toLocaleLowerCase("da") === query)
+    ) {
       return [
         ...matches,
         { value: `new:${inputValue.trim()}`, label: inputValue.trim() },
       ];
     }
     return matches;
-  }, [allowCreate, inputValue, options, productSearch]);
+  }, [allowCreate, inputValue, open, options, productSearch]);
 
   const visibleSuggestions =
-    productSearch && inputValue.trim() ? [] : suggestionOptions;
+    !open || (productSearch && inputValue.trim()) ? [] : suggestionOptions;
   const suggestionValues = new Set(
     visibleSuggestions.map((option) => option.value),
   );
@@ -161,7 +174,7 @@ export function CreatableCombobox({
       value: nextLabel,
     });
     setHighlightedValue(undefined);
-    setOpen(false);
+    updateOpen(false);
     return true;
   }
 
@@ -180,7 +193,7 @@ export function CreatableCombobox({
         ) {
           commitInput();
         }
-        setOpen(nextOpen);
+        updateOpen(nextOpen);
       }}
       onItemHighlighted={(nextValue) => setHighlightedValue(nextValue)}
       onInputValueChange={(nextValue) => {
@@ -192,7 +205,7 @@ export function CreatableCombobox({
       onValueChange={(nextValue) => {
         onValueChange(nextValue);
         setHighlightedValue(undefined);
-        setOpen(false);
+        updateOpen(false);
         const label = displayedOptions.find(
           (option) => option.value === nextValue,
         )?.label;
@@ -313,12 +326,19 @@ export function CreatableMultiCombobox({
   const [highlightedValue, setHighlightedValue] = useState<string>();
   const inputOption = getInputOption?.(inputValue.trim()) ?? null;
 
+  const optionsByValue = useMemo(
+    () => new Map(options.map((option) => [option.value, option])),
+    [options],
+  );
+
   function labelFor(value: string) {
     if (inputOption?.value === value) return inputOption.label;
-    return optionLabel(options, value);
+    return optionLabel(optionsByValue, value);
   }
 
+  // Skip filtering and item rendering while closed; large option lists are costly.
   const visibleOptions = useMemo(() => {
+    if (!open) return [];
     const query = inputValue.trim().toLocaleLowerCase("da");
     const matches = productSearch
       ? searchProducts(options, inputValue, (option) => ({
@@ -334,24 +354,29 @@ export function CreatableMultiCombobox({
               .some((value) => value.toLocaleLowerCase("da").includes(query)),
           )
         : options;
-    const exactMatch = [
-      ...options.map((option) => option.value),
-      ...values,
-    ].some(
-      (value) => optionLabel(options, value).toLocaleLowerCase("da") === query,
-    );
-    if (allowCreate && query && !exactMatch) {
+    const isExactMatch = (value: string) =>
+      optionLabel(optionsByValue, value).toLocaleLowerCase("da") === query;
+    if (
+      allowCreate &&
+      query &&
+      !options.some((option) => isExactMatch(option.value)) &&
+      !values.some(isExactMatch)
+    ) {
       return [
         ...matches,
         { value: `new:${inputValue.trim()}`, label: inputValue.trim() },
       ];
     }
     return matches;
-  }, [allowCreate, inputValue, options, values, productSearch]);
-  const optionsByValue = useMemo(
-    () => new Map(options.map((option) => [option.value, option])),
-    [options],
-  );
+  }, [
+    allowCreate,
+    inputValue,
+    open,
+    options,
+    optionsByValue,
+    values,
+    productSearch,
+  ]);
   const suggestionOptions = suggestionValues.flatMap((value) => {
     const option = optionsByValue.get(value);
     return option ? [option] : [];
