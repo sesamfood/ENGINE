@@ -206,6 +206,7 @@ import type * as rest_masterData from "../rest/masterData.js";
 import type * as rest_me from "../rest/me.js";
 import type * as rest_sales from "../rest/sales.js";
 import type * as sales from "../sales.js";
+import type * as shell from "../shell.js";
 import type * as shrinkage from "../shrinkage.js";
 import type * as staffFood from "../staffFood.js";
 import type * as storageCleanup from "../storageCleanup.js";
@@ -427,6 +428,7 @@ declare const fullApi: ApiFromModules<{
   "rest/me": typeof rest_me;
   "rest/sales": typeof rest_sales;
   sales: typeof sales;
+  shell: typeof shell;
   shrinkage: typeof shrinkage;
   staffFood: typeof staffFood;
   storageCleanup: typeof storageCleanup;

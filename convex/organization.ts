@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, mutation, query } from "./_generated/server";
 import { getDatabaseAdapter } from "./auth";
 import { claimStorageForOrganization, preserveStorageOwnership } from "./lib/storageOwnership";
@@ -18,7 +18,7 @@ import {
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024;
 const ALLOWED_LOGO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const organizationBrandingValidator = v.object({
+export const organizationBrandingValidator = v.object({
   wideLogoUrl: v.union(v.string(), v.null()),
   theme: v.union(organizationThemeValidator, v.null()),
 });
@@ -95,21 +95,25 @@ export const getActive = query({
   },
 });
 
+export async function loadBranding(ctx: QueryCtx, organizationId: string) {
+  const asset = await ctx.db
+    .query("organizationAssets")
+    .withIndex("by_organizationId", (query) =>
+      query.eq("organizationId", organizationId),
+    )
+    .unique();
+  const wideLogoUrl = asset?.wideLogoStorageId
+    ? await ctx.storage.getUrl(asset.wideLogoStorageId)
+    : null;
+  return { wideLogoUrl, theme: asset?.theme ?? null };
+}
+
 export const getBranding = query({
   args: {},
   returns: organizationBrandingValidator,
   handler: async (ctx) => {
     const { organizationId } = await requireOrganization(ctx);
-    const asset = await ctx.db
-      .query("organizationAssets")
-      .withIndex("by_organizationId", (query) =>
-        query.eq("organizationId", organizationId),
-      )
-      .unique();
-    const wideLogoUrl = asset?.wideLogoStorageId
-      ? await ctx.storage.getUrl(asset.wideLogoStorageId)
-      : null;
-    return { wideLogoUrl, theme: asset?.theme ?? null };
+    return await loadBranding(ctx, organizationId);
   },
 });
 
@@ -117,16 +121,7 @@ export const getBrandingForEmail = internalQuery({
   args: { organizationId: v.string() },
   returns: organizationBrandingValidator,
   handler: async (ctx, args) => {
-    const asset = await ctx.db
-      .query("organizationAssets")
-      .withIndex("by_organizationId", (query) =>
-        query.eq("organizationId", args.organizationId),
-      )
-      .unique();
-    const wideLogoUrl = asset?.wideLogoStorageId
-      ? await ctx.storage.getUrl(asset.wideLogoStorageId)
-      : null;
-    return { wideLogoUrl, theme: asset?.theme ?? null };
+    return await loadBranding(ctx, args.organizationId);
   },
 });
 
