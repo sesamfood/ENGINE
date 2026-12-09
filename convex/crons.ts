@@ -31,6 +31,13 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "expire waste popularity stats",
+  { hours: 1 },
+  internal.waste.expireStaleStatsBatch,
+  {},
+);
+
 crons.cron(
   "delete orphaned uploads",
   "11 2 * * 0",
