@@ -125,11 +125,11 @@ const countOpensAtFormatter = new Intl.DateTimeFormat("da-DK", {
 });
 
 const PRESENCE_USER_ID = "counter";
-// convex/presence.ts only accepts a 10s interval, and a session times out
-// 2.5 intervals (25s) after its last heartbeat. Sending every 12s still
+// Matches HEARTBEAT_INTERVAL_MS in convex/presence.ts. A session times out
+// 2.5 intervals (~112s) after its last heartbeat, so sending every 50s still
 // survives one missed heartbeat.
-const PRESENCE_SERVER_INTERVAL_MS = 10_000;
-const PRESENCE_HEARTBEAT_CADENCE_MS = 12_000;
+const PRESENCE_SERVER_INTERVAL_MS = 45_000;
+const PRESENCE_HEARTBEAT_CADENCE_MS = 50_000;
 
 type CountUnit = {
   id: Id<"units">;
