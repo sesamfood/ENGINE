@@ -9,6 +9,7 @@ import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useLocationAccess, usePermission } from "@/components/app-shell";
 import { ManagerNavigation } from "@/components/manager/manager-navigation";
 import { useActiveOrganization } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 import { setManagerLocation, useManagerLocation } from "@/lib/manager-prefs";
 import { StaffFoodNavigation } from "@/components/staff-food/staff-food-navigation";
 import { LocationField } from "@/components/location-field";
@@ -119,9 +120,9 @@ export function StaffFoodReport({
         : location === "all" || locations?.some((item) => item.id === location)
           ? location
           : "all";
-  const context = useQuery(api.employees.getContext, canReport ? {} : "skip");
+  const orgTimeZone = useShellBoot()?.data?.organization?.timeZone;
   const payPeriod = useQuery(api.workfeed.getPayPeriod, canReport ? {} : "skip");
-  const timeZone = context?.timeZone ?? DEFAULT_TIME_ZONE;
+  const timeZone = orgTimeZone ?? DEFAULT_TIME_ZONE;
   const today = dateKey(todayTimestamp, timeZone);
   const thisMonth = `${today.slice(0, 8)}01`;
   const presets: Array<{ label: string; range: Range }> = [
@@ -172,7 +173,7 @@ export function StaffFoodReport({
     endAt - startAt <= MAX_RANGE_MS;
   const { results, status, loadMore } = usePaginatedQuery(
     api.staffFood.exportRegistrations,
-    context && rangeValid && canReport && !missingOnly
+    orgTimeZone && rangeValid && canReport && !missingOnly
       ? {
           startAt,
           endAt,
@@ -185,7 +186,7 @@ export function StaffFoodReport({
   );
   const missing = useQuery(
     api.staffFood.missingRegistrations,
-    context && rangeValid && canReport
+    orgTimeZone && rangeValid && canReport
       ? {
           startAt,
           endAt,

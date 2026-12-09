@@ -26,6 +26,7 @@ import {
   requireMemberManager,
   requireOrganization,
   requirePermission,
+  type OrganizationAuth,
 } from "./lib/auth";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import {
@@ -82,7 +83,7 @@ const accessContextValidator = v.object({
   kiosk: kioskContextValidator,
 });
 
-const runtimeContextValidator = accessContextValidator.extend({
+export const runtimeContextValidator = accessContextValidator.extend({
   locations: v.array(locationOptionValidator),
   disabledFeatures: v.array(featureIdValidator),
   nonEntitledFeatures: v.array(featureIdValidator),
@@ -317,26 +318,29 @@ export const getRuntimeContext = query({
   args: {},
   returns: runtimeContextValidator,
   handler: async (ctx) => {
-    const { auth, context } = await getAccessContext(ctx);
-    const entitlements = await getEntitlements(ctx, auth.organizationId);
-    const unavailableDisplay =
-      entitlements?.unavailableDisplay ?? (await getDefaultUnavailableDisplay(ctx));
-    return {
-      ...context,
-      disabledFeatures: await getDisabledFeatures(ctx, auth.organizationId),
-      nonEntitledFeatures: nonEntitledFeatures(entitlements),
-      hideUnavailable: unavailableDisplay === "hidden",
-      locations: await listScopedLocationOptions(
-        ctx,
-        auth.organizationId,
-        auth.locationScope,
-      ),
-    };
+    return await getRuntimeContextFor(ctx, await requireOrganization(ctx));
   },
 });
 
-async function getAccessContext(ctx: QueryCtx) {
-  const auth = await requireOrganization(ctx);
+export async function getRuntimeContextFor(ctx: QueryCtx, auth: OrganizationAuth) {
+  const { context } = await getAccessContext(ctx, auth);
+  const entitlements = await getEntitlements(ctx, auth.organizationId);
+  const unavailableDisplay =
+    entitlements?.unavailableDisplay ?? (await getDefaultUnavailableDisplay(ctx));
+  return {
+    ...context,
+    disabledFeatures: await getDisabledFeatures(ctx, auth.organizationId),
+    nonEntitledFeatures: nonEntitledFeatures(entitlements),
+    hideUnavailable: unavailableDisplay === "hidden",
+    locations: await listScopedLocationOptions(
+      ctx,
+      auth.organizationId,
+      auth.locationScope,
+    ),
+  };
+}
+
+async function getAccessContext(ctx: QueryCtx, auth: OrganizationAuth) {
   const settings = await getKioskSettings(ctx, auth);
   const location = auth.kioskLocationId
     ? await ctx.db.get("locations", auth.kioskLocationId)

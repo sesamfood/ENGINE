@@ -15,6 +15,8 @@ export const isEnabled = internalQuery({
   handler: (ctx, args) => isIntegrationEnabled(ctx, args.organizationId, args.integration),
 });
 
+export const integrationStateValidator = v.object({ organizationId: v.string(), workfeed: v.boolean(), onlinepos: v.boolean(), economic: v.boolean(), wolt: v.boolean(), gssupply: v.boolean(), abcatering: v.boolean(), unavailable: v.array(integrationIdValidator) });
+
 export const getState = query({
   args: {},
   returns: v.object({ organizationId: v.string(), workfeed: v.boolean(), onlinepos: v.boolean(), economic: v.boolean(), wolt: v.boolean(), gssupply: v.boolean(), abcatering: v.boolean(), unavailable: v.array(integrationIdValidator) }),

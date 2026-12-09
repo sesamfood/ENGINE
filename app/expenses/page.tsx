@@ -10,8 +10,8 @@ import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gat
 import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { BottomBarSkeleton, ExpenseFormSkeleton, FieldSkeleton, TableSkeleton } from "@/components/page-skeletons";
-import { authClient } from "@/lib/auth-client";
 import { useActiveOrganization } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 import { HistoryIcon, PlusIcon } from "lucide-react";
 
 const tabSkeletons = {
@@ -49,9 +49,8 @@ function ExpensesContent() {
   const canCreate = usePermission("expenses.create") && createEnabled;
   const canView = usePermission("expenses.view") && historyEnabled;
   const organization = useActiveOrganization();
-  const session = authClient.useSession();
   const organizationId = organization.data?.id;
-  const sessionId = session.data?.session.id;
+  const sessionId = useShellBoot()?.data?.sessionId;
   const activeTab = pathname === "/expenses/history" ? "history" : "new";
   const selectedTab =
     activeTab === "history" && canView
