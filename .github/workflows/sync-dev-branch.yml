@@ -1,0 +1,22 @@
+name: Sync dev branch
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-dev-branch
+  cancel-in-progress: true
+
+jobs:
+  sync-dev-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reset dev to main
+        run: git push --force origin "${GITHUB_SHA}:refs/heads/dev"
