@@ -4,7 +4,7 @@ import { useIntegrations } from "@/integrations/use-integrations";
 import { widgetAvailable } from "@/integrations/dashboard";
 
 import { getUserErrorMessage } from "@/lib/user-errors";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ChevronDownIcon, EllipsisVerticalIcon, FileTextIcon, LayoutDashboardIcon, PencilIcon, PlusIcon, RefreshCwIcon, SaveIcon, Share2Icon } from "lucide-react";
@@ -227,16 +227,39 @@ function DashboardContent({ dashboardId }: { dashboardId: string }) {
     }
   }, [dashboardId, dashboardsQuery]);
 
-  const currentScope = dashboard ? scopeFromUrl(searchParams, dashboard.defaultScope) : null;
+  const searchParamsKey = searchParams.toString();
+  const defaultScope = dashboard?.defaultScope;
+  const defaultRange = dashboard?.defaultRange;
+  const currentScope = useMemo(
+    () => (defaultScope ? scopeFromUrl(new URLSearchParams(searchParamsKey), defaultScope) : null),
+    [defaultScope, searchParamsKey],
+  );
   // Kiosk settings can fix the period, so the kiosk cannot change it.
   const kioskPreset = kioskMode
     ? access?.kiosk?.settings?.dashboards?.find((item) => item.dashboardId === dashboardId)?.preset
     : undefined;
-  const currentRange = !dashboard ? null
-    : kioskPreset ? { preset: kioskPreset }
-    : rangeFromUrl(searchParams, dashboard.defaultRange);
+  const currentRange = useMemo(() => {
+    if (!defaultRange) return null;
+    if (kioskPreset) return { preset: kioskPreset };
+    return rangeFromUrl(new URLSearchParams(searchParamsKey), defaultRange);
+  }, [defaultRange, kioskPreset, searchParamsKey]);
   const currentComparison = comparisonPeriods.find((period) => period === searchParams.get("comparison"))
     ?? dashboard?.defaultComparison ?? DEFAULT_COMPARISON_PERIOD;
+  const dashboardWidgets = dashboard?.widgets;
+  const disabledFeatures = access?.disabledFeatures;
+  const { visibleWidgets, hiddenWidgets } = useMemo(() => {
+    if (!dashboardWidgets) return { visibleWidgets: [], hiddenWidgets: [] };
+    const visible: WidgetInstance[] = [];
+    const hidden: WidgetInstance[] = [];
+    for (const widget of dashboardWidgets) {
+      if (widgetAvailable(widget, integrations, disabledFeatures)) {
+        visible.push(widget);
+      } else {
+        hidden.push(widget);
+      }
+    }
+    return { visibleWidgets: visible, hiddenWidgets: hidden };
+  }, [dashboardWidgets, disabledFeatures, integrations]);
 
   function updateComparison(next: ComparisonPeriod) {
     const params = new URLSearchParams(searchParams.toString());
@@ -329,7 +352,9 @@ function DashboardContent({ dashboardId }: { dashboardId: string }) {
       } catch {
         return;
       }
-      setManualNow(Date.now());
+      // Minute buckets keep repeated clicks on the same query args instead of leaving
+      // a new set of cached subscriptions behind on every click.
+      setManualNow(Math.floor(Date.now() / 60_000) * 60_000);
       if (!canSyncData) return;
       const result = await requestDataSync({
         dashboardId: dashboard.id,
@@ -385,15 +410,12 @@ function DashboardContent({ dashboardId }: { dashboardId: string }) {
     return canView ? <DashboardSkeleton /> : <Alert variant="destructive" className="max-w-xl"><AlertTitle>Ingen adgang</AlertTitle><AlertDescription>Du har ikke adgang til at se dashboardet.</AlertDescription></Alert>;
   }
   if (!dashboard || !currentScope || !currentRange || dashboardsQuery === undefined || locations === undefined) return <DashboardSkeleton />;
-  const visibleWidgets = dashboard.widgets.filter((widget) => widgetAvailable(widget, integrations, access.disabledFeatures));
-  const hiddenWidgets = dashboard.widgets.filter((widget) => !visibleWidgets.includes(widget));
   const dashboardList = dashboardsQuery.dashboards as DashboardRecord[];
 
   return (
     <section className="mx-auto flex w-full max-w-(--container-dashboard) flex-col gap-4 lg:gap-6">
       <AppPageHeader>{title}</AppPageHeader>
       <DashboardTabs
-        key={dashboardList.map((candidate) => `${candidate.id}:${candidate.updatedAt}`).join("|")}
         dashboards={dashboardList}
         activeId={dashboardId}
         canManage={canManage}

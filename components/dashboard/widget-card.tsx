@@ -95,6 +95,17 @@ export const widgetComparisonOptions = [
   ...comparisonPeriods.map((value) => ({ value, label: `Sammenlign: ${comparisonPeriodLabels[value].toLocaleLowerCase("da")}` })),
 ];
 
+const freshnessDateTimeFormat = new Intl.DateTimeFormat("da-DK", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const changePercentFormat = new Intl.NumberFormat("da-DK", {
+  maximumFractionDigits: 1,
+});
+const targetPercentFormat = new Intl.NumberFormat("da-DK", {
+  maximumFractionDigits: 0,
+});
+
 function FreshnessNotice({
   freshness,
 }: {
@@ -108,10 +119,6 @@ function FreshnessNotice({
       ? "Data kan være forældede"
       : "Data opdateret";
   const affected = freshness.affectedLocationNames ?? [];
-  const formatter = new Intl.DateTimeFormat("da-DK", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
   return (
     <Popover>
       <PopoverTrigger openOnHover
@@ -135,7 +142,7 @@ function FreshnessNotice({
         <PopoverHeader>
           <PopoverTitle>{label}</PopoverTitle>
           <PopoverDescription>
-            Senest gennemført: {freshness.lastSuccessAt === null ? "Aldrig" : formatter.format(freshness.lastSuccessAt)}
+            Senest gennemført: {freshness.lastSuccessAt === null ? "Aldrig" : freshnessDateTimeFormat.format(freshness.lastSuccessAt)}
           </PopoverDescription>
         </PopoverHeader>
         {isStale ? (
@@ -266,11 +273,14 @@ export function WidgetCard({
     ? metricRegistry[widget.metric.id]
     : undefined;
   const integrations = useIntegrations();
+  const canChangeSalesSource =
+    editable &&
+    Boolean(definition && supportsSalesSource(definition.id) && onSalesSourceChange);
   const onlinePaymentTypes = useQuery(
     api.dashboard.listOnlinePaymentTypes,
-    onSalesSourceChange && integrations?.onlinepos ? {} : "skip",
+    canChangeSalesSource && integrations?.onlinepos ? {} : "skip",
   );
-  const sources = salesSourceOptions(integrations, onlinePaymentTypes);
+  const sources = canChangeSalesSource ? salesSourceOptions(integrations, onlinePaymentTypes) : [];
   const financial = definition?.source === "monthlyReport";
   const financialRange = widget.range ? { preset: widget.range } : range;
   const availableRangeOptions = financial
@@ -394,7 +404,7 @@ export function WidgetCard({
               <CardDescription appearance="inline" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center overflow-hidden">
                 {change !== null ? (
                   <Popover>
-                    <PopoverTrigger openOnHover render={<button type="button" aria-label={`Ændring: ${change >= 0 ? "steget" : "faldet"} ${new Intl.NumberFormat("da-DK", { maximumFractionDigits: 1 }).format(Math.abs(change))} ${financial ? "procentpoint" : "procent"} sammenlignet med ${comparisonLabel}`} className="inline-flex min-h-11 min-w-0 items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" />}>
+                    <PopoverTrigger openOnHover render={<button type="button" aria-label={`Ændring: ${change >= 0 ? "steget" : "faldet"} ${changePercentFormat.format(Math.abs(change))} ${financial ? "procentpoint" : "procent"} sammenlignet med ${comparisonLabel}`} className="inline-flex min-h-11 min-w-0 items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" />}>
                       <Badge
                         variant="secondary"
                         appearance={
@@ -411,7 +421,7 @@ export function WidgetCard({
                         className="max-w-full"
                       >
                         {change >= 0 ? <ArrowUpRightIcon /> : <ArrowDownRightIcon />}
-                        <span className="truncate">{new Intl.NumberFormat("da-DK", { maximumFractionDigits: 1 }).format(Math.abs(change))} {financial ? "procentpoint" : "%"}</span>
+                        <span className="truncate">{changePercentFormat.format(Math.abs(change))} {financial ? "procentpoint" : "%"}</span>
                       </Badge>
                     </PopoverTrigger>
                     <PopoverContent align="end" className="w-auto max-w-64">
@@ -424,7 +434,7 @@ export function WidgetCard({
                     <PopoverTrigger openOnHover render={<button type="button" aria-label={`Mål: ${Math.round((current / chartTarget.total) * 100)} % af målet`} className="inline-flex min-h-11 min-w-0 items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" />}>
                       <Badge variant="secondary" appearance={targetReached(current, chartTarget) ? "favorable" : undefined} className="max-w-full">
                         <TargetIcon />
-                        <span className="truncate tabular-nums">{new Intl.NumberFormat("da-DK", { maximumFractionDigits: 0 }).format((current / chartTarget.total) * 100)} %</span>
+                        <span className="truncate tabular-nums">{targetPercentFormat.format((current / chartTarget.total) * 100)} %</span>
                       </Badge>
                     </PopoverTrigger>
                     <PopoverContent align="end" className="w-auto max-w-64">

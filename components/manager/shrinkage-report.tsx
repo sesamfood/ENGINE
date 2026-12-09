@@ -2,8 +2,8 @@
 
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { DownloadIcon, PackageSearchIcon, SearchIcon } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useAccess, useLocationAccess, usePermission } from "@/components/app-shell";
@@ -15,7 +15,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
@@ -40,10 +39,11 @@ const numberFormat = new Intl.NumberFormat("da-DK", { maximumFractionDigits: 2 }
 const percentFormat = new Intl.NumberFormat("da-DK", { style: "percent", maximumFractionDigits: 1 });
 const dayFormat = dateTimeFormatter("da-DK", { day: "numeric", month: "short", timeZone });
 const dateTimeFormat = dateTimeFormatter("da-DK", { dateStyle: "medium", timeStyle: "short", timeZone });
-const chartConfig = {
-  shortage: { label: "Svind", color: "var(--destructive)" },
-  surplus: { label: "Overskud", color: "var(--success)" },
-} satisfies ChartConfig;
+
+const ShrinkageChart = dynamic(
+  () => import("./shrinkage-chart").then((module) => module.ShrinkageChart),
+  { loading: () => <Skeleton className="h-44 w-full" /> },
+);
 
 type Overview = NonNullable<ReturnType<typeof useOverview>>;
 type Line = Overview["rows"][number] & { shrinkage: number };
@@ -167,6 +167,11 @@ export function ShrinkageReport() {
       counts,
       productRows,
       countRows,
+      shortageProducts: productRows.filter((row) => row.shrinkage > EPSILON).length,
+      surplusProducts: productRows.filter((row) => row.shrinkage < -EPSILON).length,
+      largest: productRows
+        .filter((row) => row.percent !== null && row.percent > EPSILON)
+        .toSorted((a, b) => b.percent! - a.percent!)[0],
       salesCoverage: lines.every((line) => line.sales !== null)
         ? ("all" as const)
         : lines.some((line) => line.sales !== null)
@@ -179,6 +184,23 @@ export function ShrinkageReport() {
       })),
     };
   }, [data]);
+
+  const selectedProduct = useMemo(
+    () => report?.productRows.find((row) => row.id === productId) ?? null,
+    [productId, report],
+  );
+  const selectedCount = useMemo(
+    () => report?.countRows.find((row) => row.id === countId) ?? null,
+    [countId, report],
+  );
+  const selectedProductChart = useMemo(() => {
+    if (!selectedProduct || !report || selectedProduct.lines.length <= 1) return null;
+    return selectedProduct.lines.map((line) => ({
+      label: dayFormat.format(report.counts.get(line.countId)?.submittedAt ?? 0),
+      shortage: Math.max(0, line.shrinkage),
+      surplus: Math.max(0, -line.shrinkage),
+    }));
+  }, [report, selectedProduct]);
 
   const visibleProducts = useMemo(() => {
     if (!report) return [];
@@ -259,13 +281,9 @@ export function ShrinkageReport() {
     );
   }
 
-  const selectedProduct = report?.productRows.find((row) => row.id === productId) ?? null;
-  const selectedCount = report?.countRows.find((row) => row.id === countId) ?? null;
-  const shortageProducts = report?.productRows.filter((row) => row.shrinkage > EPSILON).length ?? 0;
-  const surplusProducts = report?.productRows.filter((row) => row.shrinkage < -EPSILON).length ?? 0;
-  const largest = report?.productRows
-    .filter((row) => row.percent !== null && row.percent > EPSILON)
-    .toSorted((a, b) => b.percent! - a.percent!)[0];
+  const shortageProducts = report?.shortageProducts ?? 0;
+  const surplusProducts = report?.surplusProducts ?? 0;
+  const largest = report?.largest;
 
   return (
     <section className="mx-auto flex w-full max-w-(--container-page) flex-col gap-6 pb-20">
@@ -401,17 +419,7 @@ export function ShrinkageReport() {
                 <CardDescription>Antal produkter med svind og overskud ved hver Count.</CardDescription>
               </CardHeader>
               <CardContent>
-                <ChartContainer config={chartConfig} className="aspect-auto h-56 w-full">
-                  <BarChart accessibilityLayer data={report.chart} margin={{ left: -16, right: 8 }}>
-                    <CartesianGrid vertical={false} />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} minTickGap={16} />
-                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} />
-                    <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-                    <ChartLegend content={<ChartLegendContent />} />
-                    <Bar dataKey="shortage" stackId="a" fill="var(--color-shortage)" />
-                    <Bar dataKey="surplus" stackId="a" fill="var(--color-surplus)" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ChartContainer>
+                <ShrinkageChart data={report.chart} showLegend allowDecimals={false} className="aspect-auto h-56 w-full" />
               </CardContent>
             </Card>
           ) : null}
@@ -604,25 +612,8 @@ export function ShrinkageReport() {
                 </SheetDescription>
               </SheetHeader>
               <div className="flex flex-col gap-6 px-4 pb-6">
-                {selectedProduct.lines.length > 1 ? (
-                  <ChartContainer config={chartConfig} className="aspect-auto h-44 w-full">
-                    <BarChart
-                      accessibilityLayer
-                      data={selectedProduct.lines.map((line) => ({
-                        label: dayFormat.format(report.counts.get(line.countId)?.submittedAt ?? 0),
-                        shortage: Math.max(0, line.shrinkage),
-                        surplus: Math.max(0, -line.shrinkage),
-                      }))}
-                      margin={{ left: -16, right: 8 }}
-                    >
-                      <CartesianGrid vertical={false} />
-                      <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} minTickGap={16} />
-                      <YAxis tickLine={false} axisLine={false} width={40} />
-                      <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-                      <Bar dataKey="shortage" stackId="a" fill="var(--color-shortage)" />
-                      <Bar dataKey="surplus" stackId="a" fill="var(--color-surplus)" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ChartContainer>
+                {selectedProductChart ? (
+                  <ShrinkageChart data={selectedProductChart} className="aspect-auto h-44 w-full" />
                 ) : null}
                 <LineTable
                   lines={selectedProduct.lines.toReversed()}
