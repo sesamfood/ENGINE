@@ -16,7 +16,7 @@ import { useDashboardNow } from "@/lib/dashboard/use-dashboard-now";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useAccess, usePermission } from "@/components/app-shell";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
-import { MonthPicker } from "@/components/date-picker";
+import { MonthPicker } from "@/components/month-picker";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";

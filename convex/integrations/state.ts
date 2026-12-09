@@ -22,31 +22,17 @@ export type IntegrationId = Infer<typeof integrationIdValidator>;
 
 export const integrationIds = ["workfeed", "onlinepos", "economic", "wolt", "gssupply", "abcatering"] as const satisfies readonly IntegrationId[];
 
-export async function getIntegrationState(ctx: QueryCtx | MutationCtx, organizationId: string) {
-  const [workfeed, onlinepos, economic, wolt, gssupply, abcatering] = await Promise.all([
-    isIntegrationEnabled(ctx, organizationId, "workfeed"),
-    isIntegrationEnabled(ctx, organizationId, "onlinepos"),
-    isIntegrationEnabled(ctx, organizationId, "economic"),
-    isIntegrationEnabled(ctx, organizationId, "wolt"),
-    isIntegrationEnabled(ctx, organizationId, "gssupply"),
-    isIntegrationEnabled(ctx, organizationId, "abcatering"),
-  ]);
-  return { workfeed, onlinepos, economic, wolt, gssupply, abcatering };
-}
+export type IntegrationEntitlements = {
+  status: "active" | "suspended";
+  fullAccess?: boolean;
+  integrations: readonly IntegrationId[];
+} | null;
 
-export async function isIntegrationEnabled(
+function legacyIntegrationEnabled(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
   integration: IntegrationId,
-): Promise<boolean> {
-  const entitlements = await getEntitlements(ctx, organizationId);
-  if (!isIntegrationEntitled(entitlements, integration)) return false;
-  const installation = await ctx.db.query("integrationSettings")
-    .withIndex("by_organizationId_and_integration", (q) =>
-      q.eq("organizationId", organizationId).eq("integration", integration))
-    .unique();
-  if (installation) return installation.enabled;
-
+): Promise<boolean> | boolean {
   switch (integration) {
     case "workfeed": return legacyWorkfeedEnabled(ctx, organizationId);
     case "onlinepos": return legacyOnlinePosEnabled(ctx, organizationId);
@@ -57,17 +43,100 @@ export async function isIntegrationEnabled(
   }
 }
 
+export async function getIntegrationState(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  preloadedEntitlements?: IntegrationEntitlements,
+) {
+  if (
+    preloadedEntitlements !== undefined &&
+    !integrationIds.some((integration) =>
+      isIntegrationEntitled(preloadedEntitlements, integration),
+    )
+  ) {
+    return {
+      workfeed: false,
+      onlinepos: false,
+      economic: false,
+      wolt: false,
+      gssupply: false,
+      abcatering: false,
+    };
+  }
+
+  const [entitlements, installations] = await Promise.all([
+    preloadedEntitlements !== undefined
+      ? Promise.resolve(preloadedEntitlements)
+      : getEntitlements(ctx, organizationId),
+    ctx.db
+      .query("integrationSettings")
+      .withIndex("by_organizationId_and_integration", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(integrationIds.length),
+  ]);
+
+  const installed = new Map(
+    installations.map((row) => [row.integration, row.enabled]),
+  );
+
+  const resolve = async (integration: IntegrationId): Promise<boolean> => {
+    if (!isIntegrationEntitled(entitlements, integration)) return false;
+    const configured = installed.get(integration);
+    if (configured !== undefined) return configured;
+    return await legacyIntegrationEnabled(ctx, organizationId, integration);
+  };
+
+  const [workfeed, onlinepos, economic, wolt, gssupply, abcatering] =
+    await Promise.all([
+      resolve("workfeed"),
+      resolve("onlinepos"),
+      resolve("economic"),
+      resolve("wolt"),
+      resolve("gssupply"),
+      resolve("abcatering"),
+    ]);
+  return { workfeed, onlinepos, economic, wolt, gssupply, abcatering };
+}
+
+export async function isIntegrationEnabled(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  integration: IntegrationId,
+  preloadedEntitlements?: IntegrationEntitlements,
+): Promise<boolean> {
+  const entitlements =
+    preloadedEntitlements !== undefined
+      ? preloadedEntitlements
+      : await getEntitlements(ctx, organizationId);
+  if (!isIntegrationEntitled(entitlements, integration)) return false;
+  const installation = await ctx.db.query("integrationSettings")
+    .withIndex("by_organizationId_and_integration", (q) =>
+      q.eq("organizationId", organizationId).eq("integration", integration))
+    .unique();
+  if (installation) return installation.enabled;
+
+  return await legacyIntegrationEnabled(ctx, organizationId, integration);
+}
+
 // Suspended organizations read as having every integration off, which stops jobs and callbacks.
 export function isIntegrationEntitled(
-  entitlements: { status: "active" | "suspended"; fullAccess?: boolean; integrations: readonly IntegrationId[] } | null,
+  entitlements: IntegrationEntitlements,
   integration: IntegrationId,
 ) {
   return !entitlements || (entitlements.status === "active" && (entitlements.fullAccess === true || entitlements.integrations.includes(integration)));
 }
 
+export function unavailableIntegrationsForEntitlements(
+  entitlements: IntegrationEntitlements,
+): IntegrationId[] {
+  return integrationIds.filter(
+    (integration) => !isIntegrationEntitled(entitlements, integration),
+  );
+}
+
 export async function getUnavailableIntegrations(ctx: QueryCtx | MutationCtx, organizationId: string) {
-  const entitlements = await getEntitlements(ctx, organizationId);
-  return integrationIds.filter((integration) => !isIntegrationEntitled(entitlements, integration));
+  return unavailableIntegrationsForEntitlements(await getEntitlements(ctx, organizationId));
 }
 
 export async function writeInstallationState(ctx: MutationCtx, organizationId: string, integration: IntegrationId, enabled: boolean, updatedAt: number) {

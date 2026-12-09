@@ -10,7 +10,14 @@ import {
 import { MAX_COUNT_AREAS } from "./lib/countAreas";
 
 const CLIENT_USER_ID = "counter";
-const HEARTBEAT_INTERVAL_MS = 10_000;
+export const HEARTBEAT_INTERVAL_MS = 45_000;
+// Keep accepting the legacy 10s interval while clients (e.g. count-sheet.tsx or
+// open browser tabs during rollout) transition to HEARTBEAT_INTERVAL_MS.
+const LEGACY_HEARTBEAT_INTERVAL_MS = 10_000;
+const ALLOWED_HEARTBEAT_INTERVALS_MS = new Set([
+  HEARTBEAT_INTERVAL_MS,
+  LEGACY_HEARTBEAT_INTERVAL_MS,
+]);
 
 const countAreaPresence = new Presence<Id<"countAreas">, string>(
   components.presence,
@@ -44,7 +51,7 @@ export const heartbeat = mutation({
     const auth = await requireCounter(ctx, "count.register");
     if (
       args.userId !== CLIENT_USER_ID ||
-      args.interval !== HEARTBEAT_INTERVAL_MS ||
+      !ALLOWED_HEARTBEAT_INTERVALS_MS.has(args.interval) ||
       !args.sessionId ||
       args.sessionId.length > 500
     ) {

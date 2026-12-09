@@ -27,9 +27,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import { authClient } from "@/lib/auth-client";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 
 type Connection = NonNullable<FunctionReturnType<typeof api.economic.getSettings>["connection"]>;
 type Journal = FunctionReturnType<typeof api.economic.listJournals>[number];
@@ -233,10 +233,10 @@ function ConnectedSettings({ organizationId, connection }: { organizationId: str
 }
 
 export function EconomicIntegration() {
-  const { data: session, isPending } = authClient.useSession();
+  const userId = useShellBoot()?.data?.userId;
   const organizationId = useActiveOrganization().data?.id;
-  if (isPending || !organizationId) return <Skeleton className="h-72 w-full max-w-6xl" />;
-  return <OrganizationIntegration key={`${organizationId}:${session?.user.id}`} organizationId={organizationId} />;
+  if (!organizationId) return <Skeleton className="h-72 w-full max-w-6xl" />;
+  return <OrganizationIntegration key={`${organizationId}:${userId}`} organizationId={organizationId} />;
 }
 
 function OrganizationIntegration({ organizationId }: { organizationId: string }) {

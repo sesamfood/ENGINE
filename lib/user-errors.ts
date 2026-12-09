@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import posthog from "posthog-js";
+import { captureException } from "@/lib/analytics";
 
 const defaultFallback = "Handlingen kunne ikke gennemføres. Prøv igen.";
 
@@ -127,7 +127,7 @@ export function getUserErrorMessage(
   const message = userErrorMessage(error);
   if (message) return message;
   // The generic fallback means nothing explained the error, so support needs it.
-  posthog.captureException(error, { user_message: fallback });
+  captureException(error, { user_message: fallback });
   return fallback;
 }
 

@@ -53,14 +53,25 @@ async function getStoredEntitlements(
     .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
     .unique();
   if (!row) return null;
-  const plan = row.planId ? await ctx.db.get("plans", row.planId) : null;
-  if (!plan) return { ...row, features: storedFeatures(row.features), planName: null };
-  const addOns = await Promise.all(
-    (row.addOnIds ?? [])
-      .filter((id) => plan.addOnIds?.includes(id))
-      .map((id) => ctx.db.get("addOns", id)),
-  );
-  const sources = [plan, ...addOns.filter((addOn) => addOn !== null)];
+  if (!row.planId) {
+    return { ...row, features: storedFeatures(row.features), planName: null };
+  }
+  const addOnIds = [...new Set(row.addOnIds ?? [])];
+  const [plan, ...addOns] = await Promise.all([
+    ctx.db.get("plans", row.planId),
+    ...addOnIds.map((id) => ctx.db.get("addOns", id)),
+  ]);
+  if (!plan) {
+    return { ...row, features: storedFeatures(row.features), planName: null };
+  }
+  const allowedAddOnIds = new Set(plan.addOnIds ?? []);
+  const sources = [
+    plan,
+    ...addOns.filter(
+      (addOn): addOn is NonNullable<typeof addOn> =>
+        addOn !== null && allowedAddOnIds.has(addOn._id),
+    ),
+  ];
   return {
     ...row,
     features: storedFeatures(sources.flatMap((source) => source.features)),
@@ -102,16 +113,26 @@ export async function getOrganizationDisabledFeatures(
   return storedFeatures(settings?.disabledFeatures ?? []);
 }
 
+export function combineDisabledFeatures(
+  organizationDisabled: readonly FeatureId[],
+  entitlements: { features: readonly FeatureId[] } | null,
+): FeatureId[] {
+  return [...new Set([...organizationDisabled, ...nonEntitledFeatures(entitlements)])];
+}
+
 // Effective availability: entitled by the platform and not switched off by the organization.
 export async function getDisabledFeatures(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
+  preloadedEntitlements?: { features: readonly FeatureId[] } | null,
 ): Promise<FeatureId[]> {
   const [disabled, entitlements] = await Promise.all([
     getOrganizationDisabledFeatures(ctx, organizationId),
-    getEntitlements(ctx, organizationId),
+    preloadedEntitlements !== undefined
+      ? Promise.resolve(preloadedEntitlements)
+      : getEntitlements(ctx, organizationId),
   ]);
-  return [...new Set([...disabled, ...nonEntitledFeatures(entitlements)])];
+  return combineDisabledFeatures(disabled, entitlements);
 }
 
 // Every permission must name its feature, so new permissions force a decision here.

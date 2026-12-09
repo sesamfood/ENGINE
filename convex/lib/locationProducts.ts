@@ -65,14 +65,19 @@ export async function getLocationProductAccess(
   organizationId: string,
   locationId: Id<"locations">,
 ): Promise<LocationProductAccess> {
-  const selectedIds = await selectedProductIds(ctx, organizationId, locationId);
+  const [selectedIds, unusedRows] = await Promise.all([
+    selectedProductIds(ctx, organizationId, locationId),
+    ctx.db
+      .query("locationUnusedProducts")
+      .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
+        q.eq("organizationId", organizationId).eq("locationId", locationId),
+      )
+      .take(MAX_PRODUCTS + 1),
+  ]);
   if (selectedIds.length === 0) {
-    const unusedRows = await listRows(
-      ctx,
-      "locationUnusedProducts",
-      organizationId,
-      locationId,
-    );
+    if (unusedRows.length > MAX_PRODUCTS) {
+      throw new ConvexError("Lokationen har for mange valgte produkter");
+    }
     return {
       kind: "all",
       unusedProductIds: new Set(unusedRows.map((row) => row.productId)),
@@ -81,27 +86,34 @@ export async function getLocationProductAccess(
 
   const selected = new Set(selectedIds);
   const effective = new Set(selectedIds);
-  const queue = [...selectedIds];
+  let frontier: Id<"products">[] = [...selected];
 
-  for (let index = 0; index < queue.length; index += 1) {
-    const productId = queue[index];
-    const ingredients = await ctx.db
-      .query("productIngredients")
-      .withIndex("by_organizationId_and_productId", (q) =>
-        q.eq("organizationId", organizationId).eq("productId", productId),
-      )
-      .take(MAX_INGREDIENTS_PER_PRODUCT + 1);
-    if (ingredients.length > MAX_INGREDIENTS_PER_PRODUCT) {
-      throw new ConvexError("Produktet har for mange ingredienser");
-    }
-    for (const ingredient of ingredients) {
-      if (effective.has(ingredient.ingredientProductId)) continue;
-      effective.add(ingredient.ingredientProductId);
-      queue.push(ingredient.ingredientProductId);
-      if (effective.size > MAX_PRODUCTS) {
-        throw new ConvexError("Lokationens produktliste er for stor");
+  while (frontier.length > 0) {
+    const ingredientBatches = await Promise.all(
+      frontier.map((productId) =>
+        ctx.db
+          .query("productIngredients")
+          .withIndex("by_organizationId_and_productId", (q) =>
+            q.eq("organizationId", organizationId).eq("productId", productId),
+          )
+          .take(MAX_INGREDIENTS_PER_PRODUCT + 1),
+      ),
+    );
+    const nextFrontier: Id<"products">[] = [];
+    for (const ingredients of ingredientBatches) {
+      if (ingredients.length > MAX_INGREDIENTS_PER_PRODUCT) {
+        throw new ConvexError("Produktet har for mange ingredienser");
+      }
+      for (const ingredient of ingredients) {
+        if (effective.has(ingredient.ingredientProductId)) continue;
+        effective.add(ingredient.ingredientProductId);
+        nextFrontier.push(ingredient.ingredientProductId);
+        if (effective.size > MAX_PRODUCTS) {
+          throw new ConvexError("Lokationens produktliste er for stor");
+        }
       }
     }
+    frontier = nextFrontier;
   }
 
   return {
@@ -117,9 +129,9 @@ export async function requireLocationProduct(
   locationId: Id<"locations">,
   productId: Id<"products">,
 ) {
-  const selectedIds = await selectedProductIds(ctx, organizationId, locationId);
-  if (selectedIds.length === 0) {
-    const unused = await ctx.db
+  const [selectedIds, unused] = await Promise.all([
+    selectedProductIds(ctx, organizationId, locationId),
+    ctx.db
       .query("locationUnusedProducts")
       .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
         q
@@ -127,7 +139,9 @@ export async function requireLocationProduct(
           .eq("locationId", locationId)
           .eq("productId", productId),
       )
-      .first();
+      .first(),
+  ]);
+  if (selectedIds.length === 0) {
     if (unused) {
       throw new ConvexError("Produktet bruges ikke på den valgte lokation");
     }
@@ -137,29 +151,36 @@ export async function requireLocationProduct(
   if (selected.has(productId)) return;
 
   const visited = new Set<Id<"products">>([productId]);
-  const queue = [productId];
-  for (let index = 0; index < queue.length; index += 1) {
-    const ingredientProductId = queue[index];
-    const references = await ctx.db
-      .query("productIngredients")
-      .withIndex("by_organizationId_and_ingredientProductId", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("ingredientProductId", ingredientProductId),
-      )
-      .take(MAX_PRODUCTS + 1);
-    if (references.length > MAX_PRODUCTS) {
-      throw new ConvexError("Produktet bruges i for mange opskrifter");
-    }
-    for (const reference of references) {
-      if (selected.has(reference.productId)) return;
-      if (visited.has(reference.productId)) continue;
-      visited.add(reference.productId);
-      queue.push(reference.productId);
-      if (visited.size > MAX_PRODUCTS) {
-        throw new ConvexError("Produktets opskriftsgraf er for stor");
+  let frontier: Id<"products">[] = [productId];
+  while (frontier.length > 0) {
+    const referenceBatches = await Promise.all(
+      frontier.map((ingredientProductId) =>
+        ctx.db
+          .query("productIngredients")
+          .withIndex("by_organizationId_and_ingredientProductId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("ingredientProductId", ingredientProductId),
+          )
+          .take(MAX_PRODUCTS + 1),
+      ),
+    );
+    const nextFrontier: Id<"products">[] = [];
+    for (const references of referenceBatches) {
+      if (references.length > MAX_PRODUCTS) {
+        throw new ConvexError("Produktet bruges i for mange opskrifter");
+      }
+      for (const reference of references) {
+        if (selected.has(reference.productId)) return;
+        if (visited.has(reference.productId)) continue;
+        visited.add(reference.productId);
+        nextFrontier.push(reference.productId);
+        if (visited.size > MAX_PRODUCTS) {
+          throw new ConvexError("Produktets opskriftsgraf er for stor");
+        }
       }
     }
+    frontier = nextFrontier;
   }
   throw new ConvexError("Produktet bruges ikke på den valgte lokation");
 }

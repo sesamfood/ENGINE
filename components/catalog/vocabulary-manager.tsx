@@ -16,13 +16,11 @@ import {
   ShapesIcon,
   Trash2Icon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useState, type ReactNode } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { toast } from "sonner";
 import { useDelayedLoading } from "@/components/catalog/use-delayed-loading";
-import { LocationOpeningHours } from "@/components/organization/location-opening-hours";
-import { LocationDetails } from "@/components/organization/location-details";
-import { LocationCountSetup } from "@/components/organization/location-count-setup";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,6 +80,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+const LocationOpeningHours = dynamic(() =>
+  import("@/components/organization/location-opening-hours").then(
+    (module) => module.LocationOpeningHours,
+  ),
+);
+const LocationDetails = dynamic(() =>
+  import("@/components/organization/location-details").then(
+    (module) => module.LocationDetails,
+  ),
+);
+const LocationCountSetup = dynamic(() =>
+  import("@/components/organization/location-count-setup").then(
+    (module) => module.LocationCountSetup,
+  ),
+);
 
 type VocabularyKind = "unit" | "location";
 type VocabularyItem = {

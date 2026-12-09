@@ -85,7 +85,17 @@ export function moveDashboardWidget(
     cells(next, widget.size).forEach((cell) => occupied.add(cell));
   }
 
-  return widgets.map((widget) => ({ ...widget, position: positions.get(widget.key)! }));
+  return widgets.map((widget) => {
+    const nextPosition = positions.get(widget.key)!;
+    if (
+      widget.position &&
+      widget.position.column === nextPosition.column &&
+      widget.position.row === nextPosition.row
+    ) {
+      return widget;
+    }
+    return { ...widget, position: nextPosition };
+  });
 }
 
 export function layoutDashboardWidgets(widgets: WidgetInstance[], pinnedKey?: string) {
@@ -105,7 +115,17 @@ export function layoutDashboardWidgets(widgets: WidgetInstance[], pinnedKey?: st
     cells(position!, widget.size).forEach((cell) => occupied.add(cell));
   }
 
-  return widgets.map((widget) => ({ ...widget, position: positions.get(widget.key)! }));
+  return widgets.map((widget) => {
+    const nextPosition = positions.get(widget.key)!;
+    if (
+      widget.position &&
+      widget.position.column === nextPosition.column &&
+      widget.position.row === nextPosition.row
+    ) {
+      return widget;
+    }
+    return { ...widget, position: nextPosition };
+  });
 }
 
 export function dashboardRowCount(widgets: WidgetInstance[]) {

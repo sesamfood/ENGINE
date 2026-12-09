@@ -11,7 +11,7 @@ function decode(value: string) {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
-async function organizationCredentialKey(ctx: QueryCtx, organizationId: string) {
+export async function organizationCredentialKey(ctx: QueryCtx, organizationId: string) {
   return (await ctx.db.query("integrationSecrets")
     .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
     .unique())?.key ?? null;

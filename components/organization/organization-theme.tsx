@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 import { api } from "@/convex/_generated/api";
 import { getOrganizationThemeCssVariables } from "@/convex/lib/organizationTheme";
 import { useActiveOrganization } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 
 const STORED_THEME_KEY = "engine.organization-theme";
 
@@ -48,26 +49,36 @@ export function StoredOrganizationTheme({ children }: { children: ReactNode }) {
 }
 
 export function OrganizationTheme({ children }: { children: ReactNode }) {
+  const boot = useShellBoot();
   const organization = useActiveOrganization();
   const { isAuthenticated } = useConvexAuth();
-  const branding = useQuery(
+  const standaloneBranding = useQuery(
     api.organization.getBranding,
-    organization.data && isAuthenticated ? {} : "skip",
+    !boot && organization.data && isAuthenticated ? {} : "skip",
   );
+  // Without an organization this stays undefined and keeps the stored theme.
+  const branding = boot ? boot.data?.organization?.branding : standaloneBranding;
 
   useEffect(() => {
-    if (branding === undefined) return;
-    if (!branding?.theme) {
+    const root = document.documentElement;
+    let variables: Record<string, string> | null = null;
+
+    if (branding === undefined) {
+      // Pre-apply the cached theme while branding loads to avoid a default-theme flash.
+      variables = readStoredVariables();
+    } else if (branding.theme) {
+      variables = getOrganizationThemeCssVariables(branding.theme);
+      try {
+        window.localStorage.setItem(STORED_THEME_KEY, JSON.stringify(variables));
+      } catch {}
+    } else {
       try {
         window.localStorage.removeItem(STORED_THEME_KEY);
       } catch {}
       return;
     }
-    const root = document.documentElement;
-    const variables = getOrganizationThemeCssVariables(branding.theme);
-    try {
-      window.localStorage.setItem(STORED_THEME_KEY, JSON.stringify(variables));
-    } catch {}
+
+    if (!variables) return;
     const previous = new Map<string, string>();
     for (const [name, value] of Object.entries(variables)) {
       previous.set(name, root.style.getPropertyValue(name));

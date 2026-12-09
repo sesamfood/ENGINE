@@ -1,5 +1,14 @@
 import { ConvexError } from "convex/values";
-import { ZodError } from "zod";
+import type { ZodError } from "zod";
+
+function isZodError(error: unknown): error is ZodError {
+  return (
+    error instanceof Error &&
+    error.name === "ZodError" &&
+    "issues" in error &&
+    Array.isArray(error.issues)
+  );
+}
 
 export type ProblemFieldError = {
   pointer: string;
@@ -160,7 +169,7 @@ function structuredConvexError(error: unknown) {
 
 export function normalizeProblem(error: unknown): ProblemOptions {
   if (error instanceof ApiProblem) return error.options;
-  if (error instanceof ZodError) {
+  if (isZodError(error)) {
     return {
       status: 422,
       code: "validation_error",

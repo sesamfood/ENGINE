@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ComparisonPeriod, DashboardRange, MetricResult, SalesSource, WidgetInstance, WidgetRangePreset, WidgetSize, WidgetTarget, VisualizationId } from "@/lib/dashboard/types";
@@ -12,7 +13,7 @@ import { comparisonPeriodText, formatMetricValue, previousTotal } from "./visual
 import { LiveMetricContent } from "./live-metric-content";
 import type { LiveMetricState } from "./use-live-metrics";
 
-export function DashboardWidget({
+export const DashboardWidget = memo(function DashboardWidget({
   widget,
   result,
   live,
@@ -116,4 +117,4 @@ export function DashboardWidget({
       )}
     </WidgetCard>
   );
-}
+});

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
-import { cookies } from "next/headers";
+import { getSessionCookie } from "better-auth/cookies";
+import { cookies, headers } from "next/headers";
 import { AppRouteShell } from "@/components/app-route-shell";
 import { ConvexClientProvider } from "@/components/convex-client-provider";
 import { PwaRegistration } from "@/components/pwa-registration";
@@ -17,6 +18,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -48,7 +50,9 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [initialToken, cookieStore] = await Promise.all([getToken(), cookies()]);
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  // Signed-out requests have no session to exchange, so skip the token round trip.
+  const initialToken = getSessionCookie(headerStore) ? await getToken() : null;
   const defaultSidebarOpen =
     cookieStore.get("sidebar_state")?.value !== "false";
 

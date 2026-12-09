@@ -197,6 +197,7 @@ export const onlineposTables = {
     stockRevision: v.optional(v.number()),
     stockChangedFrom: v.optional(v.number()),
     stockFullSyncRevision: v.optional(v.number()),
+    stockRemovedRevision: v.optional(v.number()),
     // Set before destroying a day during reconcile; cleared only on success.
     // Dispatcher retries this dayStart until the rebuild completes.
     pendingReconcileDayStart: v.optional(v.number()),

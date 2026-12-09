@@ -9,6 +9,7 @@ import {
   woltWioRedirectUris,
 } from "./lib/crypto";
 import { parseWoltWebhook, parseWoltWioPayload } from "./lib/api";
+import { loadWoltCredentialsAndKey } from "./credentials";
 
 const WEBHOOK_MAX_BYTES = 64 * 1_024;
 const ONBOARDING_MAX_BYTES = 16 * 1_024;
@@ -49,9 +50,7 @@ export const webhook = httpAction(async (ctx, request) => {
       venueId: envelope.venueId,
     });
     if (!organizationId) return response(401, "Unknown venue");
-    const credentials = await ctx.runMutation(internal.woltCredentials.getForOrganization, {
-      organizationId,
-    });
+    const credentials = (await loadWoltCredentialsAndKey(ctx, organizationId))?.credentials;
     if (!credentials) return response(503, "Webhook is not configured");
     const verified = await verifyWoltSignature(
       body,
@@ -118,10 +117,9 @@ export const wioOnboarding = httpAction(async (ctx, request) => {
       partnerVenueId: payload.partnerVenueId,
     });
     if (!organizationId) return response(401, "Unknown partner venue");
-    const credentials = await ctx.runMutation(internal.woltCredentials.getForOrganization, {
-      organizationId,
-    });
-    if (!credentials?.wioApiKey) return response(503, "Onboarding is not configured");
+    const loaded = await loadWoltCredentialsAndKey(ctx, organizationId);
+    const credentials = loaded?.credentials;
+    if (!loaded || !credentials?.wioApiKey) return response(503, "Onboarding is not configured");
     const suppliedKey = request.headers.get("x-api-key") ?? "";
     if (!equalWoltSecrets(credentials.wioApiKey, suppliedKey)) {
       return response(401, "Invalid API key");
@@ -129,7 +127,7 @@ export const wioOnboarding = httpAction(async (ctx, request) => {
     if (!woltWioRedirectUris(credentials.wioRedirectUris).has(payload.redirectUri)) {
       return response(400, "Invalid redirect URL");
     }
-    const key = await ctx.runMutation(internal.integrations.credentials.ensureKey, { organizationId });
+    const { key } = loaded;
     await ctx.runMutation(internal.woltSync.acceptWioOnboarding, {
       organizationId,
       partnerVenueId: payload.partnerVenueId,

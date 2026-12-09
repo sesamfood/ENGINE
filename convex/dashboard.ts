@@ -632,28 +632,41 @@ export async function availableWidgets(
   integrations: IntegrationState,
 ) {
   const disabledFeatures = [...auth.disabledFeatures];
-  const availability = await Promise.all(
-    widgets.map(async (widget) => {
-      if (widget.metric.kind === "builtin") {
-        const salesSource = resolveBuiltinSalesSource(
-          widget.metric.id,
-          widget.options?.salesSource,
-        );
-        return {
-          widget,
-          permitted: canViewBuiltinMetric(auth, widget.metric.id, salesSource),
-          enabled: widgetAvailable(widget, integrations, disabledFeatures),
-        };
-      }
-      const metric = await ctx.db.get("customMetrics", widget.metric.id);
-      const ownedMetric = metric?.organizationId === auth.organizationId ? metric : null;
+  const uniqueCustomIds = [
+    ...new Set(
+      widgets.flatMap((widget) =>
+        widget.metric.kind === "custom" ? [widget.metric.id] : [],
+      ),
+    ),
+  ];
+  const customDocs = uniqueCustomIds.length
+    ? await Promise.all(
+        uniqueCustomIds.map((id) => ctx.db.get("customMetrics", id)),
+      )
+    : [];
+  const customById = new Map(
+    uniqueCustomIds.map((id, index) => [id, customDocs[index]] as const),
+  );
+  const availability = widgets.map((widget) => {
+    if (widget.metric.kind === "builtin") {
+      const salesSource = resolveBuiltinSalesSource(
+        widget.metric.id,
+        widget.options?.salesSource,
+      );
       return {
         widget,
-        permitted: Boolean(ownedMetric && customMetricAllowed(auth, ownedMetric.spec)),
-        enabled: !ownedMetric || customMetricAvailable(ownedMetric.spec, integrations, disabledFeatures),
+        permitted: canViewBuiltinMetric(auth, widget.metric.id, salesSource),
+        enabled: widgetAvailable(widget, integrations, disabledFeatures),
       };
-    }),
-  );
+    }
+    const metric = customById.get(widget.metric.id);
+    const ownedMetric = metric?.organizationId === auth.organizationId ? metric : null;
+    return {
+      widget,
+      permitted: Boolean(ownedMetric && customMetricAllowed(auth, ownedMetric.spec)),
+      enabled: !ownedMetric || customMetricAvailable(ownedMetric.spec, integrations, disabledFeatures),
+    };
+  });
   return {
     widgets: availability.flatMap(({ widget, permitted, enabled }) => permitted && enabled ? [widget] : []),
     hiddenWidgets: availability.flatMap(({ widget, enabled }) => enabled ? [] : [widget]),
@@ -919,20 +932,24 @@ export const list = query({
   returns: dashboardListValidator,
   handler: async (ctx) => {
     const auth = await requireDashboardViewer(ctx);
-    const integrations = await getIntegrationState(ctx, auth.organizationId);
-    const dashboards = await organizationDashboards(ctx, auth.organizationId);
+    const [integrations, dashboards, kioskIds] = await Promise.all([
+      getIntegrationState(ctx, auth.organizationId),
+      organizationDashboards(ctx, auth.organizationId),
+      kioskDashboardIds(ctx, auth),
+    ]);
+    const allowedDashboards = dashboards.filter(
+      (dashboard) =>
+        roleAllowsDashboard(dashboard, auth.role) &&
+        (!kioskIds || kioskIds.has(dashboard._id)),
+    );
     const withWidgets = await Promise.all(
-      dashboards.map(async (dashboard) => ({
+      allowedDashboards.map(async (dashboard) => ({
         dashboard,
-        ...await availableWidgets(ctx, auth, dashboard.widgets, integrations),
+        ...(await availableWidgets(ctx, auth, dashboard.widgets, integrations)),
       })),
     );
-    const kioskIds = await kioskDashboardIds(ctx, auth);
     const accessible = withWidgets.filter(
-      ({ dashboard, hasAccessibleWidgets }) =>
-        roleAllowsDashboard(dashboard, auth.role) &&
-        hasAccessibleWidgets &&
-        (!kioskIds || kioskIds.has(dashboard._id)),
+      ({ hasAccessibleWidgets }) => hasAccessibleWidgets,
     );
     const singleLocationId = auth.kioskLocationId
       ? auth.kioskLocationId
@@ -941,7 +958,11 @@ export const list = query({
         : null;
     return {
       dashboards: accessible.map(({ dashboard, widgets }) =>
-        dashboardResult({ ...dashboard, widgets }),
+        dashboardResult({
+          ...dashboard,
+          widgets,
+          defaultScope: scopedDefault(dashboard.defaultScope, auth.locationScope),
+        }),
       ),
       role: auth.role,
       singleLocationId,
@@ -954,13 +975,11 @@ export const get = query({
   returns: dashboardValidator,
   handler: async (ctx, args) => {
     const auth = await requireDashboardViewer(ctx);
-    const integrations = await getIntegrationState(ctx, auth.organizationId);
-    const dashboard = await requireOrganizationDashboard(
-      ctx,
-      auth.organizationId,
-      args.dashboardId,
-    );
-    const kioskIds = await kioskDashboardIds(ctx, auth);
+    const [integrations, dashboard, kioskIds] = await Promise.all([
+      getIntegrationState(ctx, auth.organizationId),
+      requireOrganizationDashboard(ctx, auth.organizationId, args.dashboardId),
+      kioskDashboardIds(ctx, auth),
+    ]);
     if (
       !roleAllowsDashboard(dashboard, auth.role) ||
       (kioskIds && !kioskIds.has(dashboard._id))
@@ -1482,7 +1501,6 @@ export const getMetrics = query({
     const auth = await requireDashboardViewer(ctx);
     const human = requireHumanPrincipal(auth);
     const { organizationId } = auth;
-    const integrations = await getIntegrationState(ctx, organizationId);
     if (
       args.widgets.length > MAX_METRIC_BATCH ||
       new Set(args.widgets.map((widget) => widget.key)).size !==
@@ -1490,6 +1508,26 @@ export const getMetrics = query({
     ) {
       throw new ConvexError("Widgetgruppen er ugyldig");
     }
+    const uniqueCustomMetricIds = [
+      ...new Set(
+        args.widgets.flatMap((widget) =>
+          widget.metric.kind === "custom" ? [widget.metric.id] : [],
+        ),
+      ),
+    ];
+    const [integrations, fetchedCustomMetrics] = await Promise.all([
+      getIntegrationState(ctx, organizationId),
+      uniqueCustomMetricIds.length
+        ? Promise.all(
+            uniqueCustomMetricIds.map((id) => ctx.db.get("customMetrics", id)),
+          )
+        : [],
+    ]);
+    const fetchedCustomById = new Map(
+      uniqueCustomMetricIds.map(
+        (id, index) => [id, fetchedCustomMetrics[index]] as const,
+      ),
+    );
     const customMetrics = new Map<Id<"customMetrics">, Doc<"customMetrics">>();
     // Widgets for switched-off features load as empty so the rest of the dashboard still renders.
     const disabledFeatures = [...auth.disabledFeatures];
@@ -1519,7 +1557,7 @@ export const getMetrics = query({
       if (widget.salesSource !== undefined) {
         throw new ConvexError("Salgskilden kan kun bruges på salgsmålinger");
       }
-      const metric = await ctx.db.get("customMetrics", widget.metric.id);
+      const metric = fetchedCustomById.get(widget.metric.id);
       if (
         !metric ||
         metric.organizationId !== organizationId ||
@@ -1586,9 +1624,8 @@ export const getMetrics = query({
           throw new ConvexError("Widgetgruppen er ugyldig");
         }
       }
-      const results = [];
-      for (const { widget, spec } of customBatch) {
-        results.push({
+      const results = await Promise.all(
+        customBatch.map(async ({ widget, spec }) => ({
           key: widget.key,
           result: markScopeTruncated(
             await computeWithComparison(
@@ -1598,8 +1635,8 @@ export const getMetrics = query({
             ),
             params.scopeTruncated,
           ),
-        });
-      }
+        })),
+      );
       return [...results, ...blockedResults];
     }
     const computed = await Promise.all(
@@ -1870,13 +1907,24 @@ export const listShares = query({
     const filtered = args.dashboardId
       ? shares.filter((share) => share.dashboardId === args.dashboardId)
       : shares;
+    const uniqueDashboardIds = [
+      ...new Set(filtered.map((share) => share.dashboardId)),
+    ];
     const dashboards = await Promise.all(
-      filtered.map((share) => ctx.db.get("dashboards", share.dashboardId)),
+      uniqueDashboardIds.map((dashboardId) =>
+        ctx.db.get("dashboards", dashboardId),
+      ),
     );
-    return filtered.map((share, index) => ({
+    const dashboardNameById = new Map(
+      uniqueDashboardIds.map(
+        (dashboardId, index) => [dashboardId, dashboards[index]?.name] as const,
+      ),
+    );
+    return filtered.map((share) => ({
       id: share._id,
       dashboardId: share.dashboardId,
-      dashboardName: dashboards[index]?.name ?? "Slettet dashboard",
+      dashboardName:
+        dashboardNameById.get(share.dashboardId) ?? "Slettet dashboard",
       name: share.name,
       token: share.token,
       expiresAt: share.expiresAt,

@@ -120,14 +120,6 @@
   --spacing-safe-inset: max(0.75rem, env(safe-area-inset-bottom));
 }
 
-@utility no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-
 @utility scroll-fade-x {
   &[data-scroll-right="true"] {
     mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);

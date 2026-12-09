@@ -109,10 +109,12 @@ export function AddWidgetDialog({
   onOpenChange?: (open: boolean) => void;
   showTrigger?: boolean;
 }) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
   const integrations = useIntegrations();
   const onlinePaymentTypes = useQuery(
     api.dashboard.listOnlinePaymentTypes,
-    integrations?.onlinepos ? {} : "skip",
+    open && integrations?.onlinepos ? {} : "skip",
   );
   const sources = salesSourceOptions(integrations, onlinePaymentTypes);
   const access = useAccess();
@@ -127,8 +129,6 @@ export function AddWidgetDialog({
     label: category,
     metrics: available.filter((metric) => metric.category === category),
   }));
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
   const previousOpen = useRef(open);
   const skipNextControlledOpenReset = useRef(false);
   const allCustomMetrics = useQuery(

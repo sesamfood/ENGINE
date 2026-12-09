@@ -20,6 +20,7 @@ export async function invalidateLocationForecast(
   await ctx.db.patch("locationForecasts", forecast._id, {
     revision: forecast.revision + 1,
     snapshot: undefined,
+    snapshotHistorySignature: undefined,
     updatedAt: undefined,
     runStartedAt: undefined,
   });

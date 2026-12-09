@@ -28,6 +28,17 @@ import { dayStartOf, salesOrderExternalId } from "../../lib/salesRollup";
 import { resolveTimeZone } from "../../lib/timeZone";
 import { reconcileOnlinePosWaste } from "../../waste";
 
+const STOCK_ORDERS_PAGE = 30;
+const STOCK_REMOVED_PAGE = 75;
+// Leave headroom inside Convex's 16k read / 8k write / 16 MiB transaction caps
+// so processPage can still patch onlinePosStockSyncStatus on failure.
+const STOCK_PAGE_LIMITS = {
+  documentsRead: 14_000,
+  documentsWritten: 6_000,
+  bytesRead: 14 * 1024 * 1024,
+  bytesWritten: 14 * 1024 * 1024,
+};
+
 const locationArgs = {
   organizationId: v.string(),
   locationId: v.id("locations"),
@@ -40,6 +51,8 @@ const pageArgs = {
   salesRevision: v.optional(v.number()),
   orderRevisionsVersion: v.optional(v.literal(1)),
   afterRevision: v.optional(v.number()),
+  checkRemoved: v.optional(v.boolean()),
+  unmappedQuantity: v.optional(v.number()),
   mappingRevision: v.optional(v.number()),
   connectedAt: v.optional(v.number()),
   resetUnmapped: v.optional(v.boolean()),
@@ -187,7 +200,12 @@ export async function queueStockSync(
       );
   const timeZone = await resolveTimeZone(ctx, organizationId, locationId);
   const requestedFrom = Math.max(historyStart, stockHistoryStart, since);
-  await ctx.scheduler.runAfter(0, internal.onlinePosStock.runPage, {
+  const checkRemoved =
+    !firstRun &&
+    (reconcileFrom !== undefined ||
+      (sales.stockRemovedRevision ?? 0) > (previous.salesRevision ?? 0));
+  const initialUnmappedQuantity = firstRun ? 0 : previous.unmappedQuantity;
+  await ctx.scheduler.runAfter(0, internal.onlinePosStock.processPage, {
     organizationId,
     locationId,
     token,
@@ -196,6 +214,8 @@ export async function queueStockSync(
     salesRevision,
     orderRevisionsVersion: 1,
     ...(firstRun || recalculation ? {} : { afterRevision: previous.salesRevision }),
+    ...(checkRemoved ? { checkRemoved: true } : {}),
+    unmappedQuantity: initialUnmappedQuantity,
     ...(recalculation ? { recalculationRequestedAt: recalculation.requestedAt } : {}),
     mappingRevision,
     connectedAt: connection.connectedAt,
@@ -535,7 +555,7 @@ export const applyPage = internalMutation({
       return null;
     let done: boolean;
     let cursor: string;
-    let unmappedQuantity = status.unmappedQuantity;
+    let unmappedQuantity = args.unmappedQuantity ?? status.unmappedQuantity;
     if (args.phase === "orders") {
       const orders =
         args.afterRevision === undefined
@@ -556,7 +576,10 @@ export const applyPage = internalMutation({
                   .gt("stockRevision", args.afterRevision)
                   .lte("stockRevision", args.salesRevision),
               );
-      const page = await orders.paginate({ numItems: 5, cursor: args.cursor });
+      const page = await orders.paginate({
+        numItems: STOCK_ORDERS_PAGE,
+        cursor: args.cursor,
+      });
       const resolve = createSalesStockResolver(
         ctx,
         args.organizationId,
@@ -636,7 +659,7 @@ export const applyPage = internalMutation({
             .eq("locationId", args.locationId)
             .gte("dayStart", (args.removedFrom ?? args.from) - 86_400_000),
         )
-        .paginate({ numItems: 10, cursor: args.cursor });
+        .paginate({ numItems: STOCK_REMOVED_PAGE, cursor: args.cursor });
       for (const previous of page.page) {
         if (previous.dayStart < Date.now() - 400 * 86_400_000) continue;
         if (
@@ -676,80 +699,110 @@ export const applyPage = internalMutation({
       cursor = page.continueCursor;
     }
     unmappedQuantity = normalizeStock(unmappedQuantity);
+    const needsRemovedPhase =
+      args.afterRevision === undefined || args.checkRemoved === true;
     const complete =
-      done && (args.phase === "removed" || args.afterRevision !== undefined);
-    const now = Date.now();
-    // Unmapped sales keep the recalculation pending until the mappings are fixed.
-    const recalculation =
-      complete &&
-      unmappedQuantity === 0 &&
-      args.recalculationRequestedAt !== undefined &&
-      status.recalculation?.requestedAt === args.recalculationRequestedAt
-        ? status.recalculation
-        : undefined;
-    await ctx.db.patch(status._id, {
-      unmappedQuantity,
-      updatedAt: now,
-      ...(recalculation ? { recalculation: { ...recalculation, stockDoneAt: now } } : {}),
-      ...(complete
-        ? {
-            state: unmappedQuantity ? ("error" as const) : ("idle" as const),
-            lastError: unmappedQuantity
-              ? `${unmappedQuantity} solgte enheder mangler en produktkobling. Tilføj koblingerne, og synkronisér igen.`
-              : undefined,
-            syncedThroughAt: sales.syncedThroughAt,
-            salesStatusId: sales._id,
-            salesRevision: args.salesRevision,
-            ...(args.orderRevisionsVersion === 1
-              ? { orderRevisionsVersion: args.orderRevisionsVersion }
-              : {}),
-            mappingRevision: args.mappingRevision,
-            connectionId: connection._id,
-            connectedAt: connection.connectedAt,
-            ...(unmappedQuantity
-              ? {}
-              : { lastSuccessAt: now }),
-          }
-        : {}),
-    });
-    if (recalculation)
-      await ctx.scheduler.runAfter(0, internal.countSales.refreshRecalculatedCounts, {
-        organizationId: args.organizationId,
-        locationId: args.locationId,
-        from: recalculation.from,
-        requestedAt: recalculation.requestedAt,
-        cursor: null,
+      done && (args.phase === "removed" || !needsRemovedPhase);
+    if (complete) {
+      const now = Date.now();
+      // Unmapped sales keep the recalculation pending until the mappings are fixed.
+      const recalculation =
+        unmappedQuantity === 0 &&
+        args.recalculationRequestedAt !== undefined &&
+        status.recalculation?.requestedAt === args.recalculationRequestedAt
+          ? status.recalculation
+          : undefined;
+      await ctx.db.patch(status._id, {
+        unmappedQuantity,
+        updatedAt: now,
+        ...(recalculation
+          ? { recalculation: { ...recalculation, stockDoneAt: now } }
+          : {}),
+        state: unmappedQuantity ? ("error" as const) : ("idle" as const),
+        lastError: unmappedQuantity
+          ? `${unmappedQuantity} solgte enheder mangler en produktkobling. Tilføj koblingerne, og synkronisér igen.`
+          : undefined,
+        syncedThroughAt: sales.syncedThroughAt,
+        salesStatusId: sales._id,
+        salesRevision: args.salesRevision,
+        ...(args.orderRevisionsVersion === 1
+          ? { orderRevisionsVersion: args.orderRevisionsVersion }
+          : {}),
+        mappingRevision: args.mappingRevision,
+        connectionId: connection._id,
+        connectedAt: connection.connectedAt,
+        ...(unmappedQuantity ? {} : { lastSuccessAt: now }),
       });
-    if (complete && sales.stockChangedFrom !== undefined) {
-      await ctx.db.patch(sales._id, { stockChangedFrom: undefined });
+      if (recalculation)
+        await ctx.scheduler.runAfter(
+          0,
+          internal.countSales.refreshRecalculatedCounts,
+          {
+            organizationId: args.organizationId,
+            locationId: args.locationId,
+            from: recalculation.from,
+            requestedAt: recalculation.requestedAt,
+            cursor: null,
+          },
+        );
+      if (sales.stockChangedFrom !== undefined) {
+        await ctx.db.patch(sales._id, { stockChangedFrom: undefined });
+      }
+      return null;
     }
-    if (!complete)
-      await ctx.scheduler.runAfter(0, internal.onlinePosStock.runPage, {
-        ...args,
-        phase: done ? "removed" : args.phase,
-        cursor: done ? null : cursor,
-      });
+    await ctx.scheduler.runAfter(0, internal.onlinePosStock.processPage, {
+      ...args,
+      unmappedQuantity,
+      phase: done ? "removed" : args.phase,
+      cursor: done ? null : cursor,
+    });
     return null;
   },
 });
 
-export const runPage = internalAction({
+export const processPage = internalMutation({
   args: pageArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
     try {
-      await ctx.runMutation(internal.onlinePosStock.applyPage, args);
+      // Subtransaction rolls back partial stock writes if a page fails.
+      await ctx.runMutation(internal.onlinePosStock.applyPage, args, {
+        transactionLimits: STOCK_PAGE_LIMITS,
+      });
     } catch (error) {
-      await ctx.runMutation(internal.onlinePosStock.fail, {
-        organizationId: args.organizationId,
-        locationId: args.locationId,
-        token: args.token,
-        message:
+      const status = await ctx.db
+        .query("onlinePosStockSyncStatus")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q
+            .eq("organizationId", args.organizationId)
+            .eq("locationId", args.locationId),
+        )
+        .unique();
+      if (status?.runToken === args.token) {
+        const message =
           error instanceof ConvexError && typeof error.data === "string"
             ? error.data
-            : "Lagersynkroniseringen mislykkedes. Prøv igen.",
-      });
+            : "Lagersynkroniseringen mislykkedes. Prøv igen.";
+        await ctx.db.patch(status._id, {
+          state: "error",
+          lastError: message.slice(0, 500),
+          ...(args.unmappedQuantity !== undefined
+            ? { unmappedQuantity: args.unmappedQuantity }
+            : {}),
+          updatedAt: Date.now(),
+        });
+      }
     }
+    return null;
+  },
+});
+
+// Kept exported while previously scheduled action jobs drain during deploy.
+export const runPage = internalAction({
+  args: pageArgs,
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await ctx.runMutation(internal.onlinePosStock.processPage, args);
     return null;
   },
 });
