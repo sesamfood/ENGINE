@@ -31,6 +31,8 @@ Vercel build entrypoint that deploys Convex and builds Next.js.
 - In Preview builds with CONVEX_ACCESS_TOKEN and CONVEX_PROJECT_ID set, targets
   (or creates and seeds) the isolated per-branch Convex dev deployment \`dev/<branch>\`
   so concurrent Vercel preview deployments never collide on a shared dev deployment.
+- Preview builds of the \`dev\` branch run \`bunx convex deploy\` with CONVEX_DEPLOY_KEY,
+  which should be a dev deploy key for the default dev deployment.
 
 Environment variables (Preview):
   CONVEX_ACCESS_TOKEN         Convex Team or Personal Access Token
@@ -412,8 +414,12 @@ async function main() {
     return;
   }
 
+  // The `dev` branch mirrors main onto the default dev deployment via its branch-scoped CONVEX_DEPLOY_KEY.
   const existingDeployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();
-  if (existingDeployKey.startsWith("preview:")) {
+  if (
+    process.env.VERCEL_GIT_COMMIT_REF === "dev" ||
+    existingDeployKey.startsWith("preview:")
+  ) {
     runInherit("bunx", ["convex", "deploy", "--cmd", "bun run build"]);
     return;
   }
