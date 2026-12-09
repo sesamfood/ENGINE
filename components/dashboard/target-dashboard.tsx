@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
@@ -62,7 +62,11 @@ function TargetDashboardContent() {
   }, [board?.locationId, boardQuery, locationId]);
 
   // Target widgets carry their own period; added widgets default to today.
-  const range: DashboardRange = { preset: "today" };
+  const range = useMemo<DashboardRange>(() => ({ preset: "today" }), []);
+  const scope = useMemo(
+    () => ({ mode: "aggregate" as const, locationIds: locationId ? [locationId] : [], level: "location" as const }),
+    [locationId],
+  );
 
   function updateParams(update: (params: URLSearchParams) => void) {
     const params = new URLSearchParams(searchParams.toString());
@@ -101,7 +105,6 @@ function TargetDashboardContent() {
 
   const canEdit = targets.canEdit && Boolean(board);
   const query = searchParams.toString();
-  const scope = { mode: "aggregate" as const, locationIds: locationId ? [locationId] : [], level: "location" as const };
 
   return (
     <section className="mx-auto flex w-full max-w-(--container-dashboard) flex-col gap-4 lg:gap-6">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConvex, type ConvexReactClient, type RequestForQueries } from "convex/react";
 import { useQueries } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
@@ -164,37 +164,43 @@ export function useLiveMetrics(widgets: WidgetInstance[], scope: DashboardScope,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convex, requestKey]);
 
-  const byWidget = new Map<string, LiveMetricState>();
-  for (const widget of widgets) {
-    if (widget.metric.kind !== "builtin" || !metricRegistry[widget.metric.id].live || !enabled) continue;
-    const request = requests.find(({ group }) => group.metricId === widget.metric.id);
-    if (!request) continue;
-    if (request.context instanceof Error) {
-      byWidget.set(widget.key, { kind: "error", message: getUserErrorMessage(request.context, "Du har ikke adgang til målingen.") });
-      continue;
+  const retry = useCallback(() => setRefreshVersion((version) => version + 1), []);
+  const byWidget = useMemo(() => {
+    const map = new Map<string, LiveMetricState>();
+    for (const widget of widgets) {
+      if (widget.metric.kind !== "builtin" || !metricRegistry[widget.metric.id].live || !enabled) continue;
+      const request = requests.find(({ group }) => group.metricId === widget.metric.id);
+      if (!request) continue;
+      if (request.context instanceof Error) {
+        map.set(widget.key, { kind: "error", message: getUserErrorMessage(request.context, "Du har ikke adgang til målingen.") });
+        continue;
+      }
+      const entry = loaded[widget.metric.id];
+      if (!request.context) { map.set(widget.key, { kind: "loading" }); continue; }
+      if (entry?.state.kind === "error" && entry.requestKey === request.key) { map.set(widget.key, entry.state); continue; }
+      const data = reusableData(entry, request.context, request.identityKey);
+      const limit = metricRegistry[widget.metric.id].live?.locationLimits[widget.visualization] ?? 0;
+      const ids = new Set(request.context.locations.slice(0, limit).map((location) => String(location.id)));
+      if (!data || [...ids].some((id) => !data.locations.some((location) => location.key === id))) {
+        map.set(widget.key, { kind: "loading" });
+        continue;
+      }
+      const locations = data.locations.filter((location) => ids.has(location.key));
+      map.set(widget.key, {
+        kind: "ready",
+        data: {
+          ...data,
+          locations,
+          result: { ...data.result, series: data.result.series.filter((series) => ids.has(series.key)), truncated: request.context.truncated || request.context.locations.length > limit },
+        },
+      });
     }
-    const entry = loaded[widget.metric.id];
-    if (!request.context) { byWidget.set(widget.key, { kind: "loading" }); continue; }
-    if (entry?.state.kind === "error" && entry.requestKey === request.key) { byWidget.set(widget.key, entry.state); continue; }
-    const data = reusableData(entry, request.context, request.identityKey);
-    const limit = metricRegistry[widget.metric.id].live?.locationLimits[widget.visualization] ?? 0;
-    const ids = new Set(request.context.locations.slice(0, limit).map((location) => String(location.id)));
-    if (!data || [...ids].some((id) => !data.locations.some((location) => location.key === id))) {
-      byWidget.set(widget.key, { kind: "loading" });
-      continue;
-    }
-    const locations = data.locations.filter((location) => ids.has(location.key));
-    byWidget.set(widget.key, {
-      kind: "ready",
-      data: {
-        ...data,
-        locations,
-        result: { ...data.result, series: data.result.series.filter((series) => ids.has(series.key)), truncated: request.context.truncated || request.context.locations.length > limit },
-      },
-    });
-  }
+    return map;
+    // requestKey captures groups, contexts, and refreshVersion without depending on fresh request arrays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, loaded, requestKey, widgets]);
   return {
     byWidget,
-    retry: () => setRefreshVersion((version) => version + 1),
+    retry,
   };
 }

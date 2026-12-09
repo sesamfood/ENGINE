@@ -21,6 +21,7 @@ import {
 import type { ResolvedTarget } from "@/lib/dashboard/target";
 import { DEFAULT_CURRENCY, type MetricResult } from "@/lib/dashboard/types";
 import {
+  cachedNumberFormat,
   chartDateTicks,
   chartModel,
   chartValueDomain,
@@ -32,6 +33,8 @@ import {
   seriesSummary,
   shortDate,
 } from "./utils";
+
+const numericDateFormat = new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "numeric" });
 
 export type TimeSeriesProps = {
   result: MetricResult;
@@ -56,7 +59,7 @@ function TimeSeriesAxes({
 }) {
   const chartWidth = useChartWidth() ?? 320;
   const narrow = chartWidth < 240;
-  const numberFormat = new Intl.NumberFormat("da-DK", {
+  const numberFormat = cachedNumberFormat({
     notation: "compact",
     maximumFractionDigits: 1,
     ...(result.unit === "currency" && {
@@ -79,7 +82,7 @@ function TimeSeriesAxes({
         dataKey="t"
         ticks={ticks}
         interval="preserveStartEnd"
-        tickFormatter={narrow ? (timestamp) => new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "numeric" }).format(timestamp) : shortDate}
+        tickFormatter={narrow ? (timestamp) => numericDateFormat.format(timestamp) : shortDate}
         tickLine={false}
         axisLine={false}
         minTickGap={24}

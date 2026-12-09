@@ -1,7 +1,7 @@
 "use client";
 
 import { getUserErrorMessage } from "@/lib/user-errors";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useMutation } from "convex/react";
 import { PlusIcon, SettingsIcon } from "lucide-react";
@@ -112,21 +112,31 @@ export function DashboardTabs({
   const [settingsId, setSettingsId] = useState<string | null>(null);
   const [settingsMountedId, setSettingsMountedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [order, setOrder] = useState(dashboards);
+  const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
+  const order = useMemo(() => {
+    if (!pendingOrder) return dashboards;
+    const byId = new Map(dashboards.map((dashboard) => [String(dashboard.id), dashboard] as const));
+    const reordered = pendingOrder.flatMap((id) => {
+      const dashboard = byId.get(id);
+      return dashboard ? [dashboard] : [];
+    });
+    return reordered.length === dashboards.length ? reordered : dashboards;
+  }, [dashboards, pendingOrder]);
 
   const activeDashboard = order.find((dashboard) => String(dashboard.id) === activeId) ?? order[0];
   const canCreate = canManage && order.length < MAX_DASHBOARDS;
 
   async function saveOrder(next: DashboardRecord[]) {
-    const previous = order;
-    setOrder(next);
-    onReordered(next.map((dashboard) => String(dashboard.id)));
+    const nextIds = next.map((dashboard) => String(dashboard.id));
+    setPendingOrder(nextIds);
+    onReordered(nextIds);
     try {
       await reorder({ dashboardIds: next.map((dashboard) => dashboard.id) });
     } catch (error) {
-      setOrder(previous);
-      onReordered(previous.map((dashboard) => String(dashboard.id)));
+      onReordered(dashboards.map((dashboard) => String(dashboard.id)));
       toast.error(getUserErrorMessage(error, "Dashboardrækkefølgen kunne ikke gemmes. Prøv igen."));
+    } finally {
+      setPendingOrder(null);
     }
   }
 

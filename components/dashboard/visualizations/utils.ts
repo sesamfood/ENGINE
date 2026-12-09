@@ -71,6 +71,21 @@ type MetricFormatContext = Pick<
   "unit" | "currency" | "mixedCurrency"
 >;
 
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+// Formatter construction is expensive and runs for every tick and tooltip, so reuse instances.
+export function cachedNumberFormat(options: Intl.NumberFormatOptions) {
+  const key = JSON.stringify(options);
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat("da-DK", options);
+    numberFormats.set(key, format);
+  }
+  return format;
+}
+
+const shortDateFormat = new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "short" });
+
 export function formatMetricValue(
   value: number | null,
   unitOrContext: MetricUnit | MetricFormatContext,
@@ -82,21 +97,19 @@ export function formatMetricValue(
   if (unit === "currency" && context?.mixedCurrency) return "Flere valutaer";
   if (value === null || !Number.isFinite(value)) return "—";
   if (unit === "currency") {
-    return new Intl.NumberFormat("da-DK", {
+    return cachedNumberFormat({
       style: "currency",
       currency: context?.currency ?? fallbackCurrency ?? DEFAULT_CURRENCY,
       maximumFractionDigits: 0,
     }).format(value);
   }
   if (unit === "percent") {
-    return `${new Intl.NumberFormat("da-DK", { maximumFractionDigits: 1 }).format(value)} %`;
+    return `${cachedNumberFormat({ maximumFractionDigits: 1 }).format(value)} %`;
   }
   if (unit === "hours") {
-    return `${new Intl.NumberFormat("da-DK", { maximumFractionDigits: 1 }).format(value)} t`;
+    return `${cachedNumberFormat({ maximumFractionDigits: 1 }).format(value)} t`;
   }
-  return new Intl.NumberFormat("da-DK", {
-    maximumFractionDigits: unit === "count" ? 0 : 2,
-  }).format(value);
+  return cachedNumberFormat({ maximumFractionDigits: unit === "count" ? 0 : 2 }).format(value);
 }
 
 export function seriesSummary(result: MetricResult) {
@@ -274,8 +287,5 @@ export function chartDateTicks(data: Array<Record<string, number>>) {
 }
 
 export function shortDate(timestamp: number) {
-  return new Intl.DateTimeFormat("da-DK", {
-    day: "numeric",
-    month: "short",
-  }).format(timestamp);
+  return shortDateFormat.format(timestamp);
 }

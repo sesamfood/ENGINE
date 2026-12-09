@@ -2,8 +2,18 @@
 
 import { cva, type VariantProps } from "class-variance-authority"
 import * as React from "react"
-import * as RechartsPrimitive from "recharts"
-import type { TooltipValueType } from "recharts"
+import {
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  useActiveTooltipCoordinate,
+  useChartHeight,
+  useChartWidth,
+  useIsTooltipActive,
+  type DefaultLegendContentProps,
+  type DefaultTooltipContentProps,
+  type TooltipValueType,
+} from "recharts"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { cn } from "@/lib/utils"
@@ -54,7 +64,7 @@ function ChartContainer({
 }: React.ComponentProps<"div"> & {
   config: ChartConfig
   children: React.ComponentProps<
-    typeof RechartsPrimitive.ResponsiveContainer
+    typeof ResponsiveContainer
   >["children"]
   initialDimension?: {
     width: number
@@ -70,8 +80,13 @@ function ChartContainer({
     if (ref) ref.current = element
   }, [ref])
 
+  const contextValue = React.useMemo(
+    () => ({ config, chartId, chartElement }),
+    [config, chartId, chartElement],
+  )
+
   return (
-    <ChartContext.Provider value={{ config, chartId, chartElement }}>
+    <ChartContext.Provider value={contextValue}>
       <div
         ref={setChartRef}
         data-slot="chart"
@@ -83,11 +98,11 @@ function ChartContainer({
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <RechartsPrimitive.ResponsiveContainer
+        <ResponsiveContainer
           initialDimension={initialDimension}
         >
           {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        </ResponsiveContainer>
       </div>
     </ChartContext.Provider>
   )
@@ -128,13 +143,13 @@ ${colorConfig
 }
 
 function ChartTooltip(
-  props: React.ComponentProps<typeof RechartsPrimitive.Tooltip>,
+  props: React.ComponentProps<typeof Tooltip>,
 ) {
   const { chartElement, chartId } = useChart()
-  const coordinate = RechartsPrimitive.useActiveTooltipCoordinate()
-  const chartWidth = RechartsPrimitive.useChartWidth()
-  const chartHeight = RechartsPrimitive.useChartHeight()
-  const active = RechartsPrimitive.useIsTooltipActive()
+  const coordinate = useActiveTooltipCoordinate()
+  const chartWidth = useChartWidth()
+  const chartHeight = useChartHeight()
+  const active = useIsTooltipActive()
   const [portal, setPortal] = React.useState<HTMLDivElement | null>(null)
   const x = props.position?.x ?? coordinate?.x ?? 0
   const y = props.position?.y ?? coordinate?.y ?? 0
@@ -159,11 +174,11 @@ function ChartTooltip(
     [chartElement, chartWidth, chartHeight, x, y],
   )
 
-  if (props.portal) return <RechartsPrimitive.Tooltip {...props} />
+  if (props.portal) return <Tooltip {...props} />
 
   return (
     <>
-      <RechartsPrimitive.Tooltip
+      <Tooltip
         {...props}
         portal={portal}
         wrapperStyle={{ pointerEvents: "none", ...props.wrapperStyle }}
@@ -211,7 +226,7 @@ function ChartTooltipContent({
   color,
   nameKey,
   labelKey,
-}: React.ComponentProps<typeof RechartsPrimitive.Tooltip> &
+}: React.ComponentProps<typeof Tooltip> &
   React.ComponentProps<"div"> & {
     hideLabel?: boolean
     hideIndicator?: boolean
@@ -220,7 +235,7 @@ function ChartTooltipContent({
     labelKey?: string
     tooltipTitle?: React.ReactNode
   } & Omit<
-    RechartsPrimitive.DefaultTooltipContentProps<
+    DefaultTooltipContentProps<
       TooltipValueType,
       TooltipNameType
     >,
@@ -358,7 +373,7 @@ function ChartTooltipContent({
   )
 }
 
-const ChartLegend = RechartsPrimitive.Legend
+const ChartLegend = Legend
 
 const chartLegendContentAppearance = cva("", {
   variants: {
@@ -378,7 +393,7 @@ function ChartLegendContent({
 }: React.ComponentProps<"div"> & {
   hideIcon?: boolean
   nameKey?: string
-} & RechartsPrimitive.DefaultLegendContentProps &
+} & DefaultLegendContentProps &
   VariantProps<typeof chartLegendContentAppearance>) {
   const { config } = useChart()
 
