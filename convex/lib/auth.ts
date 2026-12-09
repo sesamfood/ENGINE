@@ -17,12 +17,14 @@ import { kioskDestination, type KioskDestinationId } from "../../lib/kiosk";
 import { otherFeaturesLocked } from "./countLock";
 import { startOfDayAllowedPages } from "./kioskDay";
 import { getTestOrganization, resolveTestOrganizationMember } from "./testOrganizations";
+import type { IntegrationId } from "../integrations/state";
 import {
+  combineDisabledFeatures,
   getEntitlements,
   getOrganizationDisabledFeatures,
-  nonEntitledFeatures,
   permissionFeatures,
   type FeatureId,
+  type UnavailableDisplay,
 } from "./features";
 
 type AuthContext = QueryCtx | MutationCtx | ActionCtx;
@@ -104,6 +106,31 @@ export async function getUserSession(
   return session && session.expiresAt >= Date.now() ? session : null;
 }
 
+export type AuthEntitlements = {
+  status: "active" | "suspended";
+  fullAccess?: boolean;
+  features: readonly FeatureId[];
+  integrations: readonly IntegrationId[];
+  unavailableDisplay?: UnavailableDisplay;
+} | null;
+
+function toAuthEntitlements(
+  entitlements: Awaited<ReturnType<typeof getEntitlements>>,
+): AuthEntitlements {
+  if (!entitlements) return null;
+  return {
+    status: entitlements.status,
+    ...(entitlements.fullAccess !== undefined
+      ? { fullAccess: entitlements.fullAccess }
+      : {}),
+    features: entitlements.features,
+    integrations: entitlements.integrations,
+    ...(entitlements.unavailableDisplay !== undefined
+      ? { unavailableDisplay: entitlements.unavailableDisplay }
+      : {}),
+  };
+}
+
 async function getOrganizationAccess(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
@@ -113,11 +140,11 @@ async function getOrganizationAccess(
     getOrganizationDisabledFeatures(ctx, organizationId),
   ]);
   return {
+    entitlements: toAuthEntitlements(entitlements),
     suspended: entitlements?.status === "suspended",
-    disabledFeatures: new Set<FeatureId>([
-      ...disabled,
-      ...nonEntitledFeatures(entitlements),
-    ]),
+    disabledFeatures: new Set<FeatureId>(
+      combineDisabledFeatures(disabled, entitlements),
+    ),
   };
 }
 
@@ -133,24 +160,63 @@ async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
   const session = await getUserSession(ctx, identity);
   if (!session) throw new ConvexError("Ingen aktiv organisation");
   // An active support grant takes precedence over the user's own membership.
-  const grant = await getActiveSupportGrant(ctx, session.userId);
+  const activeOrganizationId = session.activeOrganizationId;
+  const [grant, member] = await Promise.all([
+    getActiveSupportGrant(ctx, session.userId),
+    activeOrganizationId
+      ? adapter.findOne<AuthMember>({
+          model: "member",
+          where: [
+            { field: "organizationId", value: activeOrganizationId },
+            { field: "userId", value: session.userId },
+          ],
+        })
+      : Promise.resolve(null),
+  ]);
   if (grant) return await getSupportOrganization(ctx, identity, grant);
-  if (!session.activeOrganizationId) {
+  if (!activeOrganizationId || !member) {
     throw new ConvexError("Ingen aktiv organisation");
   }
-  const member = await adapter.findOne<AuthMember>({
-    model: "member",
-    where: [
-      { field: "organizationId", value: session.activeOrganizationId },
-      { field: "userId", value: session.userId },
-    ],
-  });
-  if (!member) throw new ConvexError("Ingen aktiv organisation");
-  const organizationAccess = await getOrganizationAccess(ctx, member.organizationId);
+  const [
+    organizationAccess,
+    testOrganization,
+    memberConfigured,
+    memberRoleConfig,
+    memberLocationAccess,
+    rawKioskSession,
+  ] = await Promise.all([
+    getOrganizationAccess(ctx, member.organizationId),
+    getTestOrganization(ctx, member.organizationId),
+    ctx.db
+      .query("rolePermissions")
+      .withIndex("by_organizationId_and_role", (q) =>
+        q.eq("organizationId", member.organizationId).eq("role", member.role),
+      )
+      .unique(),
+    ctx.db
+      .query("roles")
+      .withIndex("by_organizationId_and_key", (q) =>
+        q.eq("organizationId", member.organizationId).eq("key", member.role),
+      )
+      .unique(),
+    ctx.db
+      .query("memberLocationAccess")
+      .withIndex("by_organizationId_and_userId", (q) =>
+        q.eq("organizationId", member.organizationId).eq("userId", member.userId),
+      )
+      .unique(),
+    !member.kioskLocationId && session.kioskModeEnabled
+      ? ctx.db
+          .query("kioskSessions")
+          .withIndex("by_sessionId", (q) =>
+            q.eq("sessionId", identity.sessionId as string),
+          )
+          .unique()
+      : Promise.resolve(null),
+  ]);
   if (organizationAccess.suspended) {
     throw new ConvexError("Organisationen er suspenderet");
   }
-  const testOrganization = await getTestOrganization(ctx, member.organizationId);
   if (testOrganization && session.isKioskAccount) {
     throw new ConvexError("Ingen aktiv organisation");
   }
@@ -158,38 +224,28 @@ async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
     ? await resolveTestOrganizationMember(ctx, testOrganization, member.userId)
     : null;
   const role = testMember?.role ?? member.role;
-  const [configured, roleConfig] = await Promise.all([
-    ctx.db
-      .query("rolePermissions")
-      .withIndex("by_organizationId_and_role", (q) =>
-        q.eq("organizationId", member.organizationId).eq("role", role),
-      )
-      .unique(),
-    ctx.db
-      .query("roles")
-      .withIndex("by_organizationId_and_key", (q) =>
-        q.eq("organizationId", member.organizationId).eq("key", role),
-      )
-      .unique(),
-  ]);
+  const [configured, roleConfig] =
+    testMember && role !== member.role
+      ? await Promise.all([
+          ctx.db
+            .query("rolePermissions")
+            .withIndex("by_organizationId_and_role", (q) =>
+              q.eq("organizationId", member.organizationId).eq("role", role),
+            )
+            .unique(),
+          ctx.db
+            .query("roles")
+            .withIndex("by_organizationId_and_key", (q) =>
+              q.eq("organizationId", member.organizationId).eq("key", role),
+            )
+            .unique(),
+        ])
+      : [memberConfigured, memberRoleConfig];
   const permissions = permissionsForRole(role, configured?.permissions);
   const locationAccess = testMember
     ? testMember.locationAccess
-    : await ctx.db
-        .query("memberLocationAccess")
-        .withIndex("by_organizationId_and_userId", (q) =>
-          q.eq("organizationId", member.organizationId).eq("userId", member.userId),
-        )
-        .unique();
-  const kioskSession =
-    !member.kioskLocationId && !testMember && session.kioskModeEnabled
-      ? await ctx.db
-          .query("kioskSessions")
-          .withIndex("by_sessionId", (q) =>
-            q.eq("sessionId", identity.sessionId as string),
-          )
-          .unique()
-      : null;
+    : memberLocationAccess;
+  const kioskSession = testMember ? null : rawKioskSession;
   const sessionKioskLocationId =
     kioskSession?.organizationId === member.organizationId
       ? kioskSession.locationId
@@ -213,6 +269,7 @@ async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
     permissions: new Set<string>(permissions),
     locationScope,
     disabledFeatures: organizationAccess.disabledFeatures,
+    entitlements: organizationAccess.entitlements,
     principalKind: "user" as const,
     supportGrantId: null,
     readOnly: false,
@@ -268,6 +325,7 @@ async function getSupportOrganization(
     permissions: new Set<string>(grant.permissions.filter(isPermissionId)),
     locationScope: { all: true, ids: new Set<Id<"locations">>() },
     disabledFeatures: organizationAccess.disabledFeatures,
+    entitlements: organizationAccess.entitlements,
     principalKind: "support" as const,
     supportGrantId: grant._id,
     readOnly,
@@ -319,22 +377,8 @@ async function getApiKeyOrganization(
   ) {
     throw apiAuthError("invalid_api_key_policy", "The API key is not authorized.");
   }
-  const organizationAccess = await getOrganizationAccess(ctx, policy.organizationId);
-  if (organizationAccess.suspended) {
-    throw apiAuthError("organization_suspended", "The organization is suspended.");
-  }
-  if (
-    policy.permissions.some(
-      (permission) =>
-        !isPermissionId(permission) || permission === "apiKeys.manage",
-    )
-  ) {
-    throw apiAuthError(
-      "invalid_api_key_policy",
-      "The API key permissions are invalid.",
-    );
-  }
-  const [configured, roleConfig] = await Promise.all([
+  const [organizationAccess, configured, roleConfig] = await Promise.all([
+    getOrganizationAccess(ctx, policy.organizationId),
     ctx.db
       .query("rolePermissions")
       .withIndex("by_organizationId_and_role", (q) =>
@@ -350,6 +394,20 @@ async function getApiKeyOrganization(
       )
       .unique(),
   ]);
+  if (organizationAccess.suspended) {
+    throw apiAuthError("organization_suspended", "The organization is suspended.");
+  }
+  if (
+    policy.permissions.some(
+      (permission) =>
+        !isPermissionId(permission) || permission === "apiKeys.manage",
+    )
+  ) {
+    throw apiAuthError(
+      "invalid_api_key_policy",
+      "The API key permissions are invalid.",
+    );
+  }
   if (!roleConfig && !systemRoleKeys.includes(policy.role as never)) {
     throw apiAuthError(
       "invalid_api_key_policy",
@@ -375,6 +433,7 @@ async function getApiKeyOrganization(
     permissions,
     locationScope,
     disabledFeatures: organizationAccess.disabledFeatures,
+    entitlements: organizationAccess.entitlements,
     principalKind: "apiKey" as const,
     supportGrantId: null,
     readOnly: false,
@@ -462,6 +521,7 @@ export type OrganizationAuth = {
   permissions: ReadonlySet<string>;
   locationScope: { all: boolean; ids: ReadonlySet<Id<"locations">> };
   disabledFeatures: ReadonlySet<FeatureId>;
+  entitlements: AuthEntitlements;
   principalKind: "user" | "apiKey" | "support";
   supportGrantId: Id<"supportGrants"> | null;
   /** View-only support access; mutations and actions are rejected. */
@@ -512,6 +572,7 @@ export async function requireOrganization(
         ids: new Set(context.locationScope.ids),
       },
       disabledFeatures: new Set(context.disabledFeatures),
+      entitlements: context.entitlements ?? null,
     };
   }
   return await getOrganizationFromDatabase(ctx);
@@ -578,20 +639,24 @@ export async function getKioskSettings(
   ctx: QueryCtx | MutationCtx,
   auth: { organizationId: string; userId: string | null },
 ) {
-  const settings = await ctx.db
-    .query("kioskSettings")
-    .withIndex("by_organizationId", (q) =>
-      q.eq("organizationId", auth.organizationId),
-    )
-    .unique();
   const userId = auth.userId;
-  if (!settings || !userId) return settings;
-  const own = await ctx.db
-    .query("kioskAccountPages")
-    .withIndex("by_organizationId_and_userId", (q) =>
-      q.eq("organizationId", auth.organizationId).eq("userId", userId),
-    )
-    .unique();
+  const [settings, own] = await Promise.all([
+    ctx.db
+      .query("kioskSettings")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", auth.organizationId),
+      )
+      .unique(),
+    userId
+      ? ctx.db
+          .query("kioskAccountPages")
+          .withIndex("by_organizationId_and_userId", (q) =>
+            q.eq("organizationId", auth.organizationId).eq("userId", userId),
+          )
+          .unique()
+      : Promise.resolve(null),
+  ]);
+  if (!settings) return settings;
   return own
     ? { ...settings, enabledPages: own.enabledPages, homePage: own.homePage }
     : settings;
@@ -603,18 +668,22 @@ export async function kioskPinOpen(
   locationId: Id<"locations">,
   sessionId: string | null,
 ) {
-  const pin = await ctx.db
-    .query("kioskPins")
-    .withIndex("by_organizationId_and_locationId", (q) =>
-      q.eq("organizationId", organizationId).eq("locationId", locationId),
-    )
-    .unique();
+  const [pin, unlock] = await Promise.all([
+    ctx.db
+      .query("kioskPins")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", organizationId).eq("locationId", locationId),
+      )
+      .unique(),
+    sessionId
+      ? ctx.db
+          .query("kioskPinUnlocks")
+          .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+          .unique()
+      : Promise.resolve(null),
+  ]);
   if (!pin) return true;
   if (!sessionId) return false;
-  const unlock = await ctx.db
-    .query("kioskPinUnlocks")
-    .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
-    .unique();
   return unlock?.unlocked === true;
 }
 
@@ -857,7 +926,7 @@ export async function requireFoodSafetyEditor(ctx: AuthContext) {
 export async function requireFoodSafetyAttachmentUploader(ctx: AuthContext) {
   const auth = await requireOrganization(ctx);
   requireFeatureEnabled(auth, "foodSafety");
-  if (auth.kioskModeEnabled) return await requireFoodSafetyPerformer(ctx);
+  if (await requireKioskDestination(ctx, auth, "foodSafety.today")) return auth;
   if (
     !hasPermission(auth.role, auth.permissions, "foodSafety.perform") &&
     !hasPermission(auth.role, auth.permissions, "foodSafety.edit")

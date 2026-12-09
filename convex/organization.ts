@@ -67,31 +67,31 @@ export const getActive = query({
     const organizationId = session?.activeOrganizationId;
     if (!session || !organizationId) return null;
     const adapter = getDatabaseAdapter(ctx);
-    const member = await adapter.findOne<{ id: string }>({
-      model: "member",
-      where: [
-        { field: "organizationId", value: organizationId },
-        { field: "userId", value: session.userId },
-      ],
-    });
-    if (!member) return null;
-    const organization = await adapter.findOne<{
-      id: string;
-      name: string;
-      slug: string;
-      logo?: string | null;
-    }>({
-      model: "organization",
-      where: [{ field: "id", value: organizationId }],
-    });
-    return organization
-      ? {
-          id: organization.id,
-          name: organization.name,
-          slug: organization.slug,
-          logo: organization.logo ?? null,
-        }
-      : null;
+    const [member, organization] = await Promise.all([
+      adapter.findOne<{ id: string }>({
+        model: "member",
+        where: [
+          { field: "organizationId", value: organizationId },
+          { field: "userId", value: session.userId },
+        ],
+      }),
+      adapter.findOne<{
+        id: string;
+        name: string;
+        slug: string;
+        logo?: string | null;
+      }>({
+        model: "organization",
+        where: [{ field: "id", value: organizationId }],
+      }),
+    ]);
+    if (!member || !organization) return null;
+    return {
+      id: organization.id,
+      name: organization.name,
+      slug: organization.slug,
+      logo: organization.logo ?? null,
+    };
   },
 });
 
