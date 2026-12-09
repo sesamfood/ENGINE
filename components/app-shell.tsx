@@ -39,14 +39,17 @@ import {
 } from "lucide-react";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -60,7 +63,6 @@ import {
 } from "@/lib/analytics";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { KioskPinGate } from "@/components/kiosk/kiosk-pin-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -149,6 +151,24 @@ import {
   useActiveOrganization,
   useSupportSession,
 } from "@/lib/active-organization";
+import { ShellBootProvider, useShellBoot } from "@/lib/shell-boot";
+
+const KioskPinGate = dynamic(
+  () =>
+    import("@/components/kiosk/kiosk-pin-gate").then(
+      (module) => module.KioskPinGate,
+    ),
+  {
+    loading: () => (
+      <main
+        className="grid min-h-64 place-items-center"
+        aria-label="Indlæser PIN-lås"
+      >
+        <Spinner className="size-5" />
+      </main>
+    ),
+  },
+);
 
 const navigationIcons = {
   dashboard: LayoutDashboardIcon,
@@ -409,15 +429,24 @@ export function useHomeDestination() {
 }
 
 function AccessBoundary({ children }: { children: React.ReactNode }) {
+  const boot = useShellBoot();
   const { isAuthenticated, isLoading } = useConvexAuth();
   const organization = useActiveOrganization();
-  const runtime = useQuery(
+  const standaloneRuntime = useQuery(
     api.access.getRuntimeContext,
-    isAuthenticated && organization.data ? {} : "skip",
+    !boot && isAuthenticated && organization.data ? {} : "skip",
   );
+  const runtime = boot
+    ? boot.data && (boot.data.organization?.runtimeContext ?? null)
+    : standaloneRuntime;
   const integrations = useIntegrations();
   const woltEnabled = integrations?.wolt;
   const economicEnabled = integrations?.economic;
+
+  const contextValue = useMemo<AccessContextValue | null>(
+    () => (runtime ? { ...runtime, woltEnabled, economicEnabled } : null),
+    [economicEnabled, runtime, woltEnabled],
+  );
 
   if (isLoading || (organization.data && runtime === undefined)) {
     return (
@@ -430,9 +459,6 @@ function AccessBoundary({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const contextValue = runtime
-    ? { ...runtime, woltEnabled, economicEnabled }
-    : null;
   return (
     <AccessContext.Provider value={contextValue}>
       {children}
@@ -632,11 +658,15 @@ function FeatureLockBoundary({ children }: { children: React.ReactNode }) {
   const [queryNow, setQueryNow] = useState(minuteTimestamp);
   const organizationId = organization.data?.id;
   const storedLocationId = useCountLocation(organizationId);
+  const boot = useShellBoot();
   const { locations } = useLocationAccess();
-  const lockEnabled = useQuery(
+  const standaloneLockEnabled = useQuery(
     api.count.getOtherFeaturesLockEnabled,
-    organizationId && isAuthenticated && countEnabled ? {} : "skip",
+    !boot && organizationId && isAuthenticated && countEnabled ? {} : "skip",
   );
+  const lockEnabled = boot
+    ? boot.data && countEnabled && boot.data.organization?.countLockEnabled === true
+    : standaloneLockEnabled;
   const locationId = kiosk?.isKioskAccount
     ? kiosk.locationId
     : locations?.some((location) => location.id === storedLocationId)
@@ -801,6 +831,45 @@ function KioskDayBoundary({ children }: { children: React.ReactNode }) {
     if (startOfDayDue && pathname !== KIOSK_DAY_PATH) router.replace(KIOSK_DAY_PATH);
   }, [pathname, router, startOfDayDue]);
 
+  const currentNextTransitionAt = current?.nextTransitionAt;
+  const dismissEndOfDay = useCallback(() => {
+    if (currentNextTransitionAt === undefined) return;
+    setDismissedKey(String(currentNextTransitionAt));
+  }, [currentNextTransitionAt]);
+  const leaveStartOfDay = useMemo(
+    () => (canLeaveStartOfDay ? () => setStartOfDayLeft(true) : null),
+    [canLeaveStartOfDay],
+  );
+  const endOfDayDismissed = Boolean(
+    current && dismissedKey === String(current.nextTransitionAt),
+  );
+  const effectiveStartOfDayLeft = Boolean(
+    current && current.phase === "startOfDay" && leftStartOfDay,
+  );
+  const kioskDayValue = useMemo<KioskDayState | null>(
+    () =>
+      current
+        ? {
+            ...current,
+            // Dismissal lasts until the closed period ends.
+            endOfDayDismissed,
+            dismissEndOfDay,
+            startOfDayLeft: effectiveStartOfDayLeft,
+            leaveStartOfDay,
+            endOfDaySimulated,
+            setEndOfDaySimulated,
+          }
+        : null,
+    [
+      current,
+      dismissEndOfDay,
+      effectiveStartOfDayLeft,
+      endOfDayDismissed,
+      endOfDaySimulated,
+      leaveStartOfDay,
+    ],
+  );
+
   if (kiosk?.kioskModeEnabled && current === undefined) {
     return (
       <main className="grid min-h-screen place-items-center" aria-label="Indlæser dagsopgaver">
@@ -818,22 +887,7 @@ function KioskDayBoundary({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <KioskDayContext.Provider
-      value={
-        current
-          ? {
-              ...current,
-              // Dismissal lasts until the closed period ends.
-              endOfDayDismissed: dismissedKey === String(current.nextTransitionAt),
-              dismissEndOfDay: () => setDismissedKey(String(current.nextTransitionAt)),
-              startOfDayLeft: current.phase === "startOfDay" && leftStartOfDay,
-              leaveStartOfDay: canLeaveStartOfDay ? () => setStartOfDayLeft(true) : null,
-              endOfDaySimulated,
-              setEndOfDaySimulated,
-            }
-          : null
-      }
-    >
+    <KioskDayContext.Provider value={kioskDayValue}>
       {children}
     </KioskDayContext.Provider>
   );
@@ -885,14 +939,16 @@ function KioskDayPrompts() {
 }
 
 function OrganizationHome() {
+  const boot = useShellBoot();
   const { data: organization } = useActiveOrganization();
   const { state, isMobile } = useSidebar();
   const { isAuthenticated } = useConvexAuth();
   const homeHref = useHomeDestination() ?? "/profile";
-  const branding = useQuery(
+  const standaloneBranding = useQuery(
     api.organization.getBranding,
-    organization && isAuthenticated ? {} : "skip",
+    !boot && organization && isAuthenticated ? {} : "skip",
   );
+  const branding = boot ? boot.data?.organization?.branding : standaloneBranding;
   const logoUrl = organization?.logo;
   const wideLogoUrl = branding?.wideLogoUrl;
   const showWideLogo = state === "expanded" || isMobile;
@@ -951,16 +1007,18 @@ function OrganizationHome() {
 }
 
 function NavigationList() {
+  const boot = useShellBoot();
   const organization = useActiveOrganization();
   const navRef = useRef<HTMLElement>(null);
   const { isAuthenticated } = useConvexAuth();
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
   const { navigation: visibleNavigation } = useAppNavigation();
-  const itemOrder = useQuery(
+  const standaloneOrder = useQuery(
     api.navigation.getOrder,
-    organization.data && isAuthenticated ? {} : "skip",
+    !boot && organization.data && isAuthenticated ? {} : "skip",
   );
+  const itemOrder = boot ? boot.data?.organization?.sidebarOrder : standaloneOrder;
   const navigation = normalizeSidebarOrder(itemOrder).flatMap((id) => {
     const item = visibleNavigation.find((candidate) => candidate.id === id);
     return item ? [item] : [];
@@ -1044,11 +1102,13 @@ function AccountAvatar({
 }
 
 function useTestOrganization() {
+  const boot = useShellBoot();
   const { isAuthenticated } = useConvexAuth();
-  const current = useQuery(
+  const standaloneCurrent = useQuery(
     api.testOrganizations.current,
-    isAuthenticated ? {} : "skip",
+    !boot && isAuthenticated ? {} : "skip",
   );
+  const current = boot ? boot.data && boot.data.testOrganization : standaloneCurrent;
   const enter = useMutation(api.testOrganizations.enter);
   const [switching, setSwitching] = useState(false);
 
@@ -1109,14 +1169,18 @@ function ProfileMenu({
   signingOut: boolean;
   onSignOut: () => void;
 }) {
+  const boot = useShellBoot();
   const { data: session } = authClient.useSession();
   const { isAuthenticated } = useConvexAuth();
   const kiosk = useKiosk();
   const access = useAccess();
-  const platformMember = useQuery(
+  const standalonePlatformMember = useQuery(
     api.platform.members.me,
-    isAuthenticated ? {} : "skip",
+    !boot && isAuthenticated ? {} : "skip",
   );
+  const platformMember = boot
+    ? boot.data && boot.data.platformMember
+    : standalonePlatformMember;
   const canManageOrganization = canOpenAdministration(
     access?.permissions ?? [],
   );
@@ -1515,6 +1579,34 @@ function MobileAccount({
   );
 }
 
+function MobileHeaderChrome({
+  showAdministrationBack,
+  signingOut,
+  onSignOut,
+}: {
+  showAdministrationBack: boolean;
+  signingOut: boolean;
+  onSignOut: () => void;
+}) {
+  const { isMobile } = useSidebar();
+  if (!isMobile) return null;
+  return (
+    <>
+      <div
+        className={cn(
+          "flex flex-1 justify-center md:hidden",
+          showAdministrationBack && "max-md:invisible",
+        )}
+      >
+        <OrganizationHome />
+      </div>
+      <div className="md:hidden">
+        <MobileAccount signingOut={signingOut} onSignOut={onSignOut} />
+      </div>
+    </>
+  );
+}
+
 function formatTimeLeft(milliseconds: number) {
   const minutes = Math.max(1, Math.ceil(milliseconds / 60_000));
   if (minutes < 60) return `${minutes} min`;
@@ -1595,13 +1687,17 @@ function OrganizationBoundary({
   children: React.ReactNode;
   required: boolean;
 }) {
+  const boot = useShellBoot();
   const router = useRouter();
   const { isAuthenticated } = useConvexAuth();
   const activeOrganization = useActiveOrganization();
-  const platformMember = useQuery(
+  const standalonePlatformMember = useQuery(
     api.platform.members.me,
-    isAuthenticated ? {} : "skip",
+    !boot && isAuthenticated ? {} : "skip",
   );
+  const platformMember = boot
+    ? boot.data && boot.data.platformMember
+    : standalonePlatformMember;
   const [activationError, setActivationError] = useState(false);
   // Listing organizations is an HTTP round trip, so it only runs when no
   // organization is active.
@@ -1711,6 +1807,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const handleSignOut = useCallback(() => setSigningOut(true), []);
 
   useEffect(() => {
     if (!signingOut) return;
@@ -1807,7 +1904,7 @@ export function AppShell({
   }
 
   return (
-    <>
+    <ShellBootProvider>
       <BrowserBranding />
       <OrganizationBoundary required={organizationRequired}>
         <OrganizationTheme>
@@ -1844,7 +1941,7 @@ export function AppShell({
 
                       <SidebarAccount
                         signingOut={signingOut}
-                        onSignOut={() => setSigningOut(true)}
+                        onSignOut={handleSignOut}
                       />
                     </Sidebar>
 
@@ -1882,15 +1979,11 @@ export function AppShell({
                             <span className="lg:hidden">Tilbage</span>
                           </Button>
                         ) : null}
-                        <div className={cn("flex flex-1 justify-center md:hidden", showAdministrationBack && "max-md:invisible")}>
-                          <OrganizationHome />
-                        </div>
-                        <div className="md:hidden">
-                          <MobileAccount
-                            signingOut={signingOut}
-                            onSignOut={() => setSigningOut(true)}
-                          />
-                        </div>
+                        <MobileHeaderChrome
+                          showAdministrationBack={showAdministrationBack}
+                          signingOut={signingOut}
+                          onSignOut={handleSignOut}
+                        />
                       </header>
                       {showPageHeader ? <AppMobilePageHeaderTarget /> : null}
                       {/* Sticks below the sticky header, so offsets match its heights. */}
@@ -1917,6 +2010,6 @@ export function AppShell({
           </AccessBoundary>
         </OrganizationTheme>
       </OrganizationBoundary>
-    </>
+    </ShellBootProvider>
   );
 }

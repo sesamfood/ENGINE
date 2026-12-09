@@ -25,7 +25,7 @@ const sidebarItemValidator = v.union(
   v.literal("employees"),
   v.literal("organization"),
 );
-const sidebarOrderValidator = v.array(sidebarItemValidator);
+export const sidebarOrderValidator = v.array(sidebarItemValidator);
 
 function validateOrder(itemOrder: string[]) {
   if (

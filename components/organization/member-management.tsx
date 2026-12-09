@@ -79,7 +79,8 @@ import { api } from "@/convex/_generated/api";
 import { usePermission } from "@/components/app-shell";
 import { LocationField } from "@/components/location-field";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useSupportSession } from "@/lib/active-organization";
+import { useActiveOrganization, useSupportSession } from "@/lib/active-organization";
+import { useShellBoot } from "@/lib/shell-boot";
 import { SupportUnavailable } from "@/components/platform/support-unavailable";
 
 type Member = {
@@ -319,9 +320,9 @@ export function MemberManagement() {
 function MemberManagementContent() {
   const allowed = usePermission("members.manage");
   const canManageRoles = usePermission("roles.manage");
-  const { data: session } = authClient.useSession();
+  const userId = useShellBoot()?.data?.userId;
   const { data: organization, isPending: organizationPending } =
-    authClient.useActiveOrganization();
+    useActiveOrganization();
   const [members, setMembers] = useState<Member[]>([]);
   const [memberSearch, setMemberSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -699,7 +700,7 @@ function MemberManagementContent() {
                   const kioskAccount = kioskAccounts?.find(
                     (account) => account.userId === member.userId,
                   );
-                  const isCurrentUser = member.userId === session?.user.id;
+                  const isCurrentUser = member.userId === userId;
                   const isLastAdmin =
                     member.role === "admin" && adminCount === 1;
                   const disabled =

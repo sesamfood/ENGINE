@@ -26,6 +26,7 @@ import {
   requireMemberManager,
   requireOrganization,
   requirePermission,
+  type OrganizationAuth,
 } from "./lib/auth";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import {
@@ -83,7 +84,7 @@ const accessContextValidator = v.object({
   kiosk: kioskContextValidator,
 });
 
-const runtimeContextValidator = accessContextValidator.extend({
+export const runtimeContextValidator = accessContextValidator.extend({
   locations: v.array(locationOptionValidator),
   disabledFeatures: v.array(featureIdValidator),
   nonEntitledFeatures: v.array(featureIdValidator),
@@ -343,63 +344,66 @@ export const getRuntimeContext = query({
   args: {},
   returns: runtimeContextValidator,
   handler: async (ctx) => {
-    const auth = await requireOrganization(ctx);
-    const unavailableDisplayFromEntitlements =
-      auth.entitlements?.unavailableDisplay;
-    const [settings, location, pinOpen, unavailableDisplay, locations] =
-      await Promise.all([
-        getKioskSettings(ctx, auth),
-        auth.kioskLocationId
-          ? ctx.db.get("locations", auth.kioskLocationId)
-          : Promise.resolve(null),
-        auth.kioskModeEnabled && auth.kioskLocationId
-          ? kioskPinOpen(
-              ctx,
-              auth.organizationId,
-              auth.kioskLocationId,
-              auth.sessionId,
-            )
-          : Promise.resolve(true),
-        unavailableDisplayFromEntitlements !== undefined
-          ? Promise.resolve(unavailableDisplayFromEntitlements)
-          : getDefaultUnavailableDisplay(ctx),
-        listScopedLocationOptions(ctx, auth.organizationId, auth.locationScope),
-      ]);
-    return {
-      role: auth.role,
-      granularity: auth.granularity,
-      permissions: [...auth.permissions],
-      locationScope: {
-        all: auth.locationScope.all,
-        ids: [...auth.locationScope.ids],
-      },
-      kiosk: {
-        isKioskAccount: auth.isKioskAccount,
-        kioskModeEnabled: auth.kioskModeEnabled,
-        locationId: location?._id ?? null,
-        locationName: location?.name ?? null,
-        role: auth.role,
-        settings: settings
-          ? {
-              enabledPages: settings.enabledPages,
-              homePage: settings.homePage,
-              inactivitySeconds: settings.inactivitySeconds,
-              allowLeavingStartOfDay: settings.allowLeavingStartOfDay ?? false,
-              pinFeatures: settings.pinFeatures ?? [],
-              dashboards: settings.dashboards,
-              updatedAt: settings.updatedAt,
-            }
-          : null,
-        pinLocked:
-          auth.kioskModeEnabled && auth.kioskLocationId ? !pinOpen : false,
-      },
-      disabledFeatures: [...auth.disabledFeatures],
-      nonEntitledFeatures: nonEntitledFeatures(auth.entitlements),
-      hideUnavailable: unavailableDisplay === "hidden",
-      locations,
-    };
+    return await getRuntimeContextFor(ctx, await requireOrganization(ctx));
   },
 });
+
+export async function getRuntimeContextFor(ctx: QueryCtx, auth: OrganizationAuth) {
+  const unavailableDisplayFromEntitlements =
+    auth.entitlements?.unavailableDisplay;
+  const [settings, location, pinOpen, unavailableDisplay, locations] =
+    await Promise.all([
+      getKioskSettings(ctx, auth),
+      auth.kioskLocationId
+        ? ctx.db.get("locations", auth.kioskLocationId)
+        : Promise.resolve(null),
+      auth.kioskModeEnabled && auth.kioskLocationId
+        ? kioskPinOpen(
+            ctx,
+            auth.organizationId,
+            auth.kioskLocationId,
+            auth.sessionId,
+          )
+        : Promise.resolve(true),
+      unavailableDisplayFromEntitlements !== undefined
+        ? Promise.resolve(unavailableDisplayFromEntitlements)
+        : getDefaultUnavailableDisplay(ctx),
+      listScopedLocationOptions(ctx, auth.organizationId, auth.locationScope),
+    ]);
+  return {
+    role: auth.role,
+    granularity: auth.granularity,
+    permissions: [...auth.permissions],
+    locationScope: {
+      all: auth.locationScope.all,
+      ids: [...auth.locationScope.ids],
+    },
+    kiosk: {
+      isKioskAccount: auth.isKioskAccount,
+      kioskModeEnabled: auth.kioskModeEnabled,
+      locationId: location?._id ?? null,
+      locationName: location?.name ?? null,
+      role: auth.role,
+      settings: settings
+        ? {
+            enabledPages: settings.enabledPages,
+            homePage: settings.homePage,
+            inactivitySeconds: settings.inactivitySeconds,
+            allowLeavingStartOfDay: settings.allowLeavingStartOfDay ?? false,
+            pinFeatures: settings.pinFeatures ?? [],
+            dashboards: settings.dashboards,
+            updatedAt: settings.updatedAt,
+          }
+        : null,
+      pinLocked:
+        auth.kioskModeEnabled && auth.kioskLocationId ? !pinOpen : false,
+    },
+    disabledFeatures: [...auth.disabledFeatures],
+    nonEntitledFeatures: nonEntitledFeatures(auth.entitlements),
+    hideUnavailable: unavailableDisplay === "hidden",
+    locations,
+  };
+}
 
 export const listRolePermissions = query({
   args: {},
