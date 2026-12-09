@@ -1799,6 +1799,16 @@ export default defineSchema({
       "quantityKey",
       "status",
       "registeredAt",
+    ])
+    .index("by_status_and_activeIn30Days_and_registeredAt", [
+      "status",
+      "activeIn30Days",
+      "registeredAt",
+    ])
+    .index("by_status_and_activeIn90Days_and_registeredAt", [
+      "status",
+      "activeIn90Days",
+      "registeredAt",
     ]),
 
   wasteReportDailySummaries: defineTable({

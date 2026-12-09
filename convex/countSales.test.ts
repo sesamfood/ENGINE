@@ -1,0 +1,403 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { expect, test } from "vitest";
+import { api, components } from "./_generated/api";
+import schema from "./schema";
+import betterAuthSchema from "./betterAuth/schema";
+import { stockSalesFingerprint } from "./lib/salesStock";
+import { salesOrderExternalId } from "./lib/salesRollup";
+
+const modules = import.meta.glob("./**/*.ts");
+const betterAuthModules = import.meta.glob("./betterAuth/**/*.ts");
+
+const HOUR_MS = 60 * 60 * 1_000;
+const DAY_MS = 24 * HOUR_MS;
+
+async function baCreate(
+  t: ReturnType<typeof convexTest>,
+  model: string,
+  data: Record<string, unknown>,
+) {
+  return await t.mutation(components.betterAuth.adapter.create, {
+    input: { model, data },
+  } as never);
+}
+
+async function setupCountSalesFixture(t: ReturnType<typeof convexTest>) {
+  process.env.SITE_URL = "http://localhost:3000";
+  t.registerComponent("betterAuth", betterAuthSchema, betterAuthModules);
+  const now = Date.UTC(2026, 5, 10, 20, 0);
+  const from = Date.UTC(2026, 5, 8, 8, 0);
+  const to = now;
+
+  const user = await baCreate(t, "user", {
+    name: "Ada Lovelace",
+    email: `ada-${now}@example.com`,
+    emailVerified: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const org = await baCreate(t, "organization", {
+    name: "Chain",
+    slug: `chain-${now}`,
+    createdAt: now,
+  });
+  await baCreate(t, "member", {
+    organizationId: org._id,
+    userId: user._id,
+    role: "admin",
+    createdAt: now,
+  });
+  const session = await baCreate(t, "session", {
+    expiresAt: Date.now() + 3_600_000,
+    token: `token-${now}`,
+    createdAt: now,
+    updatedAt: now,
+    userId: user._id,
+    activeOrganizationId: org._id,
+  });
+  const asUser = t.withIdentity({
+    subject: user._id,
+    issuer: "http://localhost:3000",
+    tokenIdentifier: `http://localhost:3000|${user._id}`,
+    sessionId: session._id,
+  } as never);
+
+  const fixture = await t.run(async (ctx) => {
+    await ctx.db.insert("integrationSettings", {
+      organizationId: org._id,
+      integration: "onlinepos",
+      enabled: true,
+      updatedAt: now,
+    });
+    const locationId = await ctx.db.insert("locations", {
+      organizationId: org._id,
+      name: "Centrum",
+      normalizedName: "centrum",
+    });
+    const categoryId = await ctx.db.insert("categories", {
+      organizationId: org._id,
+      name: "Mad",
+      normalizedName: "mad",
+    });
+    const unitId = await ctx.db.insert("units", {
+      organizationId: org._id,
+      name: "stk",
+      normalizedName: "stk",
+    });
+    const productId = await ctx.db.insert("products", {
+      organizationId: org._id,
+      name: "Burger",
+      normalizedName: "burger",
+      categoryId,
+      defaultUnitId: unitId,
+      status: "active",
+      createdBy: user._id,
+      updatedAt: now,
+    });
+    await ctx.db.insert("productUnits", {
+      organizationId: org._id,
+      productId,
+      unitId,
+      factorToDefault: 1,
+    });
+    const integrationId = await ctx.db.insert("onlinePosIntegrations", {
+      organizationId: org._id,
+      token: "test-token",
+      companyId: 42,
+      enabled: true,
+      stockSyncEnabled: true,
+      stockMappingRevision: 1,
+      connectedAt: from - DAY_MS,
+      updatedAt: now,
+    });
+    const connectionId = await ctx.db.insert("onlinePosLocationIntegrations", {
+      organizationId: org._id,
+      masterIntegrationId: integrationId,
+      locationId,
+      token: "loc-token",
+      companyId: 42,
+      connectedAt: from - DAY_MS,
+      updatedAt: now,
+    });
+    await ctx.db.insert("onlinePosSyncStatus", {
+      organizationId: org._id,
+      locationId,
+      state: "idle",
+      syncedThroughAt: to + HOUR_MS,
+      backfillThroughAt: from - DAY_MS,
+      lastSuccessAt: to,
+      updatedAt: to,
+    });
+    await ctx.db.insert("onlinePosProductMappings", {
+      organizationId: org._id,
+      integrationId: undefined,
+      productId,
+      onlinePosProductId: 1001,
+    });
+    const countId = await ctx.db.insert("counts", {
+      organizationId: org._id,
+      locationId,
+      periodKey: "2026-06-10",
+      status: "submitted",
+      submittedAt: to,
+      submittedByName: "Ada Lovelace",
+      createdBy: user._id,
+    });
+    await ctx.db.insert("countReconciliationItems", {
+      organizationId: org._id,
+      countId,
+      productId,
+      productName: "Burger",
+      defaultUnitName: "stk",
+      defaultUnitId: unitId,
+      expectedQuantity: 20,
+      countedQuantity: 10,
+      expectedSinceAt: from,
+      onlinePosStockAccounting: true,
+      onlinePosAppliedSalesQuantity: 0,
+    });
+    return {
+      locationId,
+      productId,
+      unitId,
+      integrationId,
+      connectionId,
+      countId,
+    };
+  });
+
+  return { org, user, asUser, from, to, ...fixture };
+}
+
+test("buildCountWasteReport reuses fetched salesLines for stored and completed-day orders while handling straddling orders", async () => {
+  const t = convexTest(schema, modules);
+  const {
+    org,
+    asUser,
+    from,
+    to,
+    locationId,
+    productId,
+    unitId,
+    connectionId,
+    countId,
+  } = await setupCountSalesFixture(t);
+
+  await t.run(async (ctx) => {
+    // Order 1: Same day as `to`, with stored salesStockApplications matching fetchedLines
+    // (reuses fetchedLines without re-querying salesLines)
+    const order1Time = to - 2 * HOUR_MS;
+    const order1Day = Date.UTC(2026, 5, 10, 0, 0);
+    const order1Id = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: order1Time,
+      dayStart: order1Day,
+      orderNumber: 101,
+      revenue: 20_000,
+      itemCount: 2,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: order1Time,
+    });
+    const order1Line = {
+      externalId: "101:1",
+      externalProductId: "1001",
+      quantity: 2,
+      occurredAt: order1Time,
+      revenue: 20_000,
+    };
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order1Id,
+      occurredAt: order1Line.occurredAt,
+      externalProductId: order1Line.externalProductId,
+      productName: "Burger",
+      quantity: order1Line.quantity,
+      unitPrice: 10_000,
+      revenue: order1Line.revenue,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: order1Line.externalId,
+    });
+    await ctx.db.insert("salesStockApplications", {
+      organizationId: org._id,
+      integrationId: undefined,
+      mappingRevision: 1,
+      locationId,
+      source: "onlinePos",
+      connectionId,
+      externalId: `42:${salesOrderExternalId({
+        locationId,
+        dayStart: order1Day,
+        orderNumber: 101,
+        department: "Main",
+      })}`,
+      dayStart: order1Day,
+      orderNumber: 101,
+      department: "Main",
+      fingerprint: stockSalesFingerprint([order1Line]),
+      activationAt: from - DAY_MS,
+      unmappedQuantity: 0,
+      entries: [
+        {
+          externalId: order1Line.externalId,
+          occurredAt: order1Time,
+          productId,
+          unitId,
+          quantity: 2,
+          eligible: true,
+        },
+      ],
+      applied: [],
+    });
+
+    // Order 2: Earlier day (dayStart + 26h <= to), no salesStockApplications
+    // (resolved directly from fetchedLines without re-querying salesLines)
+    const order2Time = from + HOUR_MS;
+    const order2Day = Date.UTC(2026, 5, 8, 0, 0);
+    const order2Id = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: order2Time,
+      dayStart: order2Day,
+      orderNumber: 102,
+      revenue: 30_000,
+      itemCount: 3,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: order2Time,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order2Id,
+      occurredAt: order2Time,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 3,
+      unitPrice: 10_000,
+      revenue: 30_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "102:1",
+    });
+
+    // Order 3: Straddles `from` (line 1 before `from`, line 2 after `from`)
+    // Must fall back to full order read and only count the in-range entry (qty 1, not qty 4).
+    const order3Day = Date.UTC(2026, 5, 8, 0, 0);
+    const order3Before = from - 30_000;
+    const order3Inside = from + 30_000;
+    const order3Id = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: order3Before,
+      dayStart: order3Day,
+      orderNumber: 103,
+      revenue: 50_000,
+      itemCount: 5,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: order3Inside,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order3Id,
+      occurredAt: order3Before,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 4,
+      unitPrice: 10_000,
+      revenue: 40_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "103:1",
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order3Id,
+      occurredAt: order3Inside,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 1,
+      unitPrice: 10_000,
+      revenue: 10_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "103:2",
+    });
+
+    // Order 4: Straddles `to` (line 1 before `to`, line 2 after `to`)
+    // Must detect totals mismatch, read full order, and only count line 1 (qty 1).
+    const order4Day = Date.UTC(2026, 5, 10, 0, 0);
+    const order4Inside = to - 30_000;
+    const order4After = to + 30_000;
+    const order4Id = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: order4Inside,
+      dayStart: order4Day,
+      orderNumber: 104,
+      revenue: 30_000,
+      itemCount: 3,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: order4After,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order4Id,
+      occurredAt: order4Inside,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 1,
+      unitPrice: 10_000,
+      revenue: 10_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "104:1",
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order4Id,
+      occurredAt: order4After,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 2,
+      unitPrice: 10_000,
+      revenue: 20_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "104:2",
+    });
+  });
+
+  const report = await asUser.query(api.countSales.buildCountWasteReport, {
+    countId,
+  });
+
+  expect(report.salesIncluded).toBe(true);
+  expect(report.salesOmittedReason).toBeNull();
+  // Total in-range sales: 2 (order 1) + 3 (order 2) + 1 (order 3) + 1 (order 4) = 7
+  // Waste: expected (20) - sales (7) - counted (10) = 3
+  expect(report.rows).toEqual([
+    {
+      productName: "Burger",
+      defaultUnitName: "stk",
+      expectedQuantity: 20,
+      salesQuantity: 7,
+      countedQuantity: 10,
+      wasteQuantity: 3,
+    },
+  ]);
+});

@@ -47,7 +47,9 @@ import {
 } from "./lib/dashboardSummaries";
 
 const MAX_PRODUCTS = 500;
-const MAX_CHILD_ROWS = 200;
+const TOP_AMOUNT_CANDIDATES = 10;
+const MAX_TIED_AMOUNT_CANDIDATES = 200;
+const EXPIRY_BATCH_SIZE = 50;
 const MAX_REBUILD_ROWS = 1_000;
 const MAX_QUANTITY = 1_000_000;
 const MIN_PRODUCT_HISTORY = 20;
@@ -308,6 +310,58 @@ function countForPeriod(row: PeriodCounts, period: PopularityPeriod) {
       : row.allTimeCount;
 }
 
+type Shortcut = { unitId: Id<"units">; quantity: number };
+
+function sameShortcuts(
+  left: readonly Shortcut[],
+  right: readonly Shortcut[],
+) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.unitId === right[index]?.unitId &&
+        item.quantity === right[index]?.quantity,
+    )
+  );
+}
+
+function needsUnitNamesForTieBreak(
+  rows: AmountStat[],
+  period: PopularityPeriod,
+) {
+  if (rows.length <= 1) return false;
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = `${countForPeriod(row, period)}:${row.lastRegisteredAt}:${row.quantity}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+async function loadUnitNames(
+  ctx: MutationCtx,
+  rows: AmountStat[],
+  period: PopularityPeriod,
+  cache?: Map<Id<"units">, string>,
+) {
+  const unitNames = cache ?? new Map<Id<"units">, string>();
+  if (!needsUnitNamesForTieBreak(rows, period)) {
+    return unitNames;
+  }
+  const missing = [...new Set(rows.map((row) => row.unitId))].filter(
+    (unitId) => !unitNames.has(unitId),
+  );
+  await Promise.all(
+    missing.map(async (unitId) => {
+      const unit = await ctx.db.get("units", unitId);
+      unitNames.set(unitId, unit?.name ?? "");
+    }),
+  );
+  return unitNames;
+}
+
 function selectTopAmounts(
   rows: AmountStat[],
   period: PopularityPeriod,
@@ -329,14 +383,29 @@ function selectTopAmounts(
     .map((row) => ({ unitId: row.unitId, quantity: row.quantity }));
 }
 
+// Few amounts per product compete for top-2. Read more only when ties at the
+// second place could continue past the first batch.
+async function topCandidates(
+  load: (limit: number) => Promise<AmountStat[]>,
+  period: PopularityPeriod,
+) {
+  const rows = await load(TOP_AMOUNT_CANDIDATES);
+  return rows.length === TOP_AMOUNT_CANDIDATES &&
+    countForPeriod(rows[rows.length - 1], period) ===
+      countForPeriod(rows[1], period)
+    ? await load(MAX_TIED_AMOUNT_CANDIDATES)
+    : rows;
+}
+
 async function topAmounts(
   ctx: MutationCtx,
   organizationId: string,
   locationId: Id<"locations">,
   productId: Id<"products">,
   period: PopularityPeriod,
+  unitNamesCache?: Map<Id<"units">, string>,
 ) {
-  const rows =
+  const load = async (limit: number) =>
     period === "30Days"
       ? await ctx.db
           .query("wasteAmountStats")
@@ -348,7 +417,7 @@ async function topAmounts(
               .gt("count30Days", 0),
           )
           .order("desc")
-          .take(MAX_CHILD_ROWS)
+          .take(limit)
       : period === "90Days"
         ? await ctx.db
             .query("wasteAmountStats")
@@ -360,7 +429,7 @@ async function topAmounts(
                 .gt("count90Days", 0),
             )
             .order("desc")
-            .take(MAX_CHILD_ROWS)
+            .take(limit)
         : await ctx.db
             .query("wasteAmountStats")
             .withIndex("by_org_location_product_all_count", (q) =>
@@ -371,14 +440,9 @@ async function topAmounts(
                 .gt("allTimeCount", 0),
             )
             .order("desc")
-            .take(MAX_CHILD_ROWS);
-  const unitNames = new Map<Id<"units">, string>();
-  await Promise.all(
-    [...new Set(rows.map((row) => row.unitId))].map(async (unitId) => {
-      const unit = await ctx.db.get("units", unitId);
-      unitNames.set(unitId, unit?.name ?? "");
-    }),
-  );
+            .take(limit);
+  const rows = await topCandidates(load, period);
+  const unitNames = await loadUnitNames(ctx, rows, period, unitNamesCache);
   return selectTopAmounts(rows, period, unitNames);
 }
 
@@ -387,8 +451,9 @@ async function topOrganizationAmounts(
   organizationId: string,
   productId: Id<"products">,
   period: PopularityPeriod,
+  unitNamesCache?: Map<Id<"units">, string>,
 ) {
-  const rows =
+  const load = async (limit: number) =>
     period === "30Days"
       ? await ctx.db
           .query("wasteOrganizationAmountStats")
@@ -399,7 +464,7 @@ async function topOrganizationAmounts(
               .gt("count30Days", 0),
           )
           .order("desc")
-          .take(MAX_CHILD_ROWS)
+          .take(limit)
       : period === "90Days"
         ? await ctx.db
             .query("wasteOrganizationAmountStats")
@@ -410,7 +475,7 @@ async function topOrganizationAmounts(
                 .gt("count90Days", 0),
             )
             .order("desc")
-            .take(MAX_CHILD_ROWS)
+            .take(limit)
         : await ctx.db
             .query("wasteOrganizationAmountStats")
             .withIndex("by_org_product_all_count", (q) =>
@@ -420,67 +485,144 @@ async function topOrganizationAmounts(
                 .gt("allTimeCount", 0),
             )
             .order("desc")
-            .take(MAX_CHILD_ROWS);
-  const unitNames = new Map<Id<"units">, string>();
-  await Promise.all(
-    [...new Set(rows.map((row) => row.unitId))].map(async (unitId) => {
-      const unit = await ctx.db.get("units", unitId);
-      unitNames.set(unitId, unit?.name ?? "");
-    }),
-  );
+            .take(limit);
+  const rows = await topCandidates(load, period);
+  const unitNames = await loadUnitNames(ctx, rows, period, unitNamesCache);
   return selectTopAmounts(rows, period, unitNames);
 }
 
-async function refreshTopAmounts(
+async function computeTopAmounts(
   ctx: MutationCtx,
-  registration: Pick<
-    Doc<"wasteRegistrations">,
-    "organizationId" | "locationId" | "productId"
-  >,
-  periods: PopularityPeriod[],
+  organizationId: string,
+  locationId: Id<"locations">,
+  productId: Id<"products">,
+  periods: readonly PopularityPeriod[],
+  unitNamesCache: Map<Id<"units">, string>,
 ) {
-  const stats = await productStats(ctx, registration);
-  if (!stats) return;
-  const patch: Partial<Doc<"wasteProductStats">> = {};
-  for (const period of periods) {
-    const top = await topAmounts(
-      ctx,
-      registration.organizationId,
-      registration.locationId,
-      registration.productId,
-      period,
-    );
-    if (period === "allTime") patch.topAllTime = top;
-    if (period === "30Days") patch.top30Days = top;
-    if (period === "90Days") patch.top90Days = top;
-  }
-  await ctx.db.patch("wasteProductStats", stats._id, patch);
+  const entries = await Promise.all(
+    periods.map(
+      async (period) =>
+        [
+          period,
+          await topAmounts(
+            ctx,
+            organizationId,
+            locationId,
+            productId,
+            period,
+            unitNamesCache,
+          ),
+        ] as const,
+    ),
+  );
+  return Object.fromEntries(entries) as Partial<
+    Record<PopularityPeriod, Shortcut[]>
+  >;
 }
 
-async function refreshOrganizationTopAmounts(
+async function computeOrganizationTopAmounts(
   ctx: MutationCtx,
-  registration: Pick<Doc<"wasteRegistrations">, "organizationId" | "productId">,
-  periods: PopularityPeriod[],
+  organizationId: string,
+  productId: Id<"products">,
+  periods: readonly PopularityPeriod[],
+  unitNamesCache: Map<Id<"units">, string>,
 ) {
-  const stats = await organizationProductStats(
-    ctx,
-    registration.organizationId,
-    registration.productId,
+  const entries = await Promise.all(
+    periods.map(
+      async (period) =>
+        [
+          period,
+          await topOrganizationAmounts(
+            ctx,
+            organizationId,
+            productId,
+            period,
+            unitNamesCache,
+          ),
+        ] as const,
+    ),
   );
-  if (!stats) return;
-  const patch: Partial<Doc<"wasteOrganizationProductStats">> = {};
-  for (const period of periods) {
-    const top = await topOrganizationAmounts(
-      ctx,
-      registration.organizationId,
-      registration.productId,
-      period,
-    );
-    if (period === "allTime") patch.topAllTime = top;
-    if (period === "30Days") patch.top30Days = top;
-    if (period === "90Days") patch.top90Days = top;
+  return Object.fromEntries(entries) as Partial<
+    Record<PopularityPeriod, Shortcut[]>
+  >;
+}
+
+function buildProductStatsPatch<
+  T extends Pick<
+    Doc<"wasteProductStats">,
+    | "allTimeCount"
+    | "count30Days"
+    | "count90Days"
+    | "lastRegisteredAt"
+    | "topAllTime"
+    | "top30Days"
+    | "top90Days"
+  >,
+>(
+  current: T,
+  next: {
+    allTimeCount?: number;
+    count30Days?: number;
+    count90Days?: number;
+    lastRegisteredAt?: number;
+    tops?: Partial<Record<PopularityPeriod, Shortcut[]>>;
+  },
+) {
+  const patch: Partial<
+    Pick<
+      Doc<"wasteProductStats">,
+      | "allTimeCount"
+      | "count30Days"
+      | "count90Days"
+      | "lastRegisteredAt"
+      | "topAllTime"
+      | "top30Days"
+      | "top90Days"
+    >
+  > = {};
+  if (
+    next.allTimeCount !== undefined &&
+    next.allTimeCount !== current.allTimeCount
+  ) {
+    patch.allTimeCount = next.allTimeCount;
   }
-  await ctx.db.patch("wasteOrganizationProductStats", stats._id, patch);
+  if (
+    next.count30Days !== undefined &&
+    next.count30Days !== current.count30Days
+  ) {
+    patch.count30Days = next.count30Days;
+  }
+  if (
+    next.count90Days !== undefined &&
+    next.count90Days !== current.count90Days
+  ) {
+    patch.count90Days = next.count90Days;
+  }
+  if (
+    next.lastRegisteredAt !== undefined &&
+    next.lastRegisteredAt !== current.lastRegisteredAt
+  ) {
+    patch.lastRegisteredAt = next.lastRegisteredAt;
+  }
+  if (
+    next.tops?.allTime &&
+    !sameShortcuts(current.topAllTime, next.tops.allTime)
+  ) {
+    patch.topAllTime = next.tops.allTime;
+  }
+  if (
+    next.tops?.["30Days"] &&
+    !sameShortcuts(current.top30Days, next.tops["30Days"])
+  ) {
+    patch.top30Days = next.tops["30Days"];
+  }
+  if (
+    next.tops?.["90Days"] &&
+    !sameShortcuts(current.top90Days, next.tops["90Days"])
+  ) {
+    patch.top90Days = next.tops["90Days"];
+  }
+  return patch;
 }
 
 async function addRegistrationStats(
@@ -502,104 +644,152 @@ async function addRegistrationStats(
     ),
     organizationAmountStats(ctx, registration),
   ]);
-  if (currentProduct) {
-    await ctx.db.patch("wasteProductStats", currentProduct._id, {
-      allTimeCount: currentProduct.allTimeCount + 1,
-      count30Days: currentProduct.count30Days + Number(registration.activeIn30Days),
-      count90Days: currentProduct.count90Days + Number(registration.activeIn90Days),
-      lastRegisteredAt: Math.max(currentProduct.lastRegisteredAt, registration.registeredAt),
-    });
-  } else {
-    await ctx.db.insert("wasteProductStats", {
-      organizationId: registration.organizationId,
-      locationId: registration.locationId,
-      productId: registration.productId,
-      allTimeCount: 1,
-      count30Days: Number(registration.activeIn30Days),
-      count90Days: Number(registration.activeIn90Days),
-      lastRegisteredAt: registration.registeredAt,
-      topAllTime: [],
-      top30Days: [],
-      top90Days: [],
-    });
-  }
-  if (currentAmount) {
-    await ctx.db.patch("wasteAmountStats", currentAmount._id, {
-      allTimeCount: currentAmount.allTimeCount + 1,
-      count30Days: currentAmount.count30Days + Number(registration.activeIn30Days),
-      count90Days: currentAmount.count90Days + Number(registration.activeIn90Days),
-      lastRegisteredAt: Math.max(currentAmount.lastRegisteredAt, registration.registeredAt),
-    });
-  } else {
-    await ctx.db.insert("wasteAmountStats", {
-      organizationId: registration.organizationId,
-      locationId: registration.locationId,
-      productId: registration.productId,
-      unitId: registration.unitId,
-      quantity: registration.quantity,
-      quantityKey: registration.quantityKey,
-      allTimeCount: 1,
-      count30Days: Number(registration.activeIn30Days),
-      count90Days: Number(registration.activeIn90Days),
-      lastRegisteredAt: registration.registeredAt,
-    });
-  }
-  if (currentOrganizationProduct) {
-    await ctx.db.patch(
-      "wasteOrganizationProductStats",
-      currentOrganizationProduct._id,
-      {
-        allTimeCount: currentOrganizationProduct.allTimeCount + 1,
-        count30Days: currentOrganizationProduct.count30Days + Number(registration.activeIn30Days),
-        count90Days: currentOrganizationProduct.count90Days + Number(registration.activeIn90Days),
-        lastRegisteredAt: Math.max(currentOrganizationProduct.lastRegisteredAt, registration.registeredAt),
-      },
-    );
-  } else {
-    await ctx.db.insert("wasteOrganizationProductStats", {
-      organizationId: registration.organizationId,
-      productId: registration.productId,
-      allTimeCount: 1,
-      count30Days: Number(registration.activeIn30Days),
-      count90Days: Number(registration.activeIn90Days),
-      lastRegisteredAt: registration.registeredAt,
-      topAllTime: [],
-      top30Days: [],
-      top90Days: [],
-    });
-  }
-  if (currentOrganizationAmount) {
-    await ctx.db.patch(
-      "wasteOrganizationAmountStats",
-      currentOrganizationAmount._id,
-      {
-        allTimeCount: currentOrganizationAmount.allTimeCount + 1,
-        count30Days: currentOrganizationAmount.count30Days + Number(registration.activeIn30Days),
-        count90Days: currentOrganizationAmount.count90Days + Number(registration.activeIn90Days),
-        lastRegisteredAt: Math.max(currentOrganizationAmount.lastRegisteredAt, registration.registeredAt),
-      },
-    );
-  } else {
-    await ctx.db.insert("wasteOrganizationAmountStats", {
-      organizationId: registration.organizationId,
-      productId: registration.productId,
-      unitId: registration.unitId,
-      quantity: registration.quantity,
-      quantityKey: registration.quantityKey,
-      allTimeCount: 1,
-      count30Days: Number(registration.activeIn30Days),
-      count90Days: Number(registration.activeIn90Days),
-      lastRegisteredAt: registration.registeredAt,
-    });
-  }
+  const delta30 = Number(registration.activeIn30Days);
+  const delta90 = Number(registration.activeIn90Days);
+
+  // Update amount stats first so top-2 queries see the updated counts in one pass.
   await Promise.all([
-    refreshTopAmounts(ctx, registration, ["allTime", "30Days", "90Days"]),
-    refreshOrganizationTopAmounts(ctx, registration, [
-      "allTime",
-      "30Days",
-      "90Days",
-    ]),
+    currentAmount
+      ? ctx.db.patch("wasteAmountStats", currentAmount._id, {
+          allTimeCount: currentAmount.allTimeCount + 1,
+          count30Days: currentAmount.count30Days + delta30,
+          count90Days: currentAmount.count90Days + delta90,
+          lastRegisteredAt: Math.max(
+            currentAmount.lastRegisteredAt,
+            registration.registeredAt,
+          ),
+        })
+      : ctx.db.insert("wasteAmountStats", {
+          organizationId: registration.organizationId,
+          locationId: registration.locationId,
+          productId: registration.productId,
+          unitId: registration.unitId,
+          quantity: registration.quantity,
+          quantityKey: registration.quantityKey,
+          allTimeCount: 1,
+          count30Days: delta30,
+          count90Days: delta90,
+          lastRegisteredAt: registration.registeredAt,
+        }),
+    currentOrganizationAmount
+      ? ctx.db.patch(
+          "wasteOrganizationAmountStats",
+          currentOrganizationAmount._id,
+          {
+            allTimeCount: currentOrganizationAmount.allTimeCount + 1,
+            count30Days: currentOrganizationAmount.count30Days + delta30,
+            count90Days: currentOrganizationAmount.count90Days + delta90,
+            lastRegisteredAt: Math.max(
+              currentOrganizationAmount.lastRegisteredAt,
+              registration.registeredAt,
+            ),
+          },
+        )
+      : ctx.db.insert("wasteOrganizationAmountStats", {
+          organizationId: registration.organizationId,
+          productId: registration.productId,
+          unitId: registration.unitId,
+          quantity: registration.quantity,
+          quantityKey: registration.quantityKey,
+          allTimeCount: 1,
+          count30Days: delta30,
+          count90Days: delta90,
+          lastRegisteredAt: registration.registeredAt,
+        }),
   ]);
+
+  const periods: PopularityPeriod[] = ["allTime"];
+  if (delta30 > 0) periods.push("30Days");
+  if (delta90 > 0) periods.push("90Days");
+
+  const unitNamesCache = new Map<Id<"units">, string>();
+  const [locationTops, organizationTops] = await Promise.all([
+    computeTopAmounts(
+      ctx,
+      registration.organizationId,
+      registration.locationId,
+      registration.productId,
+      periods,
+      unitNamesCache,
+    ),
+    computeOrganizationTopAmounts(
+      ctx,
+      registration.organizationId,
+      registration.productId,
+      periods,
+      unitNamesCache,
+    ),
+  ]);
+
+  const writes: Promise<unknown>[] = [];
+  if (currentProduct) {
+    const patch = buildProductStatsPatch(currentProduct, {
+      allTimeCount: currentProduct.allTimeCount + 1,
+      count30Days: currentProduct.count30Days + delta30,
+      count90Days: currentProduct.count90Days + delta90,
+      lastRegisteredAt: Math.max(
+        currentProduct.lastRegisteredAt,
+        registration.registeredAt,
+      ),
+      tops: locationTops,
+    });
+    if (Object.keys(patch).length > 0) {
+      writes.push(ctx.db.patch("wasteProductStats", currentProduct._id, patch));
+    }
+  } else {
+    writes.push(
+      ctx.db.insert("wasteProductStats", {
+        organizationId: registration.organizationId,
+        locationId: registration.locationId,
+        productId: registration.productId,
+        allTimeCount: 1,
+        count30Days: delta30,
+        count90Days: delta90,
+        lastRegisteredAt: registration.registeredAt,
+        topAllTime: locationTops.allTime ?? [],
+        top30Days: locationTops["30Days"] ?? [],
+        top90Days: locationTops["90Days"] ?? [],
+      }),
+    );
+  }
+
+  if (currentOrganizationProduct) {
+    const patch = buildProductStatsPatch(currentOrganizationProduct, {
+      allTimeCount: currentOrganizationProduct.allTimeCount + 1,
+      count30Days: currentOrganizationProduct.count30Days + delta30,
+      count90Days: currentOrganizationProduct.count90Days + delta90,
+      lastRegisteredAt: Math.max(
+        currentOrganizationProduct.lastRegisteredAt,
+        registration.registeredAt,
+      ),
+      tops: organizationTops,
+    });
+    if (Object.keys(patch).length > 0) {
+      writes.push(
+        ctx.db.patch(
+          "wasteOrganizationProductStats",
+          currentOrganizationProduct._id,
+          patch,
+        ),
+      );
+    }
+  } else {
+    writes.push(
+      ctx.db.insert("wasteOrganizationProductStats", {
+        organizationId: registration.organizationId,
+        productId: registration.productId,
+        allTimeCount: 1,
+        count30Days: delta30,
+        count90Days: delta90,
+        lastRegisteredAt: registration.registeredAt,
+        topAllTime: organizationTops.allTime ?? [],
+        top30Days: organizationTops["30Days"] ?? [],
+        top90Days: organizationTops["90Days"] ?? [],
+      }),
+    );
+  }
+
+  await Promise.all(writes);
 }
 
 async function latestActiveRegistration(
@@ -697,8 +887,97 @@ async function decrementStats(
       ? latestActiveOrganizationRegistration(ctx, registration, true)
       : null,
   ]);
+  const amountWrites: Promise<unknown>[] = [];
+  if (currentAmount) {
+    const nextAllTime = periods.includes("allTime")
+      ? Math.max(0, currentAmount.allTimeCount - 1)
+      : currentAmount.allTimeCount;
+    const next30 = periods.includes("30Days")
+      ? Math.max(0, currentAmount.count30Days - 1)
+      : currentAmount.count30Days;
+    const next90 = periods.includes("90Days")
+      ? Math.max(0, currentAmount.count90Days - 1)
+      : currentAmount.count90Days;
+    const nextLast = refreshLatest
+      ? (latestAmount?.registeredAt ?? 0)
+      : currentAmount.lastRegisteredAt;
+    if (
+      nextAllTime !== currentAmount.allTimeCount ||
+      next30 !== currentAmount.count30Days ||
+      next90 !== currentAmount.count90Days ||
+      nextLast !== currentAmount.lastRegisteredAt
+    ) {
+      amountWrites.push(
+        ctx.db.patch("wasteAmountStats", currentAmount._id, {
+          allTimeCount: nextAllTime,
+          count30Days: next30,
+          count90Days: next90,
+          lastRegisteredAt: nextLast,
+        }),
+      );
+    }
+  }
+  if (currentOrganizationAmount) {
+    const nextAllTime = periods.includes("allTime")
+      ? Math.max(0, currentOrganizationAmount.allTimeCount - 1)
+      : currentOrganizationAmount.allTimeCount;
+    const next30 = periods.includes("30Days")
+      ? Math.max(0, currentOrganizationAmount.count30Days - 1)
+      : currentOrganizationAmount.count30Days;
+    const next90 = periods.includes("90Days")
+      ? Math.max(0, currentOrganizationAmount.count90Days - 1)
+      : currentOrganizationAmount.count90Days;
+    const nextLast = refreshLatest
+      ? (latestOrganizationAmount?.registeredAt ?? 0)
+      : currentOrganizationAmount.lastRegisteredAt;
+    if (
+      nextAllTime !== currentOrganizationAmount.allTimeCount ||
+      next30 !== currentOrganizationAmount.count30Days ||
+      next90 !== currentOrganizationAmount.count90Days ||
+      nextLast !== currentOrganizationAmount.lastRegisteredAt
+    ) {
+      amountWrites.push(
+        ctx.db.patch(
+          "wasteOrganizationAmountStats",
+          currentOrganizationAmount._id,
+          {
+            allTimeCount: nextAllTime,
+            count30Days: next30,
+            count90Days: next90,
+            lastRegisteredAt: nextLast,
+          },
+        ),
+      );
+    }
+  }
+  await Promise.all(amountWrites);
+
+  const unitNamesCache = new Map<Id<"units">, string>();
+  const [locationTops, organizationTops] = await Promise.all([
+    currentProduct
+      ? computeTopAmounts(
+          ctx,
+          registration.organizationId,
+          registration.locationId,
+          registration.productId,
+          periods,
+          unitNamesCache,
+        )
+      : Promise.resolve(undefined),
+    currentOrganizationProduct
+      ? computeOrganizationTopAmounts(
+          ctx,
+          registration.organizationId,
+          registration.productId,
+          periods,
+          unitNamesCache,
+        )
+      : Promise.resolve(undefined),
+  ]);
+
+  const productWrites: Promise<unknown>[] = [];
   if (currentProduct) {
-    await ctx.db.patch("wasteProductStats", currentProduct._id, {
+    const patch = buildProductStatsPatch(currentProduct, {
       allTimeCount: periods.includes("allTime")
         ? Math.max(0, currentProduct.allTimeCount - 1)
         : currentProduct.allTimeCount,
@@ -711,68 +990,41 @@ async function decrementStats(
       lastRegisteredAt: refreshLatest
         ? (latestProduct?.registeredAt ?? 0)
         : currentProduct.lastRegisteredAt,
+      tops: locationTops,
     });
-  }
-  if (currentAmount) {
-    await ctx.db.patch("wasteAmountStats", currentAmount._id, {
-      allTimeCount: periods.includes("allTime")
-        ? Math.max(0, currentAmount.allTimeCount - 1)
-        : currentAmount.allTimeCount,
-      count30Days: periods.includes("30Days")
-        ? Math.max(0, currentAmount.count30Days - 1)
-        : currentAmount.count30Days,
-      count90Days: periods.includes("90Days")
-        ? Math.max(0, currentAmount.count90Days - 1)
-        : currentAmount.count90Days,
-      lastRegisteredAt: refreshLatest
-        ? (latestAmount?.registeredAt ?? 0)
-        : currentAmount.lastRegisteredAt,
-    });
+    if (Object.keys(patch).length > 0) {
+      productWrites.push(
+        ctx.db.patch("wasteProductStats", currentProduct._id, patch),
+      );
+    }
   }
   if (currentOrganizationProduct) {
-    await ctx.db.patch(
-      "wasteOrganizationProductStats",
-      currentOrganizationProduct._id,
-      {
-        allTimeCount: periods.includes("allTime")
-          ? Math.max(0, currentOrganizationProduct.allTimeCount - 1)
-          : currentOrganizationProduct.allTimeCount,
-        count30Days: periods.includes("30Days")
-          ? Math.max(0, currentOrganizationProduct.count30Days - 1)
-          : currentOrganizationProduct.count30Days,
-        count90Days: periods.includes("90Days")
-          ? Math.max(0, currentOrganizationProduct.count90Days - 1)
-          : currentOrganizationProduct.count90Days,
-        lastRegisteredAt: refreshLatest
-          ? (latestOrganizationProduct?.registeredAt ?? 0)
-          : currentOrganizationProduct.lastRegisteredAt,
-      },
-    );
+    const patch = buildProductStatsPatch(currentOrganizationProduct, {
+      allTimeCount: periods.includes("allTime")
+        ? Math.max(0, currentOrganizationProduct.allTimeCount - 1)
+        : currentOrganizationProduct.allTimeCount,
+      count30Days: periods.includes("30Days")
+        ? Math.max(0, currentOrganizationProduct.count30Days - 1)
+        : currentOrganizationProduct.count30Days,
+      count90Days: periods.includes("90Days")
+        ? Math.max(0, currentOrganizationProduct.count90Days - 1)
+        : currentOrganizationProduct.count90Days,
+      lastRegisteredAt: refreshLatest
+        ? (latestOrganizationProduct?.registeredAt ?? 0)
+        : currentOrganizationProduct.lastRegisteredAt,
+      tops: organizationTops,
+    });
+    if (Object.keys(patch).length > 0) {
+      productWrites.push(
+        ctx.db.patch(
+          "wasteOrganizationProductStats",
+          currentOrganizationProduct._id,
+          patch,
+        ),
+      );
+    }
   }
-  if (currentOrganizationAmount) {
-    await ctx.db.patch(
-      "wasteOrganizationAmountStats",
-      currentOrganizationAmount._id,
-      {
-        allTimeCount: periods.includes("allTime")
-          ? Math.max(0, currentOrganizationAmount.allTimeCount - 1)
-          : currentOrganizationAmount.allTimeCount,
-        count30Days: periods.includes("30Days")
-          ? Math.max(0, currentOrganizationAmount.count30Days - 1)
-          : currentOrganizationAmount.count30Days,
-        count90Days: periods.includes("90Days")
-          ? Math.max(0, currentOrganizationAmount.count90Days - 1)
-          : currentOrganizationAmount.count90Days,
-        lastRegisteredAt: refreshLatest
-          ? (latestOrganizationAmount?.registeredAt ?? 0)
-          : currentOrganizationAmount.lastRegisteredAt,
-      },
-    );
-  }
-  await Promise.all([
-    refreshTopAmounts(ctx, registration, periods),
-    refreshOrganizationTopAmounts(ctx, registration, periods),
-  ]);
+  await Promise.all(productWrites);
 }
 
 function reportRow(registration: Doc<"wasteRegistrations">) {
@@ -1022,52 +1274,100 @@ export const listProductViewStatePage = query({
     const auth = await requireWasteRegistrar(ctx, "waste.register");
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, organizationId, args.locationId);
-    const settings = await settingsFor(ctx, organizationId);
-    const result = await paginateActiveProducts(ctx, organizationId, args.paginationOpts, args.locationId);
+    const [, settings, result] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
+      settingsFor(ctx, organizationId),
+      paginateActiveProducts(
+        ctx,
+        organizationId,
+        args.paginationOpts,
+        args.locationId,
+      ),
+    ]);
     return {
       ...result,
-      page: await Promise.all(result.page.map(async (product) => {
-        const [locationStat, config] = await Promise.all([
-          settings.historyScope === "location"
-            ? ctx.db.query("wasteProductStats")
-                .withIndex("by_org_location_product", (q) =>
-                  q.eq("organizationId", organizationId)
-                    .eq("locationId", args.locationId)
-                    .eq("productId", product._id),
-                ).unique()
-            : null,
-          ctx.db.query("wasteProductConfigs")
+      page: await Promise.all(
+        result.page.map(async (product) => {
+          const configPromise = ctx.db
+            .query("wasteProductConfigs")
             .withIndex("by_org_location_product", (q) =>
-              q.eq("organizationId", organizationId)
+              q
+                .eq("organizationId", organizationId)
                 .eq("locationId", args.locationId)
                 .eq("productId", product._id),
-            ).unique(),
-        ]);
-        const stat = locationStat &&
-          countForPeriod(locationStat, settings.popularityPeriod) >= MIN_PRODUCT_HISTORY
-          ? locationStat
-          : (await ctx.db.query("wasteOrganizationProductStats")
-              .withIndex("by_org_product", (q) =>
-                q.eq("organizationId", organizationId).eq("productId", product._id),
-              ).unique()) ?? locationStat;
-        return {
-          productId: product._id,
-          ranking: stat && countForPeriod(stat, settings.popularityPeriod) > 0 ? {
+            )
+            .unique();
+          let stat:
+            | Doc<"wasteProductStats">
+            | Doc<"wasteOrganizationProductStats">
+            | null;
+          let config: Doc<"wasteProductConfigs"> | null;
+          if (settings.historyScope === "organization") {
+            [stat, config] = await Promise.all([
+              ctx.db
+                .query("wasteOrganizationProductStats")
+                .withIndex("by_org_product", (q) =>
+                  q
+                    .eq("organizationId", organizationId)
+                    .eq("productId", product._id),
+                )
+                .unique(),
+              configPromise,
+            ]);
+          } else {
+            const [locationStat, loadedConfig] = await Promise.all([
+              ctx.db
+                .query("wasteProductStats")
+                .withIndex("by_org_location_product", (q) =>
+                  q
+                    .eq("organizationId", organizationId)
+                    .eq("locationId", args.locationId)
+                    .eq("productId", product._id),
+                )
+                .unique(),
+              configPromise,
+            ]);
+            config = loadedConfig;
+            stat =
+              locationStat &&
+              countForPeriod(locationStat, settings.popularityPeriod) >=
+                MIN_PRODUCT_HISTORY
+                ? locationStat
+                : ((await ctx.db
+                    .query("wasteOrganizationProductStats")
+                    .withIndex("by_org_product", (q) =>
+                      q
+                        .eq("organizationId", organizationId)
+                        .eq("productId", product._id),
+                    )
+                    .unique()) ?? locationStat);
+          }
+          return {
             productId: product._id,
-            count: countForPeriod(stat, settings.popularityPeriod),
-            lastRegisteredAt: stat.lastRegisteredAt,
-            learnedShortcuts: settings.popularityPeriod === "30Days"
-              ? stat.top30Days
-              : settings.popularityPeriod === "90Days" ? stat.top90Days : stat.topAllTime,
-          } : null,
-          config: config ? {
-            productId: product._id,
-            pinnedAt: config.pinnedAt ?? null,
-            shortcutOverrides: config.shortcutOverrides ?? null,
-          } : null,
-        };
-      })),
+            ranking:
+              stat && countForPeriod(stat, settings.popularityPeriod) > 0
+                ? {
+                    productId: product._id,
+                    count: countForPeriod(stat, settings.popularityPeriod),
+                    lastRegisteredAt: stat.lastRegisteredAt,
+                    learnedShortcuts:
+                      settings.popularityPeriod === "30Days"
+                        ? stat.top30Days
+                        : settings.popularityPeriod === "90Days"
+                          ? stat.top90Days
+                          : stat.topAllTime,
+                  }
+                : null,
+            config: config
+              ? {
+                  productId: product._id,
+                  pinnedAt: config.pinnedAt ?? null,
+                  shortcutOverrides: config.shortcutOverrides ?? null,
+                }
+              : null,
+          };
+        }),
+      ),
     };
   },
 });
@@ -1083,9 +1383,21 @@ export const getViewState = query({
     const auth = await requireWasteRegistrar(ctx, "waste.register");
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, organizationId, args.locationId);
-    const settings = await settingsFor(ctx, organizationId);
-    if (args.omitProducts) {
+    const [, settings, configs] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
+      settingsFor(ctx, organizationId),
+      args.omitProducts
+        ? Promise.resolve(null)
+        : ctx.db
+            .query("wasteProductConfigs")
+            .withIndex("by_org_location_pinned", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("locationId", args.locationId),
+            )
+            .take(MAX_PRODUCTS + 1),
+    ]);
+    if (args.omitProducts || !configs) {
       return {
         settings: {
           popularityPeriod: settings.popularityPeriod,
@@ -1095,64 +1407,68 @@ export const getViewState = query({
         configs: [],
       };
     }
-    const locationStats =
+    const [locationStats, organizationStats] = await Promise.all([
       settings.historyScope === "location"
         ? settings.popularityPeriod === "30Days"
-          ? await ctx.db
+          ? ctx.db
               .query("wasteProductStats")
               .withIndex("by_org_location_30_count", (q) =>
                 q
                   .eq("organizationId", organizationId)
-                  .eq("locationId", args.locationId),
+                  .eq("locationId", args.locationId)
+                  .gt("count30Days", 0),
               )
               .order("desc")
               .take(MAX_PRODUCTS + 1)
           : settings.popularityPeriod === "90Days"
-            ? await ctx.db
+            ? ctx.db
                 .query("wasteProductStats")
                 .withIndex("by_org_location_90_count", (q) =>
                   q
                     .eq("organizationId", organizationId)
-                    .eq("locationId", args.locationId),
+                    .eq("locationId", args.locationId)
+                    .gt("count90Days", 0),
                 )
                 .order("desc")
                 .take(MAX_PRODUCTS + 1)
-            : await ctx.db
+            : ctx.db
                 .query("wasteProductStats")
                 .withIndex("by_org_location_all_count", (q) =>
                   q
                     .eq("organizationId", organizationId)
-                    .eq("locationId", args.locationId),
+                    .eq("locationId", args.locationId)
+                    .gt("allTimeCount", 0),
                 )
                 .order("desc")
                 .take(MAX_PRODUCTS + 1)
-        : null;
-    const organizationStats =
+        : Promise.resolve(null),
       settings.popularityPeriod === "30Days"
-        ? await ctx.db
+        ? ctx.db
             .query("wasteOrganizationProductStats")
             .withIndex("by_org_30_count", (q) =>
-              q.eq("organizationId", organizationId),
+              q.eq("organizationId", organizationId).gt("count30Days", 0),
             )
             .order("desc")
             .take(MAX_PRODUCTS + 1)
         : settings.popularityPeriod === "90Days"
-          ? await ctx.db
+          ? ctx.db
               .query("wasteOrganizationProductStats")
               .withIndex("by_org_90_count", (q) =>
-                q.eq("organizationId", organizationId),
+                q.eq("organizationId", organizationId).gt("count90Days", 0),
               )
               .order("desc")
               .take(MAX_PRODUCTS + 1)
-          : await ctx.db
+          : ctx.db
               .query("wasteOrganizationProductStats")
               .withIndex("by_org_all_count", (q) =>
-                q.eq("organizationId", organizationId),
+                q.eq("organizationId", organizationId).gt("allTimeCount", 0),
               )
               .order("desc")
-              .take(MAX_PRODUCTS + 1);
+              .take(MAX_PRODUCTS + 1),
+    ]);
     requireCompleteProductSet(locationStats ?? []);
     requireCompleteProductSet(organizationStats);
+    requireCompleteProductSet(configs);
     const locationByProduct = new Map(
       (locationStats ?? []).map((row) => [row.productId, row]),
     );
@@ -1177,15 +1493,6 @@ export const getViewState = query({
               (row) => !organizationProductIds.has(row.productId),
             ),
           ];
-    const configs = await ctx.db
-      .query("wasteProductConfigs")
-      .withIndex("by_org_location_pinned", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId),
-      )
-      .take(MAX_PRODUCTS + 1);
-    requireCompleteProductSet(configs);
     return {
       settings: {
         popularityPeriod: settings.popularityPeriod,
@@ -1270,10 +1577,6 @@ export async function reconcileOnlinePosWaste(
     await adjustReportSummary(ctx, registration, 1);
     await reconcileDashboardSummary(ctx, "waste", null, registration, summaryTimeZone);
     await addRegistrationStats(ctx, registration);
-    if (registration.activeIn30Days)
-      await ctx.scheduler.runAt(refund.registeredAt + DAYS_30_MS, internal.waste.expireRegistrationFrom30DayStats, { registrationId });
-    if (registration.activeIn90Days)
-      await ctx.scheduler.runAt(refund.registeredAt + DAYS_90_MS, internal.waste.expireRegistrationFrom90DayStats, { registrationId });
     ids.push(registrationId);
   }
   for (const registration of remaining.values()) {
@@ -1329,21 +1632,23 @@ export const registerWaste = mutation({
         .unique(),
       ctx.db.get("units", args.unitId),
     ]);
-    await requireLocationProduct(
-      ctx,
-      organizationId,
-      location._id,
-      product._id,
-    );
     if (!productUnit || !unit || unit.organizationId !== organizationId) {
       throw new ConvexError("Produktets enhed blev ikke fundet");
     }
-    const defaultUnit = await ctx.db.get("units", product.defaultUnitId);
+    const [, defaultUnit, summaryTimeZone] = await Promise.all([
+      requireLocationProduct(
+        ctx,
+        organizationId,
+        location._id,
+        product._id,
+      ),
+      ctx.db.get("units", product.defaultUnitId),
+      dashboardSummaryTimeZone(ctx, organizationId),
+    ]);
     if (!defaultUnit || defaultUnit.organizationId !== organizationId) {
       throw new ConvexError("Produktets standardenhed blev ikke fundet");
     }
     const now = Date.now();
-    const summaryTimeZone = await dashboardSummaryTimeZone(ctx, organizationId);
     const defaultQuantity = normalizeStock(
       quantity * productUnit.factorToDefault,
     );
@@ -1392,18 +1697,6 @@ export const registerWaste = mutation({
       { kind: "waste", occurredAt: now, sourceId: registrationId },
     );
     await addRegistrationStats(ctx, registration);
-    await Promise.all([
-      ctx.scheduler.runAt(
-        now + DAYS_30_MS,
-        internal.waste.expireRegistrationFrom30DayStats,
-        { registrationId },
-      ),
-      ctx.scheduler.runAt(
-        now + DAYS_90_MS,
-        internal.waste.expireRegistrationFrom90DayStats,
-        { registrationId },
-      ),
-    ]);
     return {
       registrationId,
       productName: product.name,
@@ -1707,49 +2000,261 @@ export const voidWasteRegistration = mutation({
   },
 });
 
+// Kept as zero-read compatibility handlers for already-scheduled legacy jobs.
+// Actual 30-day and 90-day expirations are processed in batches by expireStaleStatsBatch.
 export const expireRegistrationFrom30DayStats = internalMutation({
   args: { registrationId: v.id("wasteRegistrations") },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const registration = await ctx.db.get(
-      "wasteRegistrations",
-      args.registrationId,
-    );
-    if (
-      !registration ||
-      registration.status !== "active" ||
-      !registration.activeIn30Days
-    ) {
-      return null;
-    }
-    await ctx.db.patch("wasteRegistrations", registration._id, {
-      activeIn30Days: false,
-    });
-    await decrementStats(ctx, registration, ["30Days"], false);
-    return null;
-  },
+  handler: async () => null,
 });
 
 export const expireRegistrationFrom90DayStats = internalMutation({
   args: { registrationId: v.id("wasteRegistrations") },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const registration = await ctx.db.get(
-      "wasteRegistrations",
-      args.registrationId,
-    );
-    if (
-      !registration ||
-      registration.status !== "active" ||
-      !registration.activeIn90Days
-    ) {
-      return null;
+  handler: async () => null,
+});
+
+export const expireStaleStatsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    expired30Count: v.number(),
+    expired90Count: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const cutoff30 = now - DAYS_30_MS;
+    const cutoff90 = now - DAYS_90_MS;
+
+    const [expired30, expired90] = await Promise.all([
+      ctx.db
+        .query("wasteRegistrations")
+        .withIndex("by_status_and_activeIn30Days_and_registeredAt", (q) =>
+          q
+            .eq("status", "active")
+            .eq("activeIn30Days", true)
+            .lte("registeredAt", cutoff30),
+        )
+        .take(EXPIRY_BATCH_SIZE),
+      ctx.db
+        .query("wasteRegistrations")
+        .withIndex("by_status_and_activeIn90Days_and_registeredAt", (q) =>
+          q
+            .eq("status", "active")
+            .eq("activeIn90Days", true)
+            .lte("registeredAt", cutoff90),
+        )
+        .take(EXPIRY_BATCH_SIZE),
+    ]);
+
+    if (expired30.length === 0 && expired90.length === 0) {
+      return { expired30Count: 0, expired90Count: 0, hasMore: false };
     }
-    await ctx.db.patch("wasteRegistrations", registration._id, {
-      activeIn90Days: false,
-    });
-    await decrementStats(ctx, registration, ["90Days"], false);
-    return null;
+
+    const byRegistrationId = new Map<
+      Id<"wasteRegistrations">,
+      {
+        registration: Doc<"wasteRegistrations">;
+        expire30: boolean;
+        expire90: boolean;
+      }
+    >();
+    for (const registration of expired30) {
+      byRegistrationId.set(registration._id, {
+        registration,
+        expire30: true,
+        expire90: false,
+      });
+    }
+    for (const registration of expired90) {
+      const existing = byRegistrationId.get(registration._id);
+      if (existing) {
+        existing.expire90 = true;
+      } else {
+        byRegistrationId.set(registration._id, {
+          registration,
+          expire30: false,
+          expire90: true,
+        });
+      }
+    }
+
+    await Promise.all(
+      [...byRegistrationId.values()].map(
+        ({ registration, expire30, expire90 }) =>
+          ctx.db.patch("wasteRegistrations", registration._id, {
+            ...(expire30 ? { activeIn30Days: false } : {}),
+            ...(expire90 ? { activeIn90Days: false } : {}),
+          }),
+      ),
+    );
+
+    const amountDeltas = new Map<
+      string,
+      { registration: Doc<"wasteRegistrations">; d30: number; d90: number }
+    >();
+    const orgAmountDeltas = new Map<
+      string,
+      { registration: Doc<"wasteRegistrations">; d30: number; d90: number }
+    >();
+    const productDeltas = new Map<
+      string,
+      { registration: Doc<"wasteRegistrations">; d30: number; d90: number }
+    >();
+    const orgProductDeltas = new Map<
+      string,
+      { registration: Doc<"wasteRegistrations">; d30: number; d90: number }
+    >();
+
+    for (const { registration, expire30, expire90 } of byRegistrationId.values()) {
+      const d30 = Number(expire30);
+      const d90 = Number(expire90);
+
+      const amountKey = `${registration.organizationId}:${registration.locationId}:${registration.productId}:${registration.unitId}:${registration.quantityKey}`;
+      const amountEntry = amountDeltas.get(amountKey);
+      if (amountEntry) {
+        amountEntry.d30 += d30;
+        amountEntry.d90 += d90;
+      } else {
+        amountDeltas.set(amountKey, { registration, d30, d90 });
+      }
+
+      const orgAmountKey = `${registration.organizationId}:${registration.productId}:${registration.unitId}:${registration.quantityKey}`;
+      const orgAmountEntry = orgAmountDeltas.get(orgAmountKey);
+      if (orgAmountEntry) {
+        orgAmountEntry.d30 += d30;
+        orgAmountEntry.d90 += d90;
+      } else {
+        orgAmountDeltas.set(orgAmountKey, { registration, d30, d90 });
+      }
+
+      const productKey = `${registration.organizationId}:${registration.locationId}:${registration.productId}`;
+      const productEntry = productDeltas.get(productKey);
+      if (productEntry) {
+        productEntry.d30 += d30;
+        productEntry.d90 += d90;
+      } else {
+        productDeltas.set(productKey, { registration, d30, d90 });
+      }
+
+      const orgProductKey = `${registration.organizationId}:${registration.productId}`;
+      const orgProductEntry = orgProductDeltas.get(orgProductKey);
+      if (orgProductEntry) {
+        orgProductEntry.d30 += d30;
+        orgProductEntry.d90 += d90;
+      } else {
+        orgProductDeltas.set(orgProductKey, { registration, d30, d90 });
+      }
+    }
+
+    await Promise.all([
+      ...[...amountDeltas.values()].map(async ({ registration, d30, d90 }) => {
+        const current = await amountStats(ctx, registration);
+        if (!current) return;
+        const next30 = Math.max(0, current.count30Days - d30);
+        const next90 = Math.max(0, current.count90Days - d90);
+        if (next30 === current.count30Days && next90 === current.count90Days) {
+          return;
+        }
+        await ctx.db.patch("wasteAmountStats", current._id, {
+          count30Days: next30,
+          count90Days: next90,
+        });
+      }),
+      ...[...orgAmountDeltas.values()].map(
+        async ({ registration, d30, d90 }) => {
+          const current = await organizationAmountStats(ctx, registration);
+          if (!current) return;
+          const next30 = Math.max(0, current.count30Days - d30);
+          const next90 = Math.max(0, current.count90Days - d90);
+          if (
+            next30 === current.count30Days &&
+            next90 === current.count90Days
+          ) {
+            return;
+          }
+          await ctx.db.patch("wasteOrganizationAmountStats", current._id, {
+            count30Days: next30,
+            count90Days: next90,
+          });
+        },
+      ),
+    ]);
+
+    const unitNamesCache = new Map<Id<"units">, string>();
+    await Promise.all([
+      ...[...productDeltas.values()].map(async ({ registration, d30, d90 }) => {
+        const current = await productStats(ctx, registration);
+        if (!current) return;
+        const periods: PopularityPeriod[] = [];
+        if (d30 > 0) periods.push("30Days");
+        if (d90 > 0) periods.push("90Days");
+        const tops = await computeTopAmounts(
+          ctx,
+          registration.organizationId,
+          registration.locationId,
+          registration.productId,
+          periods,
+          unitNamesCache,
+        );
+        const patch = buildProductStatsPatch(current, {
+          count30Days: Math.max(0, current.count30Days - d30),
+          count90Days: Math.max(0, current.count90Days - d90),
+          tops,
+        });
+        if (Object.keys(patch).length > 0) {
+          await ctx.db.patch("wasteProductStats", current._id, patch);
+        }
+      }),
+      ...[...orgProductDeltas.values()].map(
+        async ({ registration, d30, d90 }) => {
+          const current = await organizationProductStats(
+            ctx,
+            registration.organizationId,
+            registration.productId,
+          );
+          if (!current) return;
+          const periods: PopularityPeriod[] = [];
+          if (d30 > 0) periods.push("30Days");
+          if (d90 > 0) periods.push("90Days");
+          const tops = await computeOrganizationTopAmounts(
+            ctx,
+            registration.organizationId,
+            registration.productId,
+            periods,
+            unitNamesCache,
+          );
+          const patch = buildProductStatsPatch(current, {
+            count30Days: Math.max(0, current.count30Days - d30),
+            count90Days: Math.max(0, current.count90Days - d90),
+            tops,
+          });
+          if (Object.keys(patch).length > 0) {
+            await ctx.db.patch(
+              "wasteOrganizationProductStats",
+              current._id,
+              patch,
+            );
+          }
+        },
+      ),
+    ]);
+
+    const hasMore =
+      expired30.length === EXPIRY_BATCH_SIZE ||
+      expired90.length === EXPIRY_BATCH_SIZE;
+    if (hasMore) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.waste.expireStaleStatsBatch,
+        {},
+      );
+    }
+    return {
+      expired30Count: expired30.length,
+      expired90Count: expired90.length,
+      hasMore,
+    };
   },
 });
 
