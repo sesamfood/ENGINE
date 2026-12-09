@@ -15,7 +15,7 @@ import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import posthog from "posthog-js";
+import { captureEvent } from "@/lib/analytics";
 import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 
@@ -126,7 +126,7 @@ export function OnboardingForm({ canCreate }: { canCreate: boolean }) {
         return;
       }
 
-      posthog.capture("organization_created", {
+      captureEvent("organization_created", {
         organization_id: result.data.id,
       });
 
@@ -170,7 +170,7 @@ export function OnboardingForm({ canCreate }: { canCreate: boolean }) {
         return;
       }
 
-      posthog.capture("organization_joined", {
+      captureEvent("organization_joined", {
         organization_id: result.data.member.organizationId,
       });
 

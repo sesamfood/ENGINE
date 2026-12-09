@@ -52,7 +52,12 @@ import {
   type CSSProperties,
 } from "react";
 import { toast } from "sonner";
-import posthog from "posthog-js";
+import {
+  identifyUser,
+  registerAnalyticsProperties,
+  resetAnalytics,
+  setAnalyticsGroup,
+} from "@/lib/analytics";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { KioskPinGate } from "@/components/kiosk/kiosk-pin-gate";
@@ -357,9 +362,9 @@ function AnalyticsIdentity() {
 
   useEffect(() => {
     if (!userId || !organizationId || !role) return;
-    posthog.identify(userId, { name, email, role, kiosk });
-    posthog.group("organization", organizationId, { name: organizationName });
-    posthog.register({
+    identifyUser(userId, { name, email, role, kiosk });
+    setAnalyticsGroup("organization", organizationId, { name: organizationName });
+    registerAnalyticsProperties({
       organization_id: organizationId,
       organization_name: organizationName,
       role,
@@ -1715,7 +1720,7 @@ export function AppShell({
       .signOut()
       .then((result) => {
         if (!result.error) {
-          posthog.reset();
+          resetAnalytics();
           clearLocalDrafts();
         }
         if (cancelled) return;

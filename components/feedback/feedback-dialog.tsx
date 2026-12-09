@@ -5,7 +5,7 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
-import posthog from "posthog-js";
+import { captureEvent, getSessionReplayUrl } from "@/lib/analytics";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -98,12 +98,10 @@ function FeedbackForm({
     setSubmitting(true);
     try {
       // The link opens a minute before submitting to show what led up to it.
-      const sessionReplayUrl = posthog.__loaded
-        ? posthog.get_session_replay_url({
-            withTimestamp: true,
-            timestampLookBack: 60,
-          })
-        : undefined;
+      const sessionReplayUrl = getSessionReplayUrl({
+        withTimestamp: true,
+        timestampLookBack: 60,
+      });
       const screenshotStorageId = screenshot
         ? await uploadScreenshot(screenshot)
         : undefined;
@@ -115,7 +113,7 @@ function FeedbackForm({
         ...(screenshotStorageId ? { screenshotStorageId } : {}),
         ...(sessionReplayUrl ? { sessionReplayUrl } : {}),
       });
-      posthog.capture("feedback_submitted", {
+      captureEvent("feedback_submitted", {
         area,
         type,
         title: trimmedTitle,
