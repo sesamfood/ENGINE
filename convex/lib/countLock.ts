@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getLocationCountWindow } from "./countWindow";
-import { getDisabledFeatures } from "./features";
+import { getDisabledFeatures, type FeatureId } from "./features";
 
 type CountLockContext = QueryCtx | MutationCtx;
 
@@ -11,13 +11,18 @@ export async function otherFeaturesLockState(
   organizationId: string,
   locationId: Id<"locations">,
   now: number,
+  knownDisabledFeatures?: ReadonlySet<FeatureId>,
 ) {
-  const location = await ctx.db.get("locations", locationId);
+  const [location, disabledFeatures] = await Promise.all([
+    ctx.db.get("locations", locationId),
+    knownDisabledFeatures ??
+      getDisabledFeatures(ctx, organizationId).then((ids) => new Set(ids)),
+  ]);
   if (!location || location.organizationId !== organizationId) {
     throw new ConvexError("Lokationen blev ikke fundet");
   }
 
-  if ((await getDisabledFeatures(ctx, organizationId)).includes("count")) {
+  if (disabledFeatures.has("count")) {
     return { isLocked: false, nextTransitionAt: null };
   }
 

@@ -51,7 +51,7 @@ export async function getLocationOpeningHours(
   location: Doc<"locations">,
 ) {
   const [timeZone, specials, settings] = await Promise.all([
-    resolveTimeZone(ctx, organizationId, location._id),
+    resolveTimeZone(ctx, organizationId, location),
     ctx.db
       .query("locationSpecialOpeningHours")
       .withIndex("by_organizationId_and_locationId_and_date", (q) =>

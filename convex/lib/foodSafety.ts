@@ -80,45 +80,46 @@ export async function loadTemplateVersionsUntil(
   startInclusive: number,
   endExclusive: number,
 ) {
-  const rangeVersions = await ctx.db
-    .query("foodSafetyTemplateVersions")
-    .withIndex("by_organizationId_and_validFrom", (q) =>
-      q
-        .eq("organizationId", organizationId)
-        .gte("validFrom", startInclusive)
-        .lt("validFrom", endExclusive),
-    )
-    .take(MAX_TEMPLATE_VERSIONS + 1);
+  const [rangeVersions, activeTemplates, archivedTemplates] = await Promise.all([
+    ctx.db
+      .query("foodSafetyTemplateVersions")
+      .withIndex("by_organizationId_and_validFrom", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .gte("validFrom", startInclusive)
+          .lt("validFrom", endExclusive),
+      )
+      .take(MAX_TEMPLATE_VERSIONS + 1),
+    ctx.db
+      .query("foodSafetyTemplates")
+      .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
+        q.eq("organizationId", organizationId).eq("status", "active"),
+      )
+      .take(MAX_ACTIVE_TEMPLATES + 1),
+    ctx.db
+      .query("foodSafetyTemplates")
+      .withIndex("by_organizationId_and_status_and_archivedAt", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("status", "archived")
+          .gt("archivedAt", startInclusive),
+      )
+      .take(MAX_ARCHIVED_TEMPLATES + 1),
+  ]);
   if (rangeVersions.length > MAX_TEMPLATE_VERSIONS) {
     throw new ConvexError("Der er for mange kontrolversioner i perioden");
+  }
+  if (activeTemplates.length > MAX_ACTIVE_TEMPLATES) {
+    throw new ConvexError("Der er for mange aktive kontroller");
+  }
+  if (archivedTemplates.length > MAX_ARCHIVED_TEMPLATES) {
+    throw new ConvexError("Der er for mange arkiverede kontroller");
   }
 
   const templateIds = new Set<Id<"foodSafetyTemplates">>(
     rangeVersions.map((version) => version.templateId),
   );
-  const activeTemplates = await ctx.db
-    .query("foodSafetyTemplates")
-    .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
-      q.eq("organizationId", organizationId).eq("status", "active"),
-    )
-    .take(MAX_ACTIVE_TEMPLATES + 1);
-  if (activeTemplates.length > MAX_ACTIVE_TEMPLATES) {
-    throw new ConvexError("Der er for mange aktive kontroller");
-  }
   for (const template of activeTemplates) templateIds.add(template._id);
-
-  const archivedTemplates = await ctx.db
-    .query("foodSafetyTemplates")
-    .withIndex("by_organizationId_and_status_and_archivedAt", (q) =>
-      q
-        .eq("organizationId", organizationId)
-        .eq("status", "archived")
-        .gt("archivedAt", startInclusive),
-    )
-    .take(MAX_ARCHIVED_TEMPLATES + 1);
-  if (archivedTemplates.length > MAX_ARCHIVED_TEMPLATES) {
-    throw new ConvexError("Der er for mange arkiverede kontroller");
-  }
   for (const template of archivedTemplates) templateIds.add(template._id);
 
   const predecessors = await Promise.all(
@@ -172,20 +173,26 @@ export function requireFiniteNow(now: number) {
 export async function foodSafetyDateContext(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
-  locationId: Id<"locations">,
+  locationOrId: Id<"locations"> | Doc<"locations">,
   now: number,
 ) {
   requireFiniteNow(now);
-  const timeZone = await resolveTimeZone(ctx, organizationId, locationId);
+  const timeZone = await resolveTimeZone(ctx, organizationId, locationOrId);
   return { timeZone, todayDateKey: dateKeyInZone(now, timeZone) };
 }
 
-export async function resolveLocationId(
+export async function resolveLocation(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
   filter: { locationId: Id<"locations"> } | { locationIds: Id<"locations">[] } | "all",
 ) {
-  if (typeof filter === "object" && "locationId" in filter) return filter.locationId;
+  if (typeof filter === "object" && "locationId" in filter) {
+    const location = await ctx.db.get("locations", filter.locationId);
+    if (!location || location.organizationId !== organizationId) {
+      throw new ConvexError("Lokationen blev ikke fundet");
+    }
+    return location;
+  }
   const locations = await ctx.db
     .query("locations")
     .withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", organizationId))
@@ -194,7 +201,7 @@ export async function resolveLocationId(
     ? locations.find((location) => filter.locationIds.includes(location._id))
     : locations[0];
   if (!allowed) throw new ConvexError("Vælg en lokation");
-  return allowed._id;
+  return allowed;
 }
 
 export function occurrenceForTemplate(
@@ -274,16 +281,24 @@ export async function versionMedia(
   ctx: QueryCtx,
   version: { imageStorageId: Id<"_storage"> | null; videoStorageId: Id<"_storage"> | null; toolProductIds: Id<"products">[] },
 ) {
-  const products = await Promise.all(version.toolProductIds.map((id) => ctx.db.get("products", id)));
-  return {
-    imageUrl: version.imageStorageId ? await ctx.storage.getUrl(version.imageStorageId) : null,
-    videoUrl: version.videoStorageId ? await ctx.storage.getUrl(version.videoStorageId) : null,
-    tools: await Promise.all(products.filter((product) => product !== null).map(async (product) => ({
-      id: product._id,
-      name: product.name,
-      imageUrl: product.imageStorageId ? await ctx.storage.getUrl(product.imageStorageId) : null,
-    }))),
-  };
+  const [imageUrl, videoUrl, tools] = await Promise.all([
+    version.imageStorageId ? ctx.storage.getUrl(version.imageStorageId) : Promise.resolve(null),
+    version.videoStorageId ? ctx.storage.getUrl(version.videoStorageId) : Promise.resolve(null),
+    (async () => {
+      if (!version.toolProductIds.length) return [];
+      const products = await Promise.all(version.toolProductIds.map((id) => ctx.db.get("products", id)));
+      return await Promise.all(
+        products
+          .filter((product) => product !== null)
+          .map(async (product) => ({
+            id: product._id,
+            name: product.name,
+            imageUrl: product.imageStorageId ? await ctx.storage.getUrl(product.imageStorageId) : null,
+          })),
+      );
+    })(),
+  ]);
+  return { imageUrl, videoUrl, tools };
 }
 
 export function planItem(

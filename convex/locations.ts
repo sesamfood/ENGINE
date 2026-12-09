@@ -127,16 +127,29 @@ export const listLocations = query({
             auth.locationScope.all || auth.locationScope.ids.has(location._id),
         )
         .map(async (location) => {
-          const [
-            usedAsFrom,
-            usedAsTo,
-            count,
-            stock,
-            locationProduct,
-            unusedLocationProduct,
-            countArea,
-            countExclusion,
-          ] = await Promise.all([
+          // Most locations in use have stock or a Count, so check those first.
+          const common = await Promise.all([
+            ctx.db
+              .query("locationStock")
+              .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
+              )
+              .first(),
+            ctx.db
+              .query("counts")
+              .withIndex("by_organizationId_and_locationId_and_periodKey", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
+              )
+              .first(),
+          ]);
+          if (common.some(Boolean)) {
+            return { id: location._id, name: location.name, inUse: true };
+          }
+          const rest = await Promise.all([
             ctx.db
               .query("transfers")
               .withIndex("by_organizationId_and_fromLocationId", (q) =>
@@ -154,80 +167,40 @@ export const listLocations = query({
               )
               .first(),
             ctx.db
-              .query("counts")
-              .withIndex(
-                "by_organizationId_and_locationId_and_periodKey",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
-              )
-              .first(),
-            ctx.db
-              .query("locationStock")
-              .withIndex(
-                "by_organizationId_and_locationId_and_productId",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
-              )
-              .first(),
-            ctx.db
               .query("locationProducts")
-              .withIndex(
-                "by_organizationId_and_locationId_and_productId",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
+              .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
               )
               .first(),
             ctx.db
               .query("locationUnusedProducts")
-              .withIndex(
-                "by_organizationId_and_locationId_and_productId",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
+              .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
               )
               .first(),
             ctx.db
               .query("countAreas")
-              .withIndex(
-                "by_organizationId_and_locationId_and_normalizedName",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
+              .withIndex("by_organizationId_and_locationId_and_normalizedName", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
               )
               .first(),
             ctx.db
               .query("countExcludedProducts")
-              .withIndex(
-                "by_organizationId_and_locationId_and_productId",
-                (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("locationId", location._id),
+              .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
+                q
+                  .eq("organizationId", organizationId)
+                  .eq("locationId", location._id),
               )
               .first(),
           ]);
-          return {
-            id: location._id,
-            name: location.name,
-            inUse: Boolean(
-              usedAsFrom ||
-                usedAsTo ||
-                count ||
-                stock ||
-                locationProduct ||
-                unusedLocationProduct ||
-                countArea ||
-                countExclusion,
-            ),
-          };
+          const inUse = rest.some(Boolean);
+          return { id: location._id, name: location.name, inUse };
         }),
     );
   },

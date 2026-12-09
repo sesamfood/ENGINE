@@ -15,7 +15,6 @@ import {
   requireStockViewer,
 } from "./lib/auth";
 import { otherFeaturesLockState } from "./lib/countLock";
-import { getDisabledFeatures } from "./lib/features";
 import {
   listCountAreas,
   MAX_COUNT_AREAS,
@@ -498,10 +497,8 @@ export const getOtherFeaturesLockEnabled = query({
   args: {},
   returns: v.boolean(),
   handler: async (ctx) => {
-    const { organizationId } = await requireOrganization(ctx);
-    if ((await getDisabledFeatures(ctx, organizationId)).includes("count")) {
-      return false;
-    }
+    const { organizationId, disabledFeatures } = await requireOrganization(ctx);
+    if (disabledFeatures.has("count")) return false;
     const settings = await getCountConfiguration(ctx, organizationId);
     return settings.lockOtherFeaturesDuringCount;
   },
@@ -547,6 +544,7 @@ export const getOtherFeaturesLockState = query({
       organizationId,
       args.locationId,
       args.now,
+      auth.disabledFeatures,
     );
   },
 });
@@ -655,16 +653,32 @@ export const listChangedCountItems = query({
       throw new ConvexError("Count blev ikke fundet");
     }
     const items = await getCountItems(ctx, organizationId, count._id);
-    const changedItems = [];
-    for (const item of items) {
-      const quantity = await toDefaultUnit(
-        ctx,
-        organizationId,
-        item.productId,
-        item.unitId,
-        item.quantity,
-      );
-      if (quantity !== null) continue;
+    // Only convertibility matters here, so one lookup per product and unit is enough.
+    const convertible = new Map<string, Promise<boolean>>();
+    const isConvertible = (item: (typeof items)[number]) => {
+      const key = `${item.productId}:${item.unitId}`;
+      if (!convertible.has(key)) {
+        convertible.set(
+          key,
+          toDefaultUnit(ctx, organizationId, item.productId, item.unitId, 1).then(
+            (quantity) => quantity !== null,
+          ),
+        );
+      }
+      return convertible.get(key)!;
+    };
+    const unitNames = new Map<Id<"units">, Promise<string>>();
+    const unitName = (unitId: Id<"units">) => {
+      if (!unitNames.has(unitId)) {
+        unitNames.set(
+          unitId,
+          ctx.db.get("units", unitId).then((unit) => unit?.name ?? ""),
+        );
+      }
+      return unitNames.get(unitId)!;
+    };
+    const changedItems = await Promise.all(items.map(async (item) => {
+      if (await isConvertible(item)) return null;
       const [product, unit, countArea, productUnits] = await Promise.all([
         ctx.db.get("products", item.productId),
         ctx.db.get("units", item.unitId),
@@ -682,10 +696,10 @@ export const listChangedCountItems = query({
       const units = await Promise.all(
         (active ? productUnits : []).map(async ({ unitId }) => ({
           id: unitId,
-          name: (await ctx.db.get("units", unitId))?.name ?? "",
+          name: await unitName(unitId),
         })),
       );
-      changedItems.push({
+      return {
         id: item._id,
         countAreaId: item.countAreaId ?? null,
         countAreaName: countArea?.name ?? null,
@@ -695,9 +709,9 @@ export const listChangedCountItems = query({
         quantity: item.quantity,
         defaultUnitId: active ? product.defaultUnitId : null,
         units,
-      });
-    }
-    return changedItems;
+      };
+    }));
+    return changedItems.filter((item) => item !== null);
   },
 });
 
@@ -732,16 +746,16 @@ export const listCatalog = query({
   handler: async (ctx, args) => {
     const auth = await requireCounter(ctx, "count.register");
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, auth.organizationId, args.locationId);
-    const [products, excludedProductIds] = await Promise.all([
-      listLocationActiveProductCatalog(
-        ctx,
-        auth.organizationId,
-        args.locationId,
-      ),
+    const [, excludedProductIds] = await Promise.all([
+      requireLocation(ctx, auth.organizationId, args.locationId),
       getCountExcludedProductIds(ctx, auth.organizationId, args.locationId),
     ]);
-    return products.filter((product) => !excludedProductIds.has(product.id));
+    return await listLocationActiveProductCatalog(
+      ctx,
+      auth.organizationId,
+      args.locationId,
+      excludedProductIds,
+    );
   },
 });
 
@@ -1802,14 +1816,16 @@ export const listLocationStockPage = query({
     const auth = await requireStockViewer(ctx, "count.stock");
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, organizationId, args.locationId);
-    const access = await getLocationProductAccess(ctx, organizationId, args.locationId);
-    const result = await ctx.db
-      .query("products")
-      .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
-        q.eq("organizationId", organizationId).eq("status", "active"),
-      )
-      .paginate(catalogPaginationOptions(args.paginationOpts, 25));
+    const [, access, result] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
+      getLocationProductAccess(ctx, organizationId, args.locationId),
+      ctx.db
+        .query("products")
+        .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
+          q.eq("organizationId", organizationId).eq("status", "active"),
+        )
+        .paginate(catalogPaginationOptions(args.paginationOpts, 25)),
+    ]);
     const stocks = await Promise.all(result.page.map((product) =>
       ctx.db
         .query("locationStock")

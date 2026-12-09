@@ -96,10 +96,18 @@ export function requireTimeZone(value: string | null | undefined) {
 export async function resolveTimeZone(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
-  locationId?: Id<"locations">,
+  locationOrId?:
+    | Id<"locations">
+    | Pick<Doc<"locations">, "_id" | "organizationId" | "timeZone" | "marketId">,
 ) {
-  if (locationId) {
-    const location = await requireOrganizationLocation(ctx, organizationId, locationId);
+  if (locationOrId) {
+    const location =
+      typeof locationOrId === "string"
+        ? await requireOrganizationLocation(ctx, organizationId, locationOrId)
+        : locationOrId;
+    if (location.organizationId !== organizationId) {
+      throw new ConvexError("Lokationen blev ikke fundet");
+    }
     if (location.timeZone) return location.timeZone;
     if (location.marketId) {
       const market = await ctx.db.get("markets", location.marketId);

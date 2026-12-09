@@ -22,7 +22,7 @@ import {
 import { requireOtherFeaturesUnlocked } from "./lib/countLock";
 import { consumptionStock } from "./lib/productStock";
 import { addStock, normalizeStock } from "./lib/stock";
-import { DEFAULT_TIME_ZONE, resolveTimeZone } from "./lib/timeZone";
+import { DEFAULT_TIME_ZONE, resolveLocationTimeZones, resolveTimeZone } from "./lib/timeZone";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import { MAX_CATEGORIES_PER_ORGANIZATION } from "./lib/categoryHierarchy";
 import {
@@ -429,8 +429,8 @@ export const getPicker = query({
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
     requireNow(args.now);
-    await requireLocation(ctx, organizationId, args.locationId);
-    const [rows, tier, isOpen] = await Promise.all([
+    const [, rows, tier, isOpen] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
       ctx.db
         .query("scheduledShifts")
         .withIndex("by_organizationId_and_locationId_and_startsAt", (q) =>
@@ -798,21 +798,23 @@ export const getSessionState = query({
       };
     }
 
-    const allowanceRows = await ctx.db
-      .query("staffFoodRuleAllowances")
-      .withIndex("by_organizationId_and_tierId", (q) =>
-        q.eq("organizationId", organizationId).eq("tierId", tier._id),
-      )
-      .take(MAX_ALLOWANCES + 1);
+    const [allowanceRows, categoryRows] = await Promise.all([
+      ctx.db
+        .query("staffFoodRuleAllowances")
+        .withIndex("by_organizationId_and_tierId", (q) =>
+          q.eq("organizationId", organizationId).eq("tierId", tier._id),
+        )
+        .take(MAX_ALLOWANCES + 1),
+      ctx.db
+        .query("categories")
+        .withIndex("by_organizationId_and_normalizedName", (q) =>
+          q.eq("organizationId", organizationId),
+        )
+        .take(MAX_CATEGORIES_PER_ORGANIZATION + 1),
+    ]);
     if (allowanceRows.length > MAX_ALLOWANCES) {
       throw new ConvexError("Reglen har for mange kategorier");
     }
-    const categoryRows = await ctx.db
-      .query("categories")
-      .withIndex("by_organizationId_and_normalizedName", (q) =>
-        q.eq("organizationId", organizationId),
-      )
-      .take(MAX_CATEGORIES_PER_ORGANIZATION + 1);
     if (categoryRows.length > MAX_CATEGORIES_PER_ORGANIZATION) {
       throw new ConvexError("Organisationen har for mange kategorier");
     }
@@ -925,20 +927,19 @@ export const getSessionState = query({
             allowanceByProductId.set(product._id, allowance);
             const unit = defaultUnitsById.get(product.defaultUnitId);
             if (!unit || unit.organizationId !== organizationId) return null;
-            const modifiers = await productModifiers(
-              ctx,
-              organizationId,
-              product._id,
-            );
+            const [modifiers, imageUrl] = await Promise.all([
+              productModifiers(ctx, organizationId, product._id),
+              product.imageStorageId
+                ? ctx.storage.getUrl(product.imageStorageId)
+                : null,
+            ]);
             return {
               id: product._id,
               name: product.name,
               categoryId,
               allowanceCategoryId: allowance.categoryId,
               categoryName: allowance.categoryName,
-              imageUrl: product.imageStorageId
-                ? await ctx.storage.getUrl(product.imageStorageId)
-                : null,
+              imageUrl,
               defaultUnitName: unit.name,
               removals: modifiers.removals,
               additions: modifiers.additions.map(({ id, name }) => ({
@@ -1464,8 +1465,8 @@ export const getSettings = query({
     const productsById = new Map(
       products.map((product) => [product._id, product]),
     );
-    const tierResults = await Promise.all(
-      tiers.map(async (tier) => {
+    const [tierResults, productCategoryIds] = await Promise.all([
+      Promise.all(tiers.map(async (tier) => {
         const allowances = await ctx.db
           .query("staffFoodRuleAllowances")
           .withIndex("by_organizationId_and_tierId", (q) =>
@@ -1521,8 +1522,9 @@ export const getSettings = query({
             }),
           ),
         };
-      }),
-    );
+      })),
+      Promise.all(products.map((product) => getProductCategoryIds(ctx, product))),
+    ]);
     return {
       timeZone,
       ...staffFood,
@@ -1533,14 +1535,12 @@ export const getSettings = query({
         name: category.name,
         parentCategoryId: category.parentCategoryId ?? null,
       })),
-      products: await Promise.all(
-        products.map(async (product) => ({
-          id: product._id,
-          name: product.name,
-          categoryIds: await getProductCategoryIds(ctx, product),
-          status: product.status,
-        })),
-      ),
+      products: products.map((product, index) => ({
+        id: product._id,
+        name: product.name,
+        categoryIds: productCategoryIds[index],
+        status: product.status,
+      })),
     };
   },
 });
@@ -1985,27 +1985,26 @@ export const missingRegistrations = query({
           (!allowed || allowed.has(shift.locationId)),
       );
 
-    const employees = new Map<Id<"employees">, Doc<"employees"> | null>();
-    const locations = new Map<Id<"locations">, Doc<"locations"> | null>();
-    const timeZones = new Map<Id<"locations">, string>();
-    for (const shift of shifts) {
-      if (!employees.has(shift.employeeId)) {
-        employees.set(
-          shift.employeeId,
-          await ctx.db.get("employees", shift.employeeId),
-        );
-      }
-      if (!locations.has(shift.locationId)) {
-        const location = await ctx.db.get("locations", shift.locationId);
-        locations.set(shift.locationId, location);
-        if (location?.organizationId === organizationId) {
-          timeZones.set(
-            shift.locationId,
-            await resolveTimeZone(ctx, organizationId, shift.locationId),
-          );
-        }
-      }
-    }
+    const employeeIds = [...new Set(shifts.map((shift) => shift.employeeId))];
+    const locationIds = [...new Set(shifts.map((shift) => shift.locationId))];
+    const [employeeRows, locationRows] = await Promise.all([
+      Promise.all(employeeIds.map((id) => ctx.db.get("employees", id))),
+      Promise.all(locationIds.map((id) => ctx.db.get("locations", id))),
+    ]);
+    const employees = new Map(
+      employeeIds.map((id, index) => [id, employeeRows[index]]),
+    );
+    const locations = new Map(
+      locationIds.map((id, index) => [id, locationRows[index]]),
+    );
+    const timeZones = await resolveLocationTimeZones(
+      ctx,
+      organizationId,
+      locationRows.filter(
+        (location): location is Doc<"locations"> =>
+          location?.organizationId === organizationId,
+      ),
+    );
 
     async function hasActiveRegistration(sessionId: Id<"staffFoodSessions">) {
       const row = await ctx.db
@@ -2047,17 +2046,17 @@ export const missingRegistrations = query({
           shift.startsAt,
           timeZones.get(shift.locationId) ?? DEFAULT_TIME_ZONE,
         );
-        const sessions = [
-          ...(await ctx.db
+        const [shiftSessions, manualSessions] = await Promise.all([
+          ctx.db
             .query("staffFoodSessions")
             .withIndex("by_organizationId_and_scheduledShiftId", (q) =>
               q
                 .eq("organizationId", organizationId)
                 .eq("scheduledShiftId", shift._id),
             )
-            .take(10)),
+            .take(10),
           // A manual registration the same day also covers the shift.
-          ...(await ctx.db
+          ctx.db
             .query("staffFoodSessions")
             .withIndex("by_org_location_employee_date_source", (q) =>
               q
@@ -2067,12 +2066,15 @@ export const missingRegistrations = query({
                 .eq("workDate", workDate)
                 .eq("source", "manual"),
             )
-            .take(10)),
-        ];
-        for (const session of sessions) {
-          if (await hasActiveRegistration(session._id)) {
-            return { registered: true as const, employeeId: shift.employeeId };
-          }
+            .take(10),
+        ]);
+        const registered = await Promise.all(
+          [...shiftSessions, ...manualSessions].map((session) =>
+            hasActiveRegistration(session._id),
+          ),
+        );
+        if (registered.some(Boolean)) {
+          return { registered: true as const, employeeId: shift.employeeId };
         }
         return {
           registered: false as const,

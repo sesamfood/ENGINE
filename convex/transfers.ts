@@ -174,10 +174,10 @@ async function locationName(
 async function hydrateTransferHeader(
   ctx: QueryCtx,
   transfer: Doc<"transfers">,
-  existingItems?: Doc<"transferItems">[],
+  existingItems?: Doc<"transferItems">[] | Promise<Doc<"transferItems">[]>,
   locationNames?: ReadonlyMap<Id<"locations">, string>,
 ) {
-  const aggregates =
+  const [aggregates, fromLocationName, toLocationName] = await Promise.all([
     transfer.itemCount !== undefined &&
     transfer.totalQuantity !== undefined &&
     transfer.hasTemperatureDeviation !== undefined
@@ -186,19 +186,17 @@ async function hydrateTransferHeader(
           totalQuantity: transfer.totalQuantity,
           hasTemperatureDeviation: transfer.hasTemperatureDeviation,
         }
-      : transferAggregates(
+      : Promise.resolve(
           existingItems ??
-            (await ctx.db
+            ctx.db
               .query("transferItems")
               .withIndex("by_organizationId_and_transferId", (q) =>
                 q
                   .eq("organizationId", transfer.organizationId)
                   .eq("transferId", transfer._id),
               )
-              .take(MAX_TRANSFER_ITEMS)),
-        );
-
-  const [fromLocationName, toLocationName] = await Promise.all([
+              .take(MAX_TRANSFER_ITEMS),
+        ).then(transferAggregates),
     locationNames?.get(transfer.fromLocationId) ??
       locationName(ctx, transfer.fromLocationId),
     locationNames?.get(transfer.toLocationId) ??
@@ -984,14 +982,16 @@ export const getTransfer = query({
     const transfer = await ctx.db.get("transfers", args.transferId);
     if (!transfer || transfer.organizationId !== organizationId) return null;
 
-    const items = await ctx.db
+    const itemsQuery = ctx.db
       .query("transferItems")
       .withIndex("by_organizationId_and_transferId", (q) =>
         q.eq("organizationId", organizationId).eq("transferId", transfer._id),
       )
       .take(MAX_TRANSFER_ITEMS);
-
-    const header = await hydrateTransferHeader(ctx, transfer, items);
+    const [items, header] = await Promise.all([
+      itemsQuery,
+      hydrateTransferHeader(ctx, transfer, itemsQuery),
+    ]);
     return {
       ...header,
       orderId: transfer.orderId ?? null,
@@ -1062,9 +1062,10 @@ export const getTransferProductOption = query({
       return null;
     }
 
-    const imageUrl = product.imageStorageId
-      ? await ctx.storage.getUrl(product.imageStorageId)
-      : null;
+    const [imageUrl, units] = await Promise.all([
+      product.imageStorageId ? ctx.storage.getUrl(product.imageStorageId) : null,
+      listProductUnitOptions(ctx, product),
+    ]);
 
     return {
       id: product._id,
@@ -1072,7 +1073,7 @@ export const getTransferProductOption = query({
       imageUrl,
       defaultUnitId: product.defaultUnitId,
       maxTemperatureCelsius: product.maxTemperatureCelsius ?? null,
-      units: await listProductUnitOptions(ctx, product),
+      units,
     };
   },
 });
