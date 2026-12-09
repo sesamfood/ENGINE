@@ -23,6 +23,7 @@ import {
 import { transferAggregates } from "./lib/transferAggregates";
 import { requestDashboardSummaryRebuild } from "./dashboardSummaries";
 import { requireOpenOrder } from "./internalOrders";
+import { preserveStorageOwnership } from "./lib/storageOwnership";
 
 const MAX_TRANSFER_ITEMS = 200;
 const MAX_COMMENT_LENGTH = 500;
@@ -896,6 +897,11 @@ export const deleteTransfer = mutation({
         transferId: undefined,
       });
     }
+    await preserveStorageOwnership(
+      ctx,
+      organizationId,
+      transfer.deliveryNoteStorageId,
+    );
     await ctx.db.delete("transfers", transfer._id);
     return null;
   },
