@@ -81,7 +81,7 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import Image from "next/image";
-import posthog from "posthog-js";
+import { captureEvent } from "@/lib/analytics";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
@@ -611,7 +611,7 @@ export function WasteRegistration() {
           },
         },
       );
-      posthog.capture("waste_registered", {
+      captureEvent("waste_registered", {
         quantity: shortcut.quantity,
         source,
       });
@@ -653,7 +653,7 @@ export function WasteRegistration() {
     );
     const failed = results.filter((result) => result.status === "rejected");
     if (succeeded.length) {
-      posthog.capture("waste_undone", {
+      captureEvent("waste_undone", {
         undo_count: succeeded.length,
       });
       setUndoRegistrations((current) =>

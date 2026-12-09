@@ -5,7 +5,14 @@ import { api, components } from "./_generated/api";
 import schema from "./schema";
 import betterAuthSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import { defaultRolePermissions } from "../lib/auth-permissions";
+import { getIntegrationState } from "./integrations/state";
+import { getEntitlements } from "./lib/features";
+import {
+  getLocationProductAccess,
+  requireLocationProduct,
+} from "./lib/locationProducts";
 
 const modules = import.meta.glob("./**/*.ts");
 const betterAuthModules = import.meta.glob("./betterAuth/**/*.ts");
@@ -1166,4 +1173,477 @@ test("anonymitetsgranularitet afviser medarbejderdimensioner", async () => {
       spec: employeeSpec,
     }),
   ).rejects.toThrowError("Dimensionen er ikke tilgængelig for denne rolle");
+});
+
+function withQueryCounter(ctx: QueryCtx) {
+  const counts = new Map<string, number>();
+  const db = new Proxy(ctx.db, {
+    get(target, prop, receiver) {
+      if (prop === "query") {
+        return (table: string) => {
+          counts.set(table, (counts.get(table) ?? 0) + 1);
+          return target.query(table as never);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  return { ctx: { ...ctx, db } as QueryCtx, counts };
+}
+
+test("getIntegrationState og integrations.getState deduplikerer opslag og respekterer plan og tilkøb", async () => {
+  const t = convexTest(schema, modules);
+  const { org, now, asUser } = await setupAuthOrg(t);
+
+  await t.run(async (ctx) => {
+    const allowedAddOnId = await ctx.db.insert("addOns", {
+      name: "Wolt",
+      features: ["woltOrders"],
+      integrations: ["wolt"],
+      deprecated: false,
+      createdAt: now,
+    });
+    const unofferedAddOnId = await ctx.db.insert("addOns", {
+      name: "Economic",
+      features: [],
+      integrations: ["economic"],
+      deprecated: false,
+      createdAt: now,
+    });
+    const planId = await ctx.db.insert("plans", {
+      name: "Basis",
+      features: ["dashboard", "waste"],
+      integrations: ["workfeed", "onlinepos"],
+      addOnIds: [allowedAddOnId],
+      deprecated: false,
+      createdAt: now,
+    });
+    await ctx.db.insert("organizationEntitlements", {
+      organizationId: org._id,
+      status: "active",
+      planId,
+      addOnIds: [allowedAddOnId, unofferedAddOnId],
+      features: [],
+      integrations: [],
+      updatedAt: now,
+    });
+    await ctx.db.insert("integrationSettings", {
+      organizationId: org._id,
+      integration: "workfeed",
+      enabled: true,
+      updatedAt: now,
+    });
+    await ctx.db.insert("integrationSettings", {
+      organizationId: org._id,
+      integration: "wolt",
+      enabled: false,
+      updatedAt: now,
+    });
+    await ctx.db.insert("onlinePosIntegrations", {
+      organizationId: org._id,
+      token: "legacy-token",
+      companyId: 1,
+      enabled: true,
+      connectedAt: now,
+      updatedAt: now,
+    });
+
+    const single = withQueryCounter(ctx);
+    const state = await getIntegrationState(single.ctx, org._id);
+    expect(state).toEqual({
+      workfeed: true,
+      onlinepos: true,
+      economic: false,
+      wolt: false,
+      gssupply: false,
+      abcatering: false,
+    });
+    expect(single.counts.get("organizationEntitlements")).toBe(1);
+    expect(single.counts.get("integrationSettings")).toBe(1);
+    expect(single.counts.get("onlinePosIntegrations")).toBe(1);
+
+    const preloadedEntitlements = await getEntitlements(ctx, org._id);
+    const preloaded = withQueryCounter(ctx);
+    const preloadedState = await getIntegrationState(
+      preloaded.ctx,
+      org._id,
+      preloadedEntitlements,
+    );
+    expect(preloadedState).toEqual(state);
+    expect(preloaded.counts.get("organizationEntitlements")).toBeUndefined();
+    expect(preloaded.counts.get("integrationSettings")).toBe(1);
+
+    const suspended = withQueryCounter(ctx);
+    expect(
+      await getIntegrationState(suspended.ctx, org._id, {
+        status: "suspended",
+        integrations: ["workfeed"],
+      }),
+    ).toEqual({
+      workfeed: false,
+      onlinepos: false,
+      economic: false,
+      wolt: false,
+      gssupply: false,
+      abcatering: false,
+    });
+    expect(suspended.counts.get("integrationSettings")).toBeUndefined();
+  });
+
+  const apiState = await asUser.query(api.integrations.getState, {});
+  expect(apiState).toEqual({
+    organizationId: org._id,
+    workfeed: true,
+    onlinepos: true,
+    economic: false,
+    wolt: false,
+    gssupply: false,
+    abcatering: false,
+    unavailable: ["economic", "gssupply", "abcatering"],
+  });
+});
+
+test("getRuntimeContext kombinerer rettigheder, standardvisning, kioskindstillinger og PIN-lås", async () => {
+  const t = convexTest(schema, modules);
+  const { org, now, asUser } = await setupAuthOrg(t);
+  const { allowedLocationId } = await seedLocations(t, org._id);
+  const kiosk = await createUser(t, org._id, "member", 30, {
+    kioskLocationId: allowedLocationId,
+    isKioskAccount: true,
+  });
+
+  await t.run(async (ctx) => {
+    await ctx.db.insert("platformSettings", {
+      unavailableDisplay: "hidden",
+    });
+    await ctx.db.insert("organizationEntitlements", {
+      organizationId: org._id,
+      status: "active",
+      features: ["dashboard", "waste", "foodSafety"],
+      integrations: [],
+      updatedAt: now,
+    });
+    await ctx.db.insert("featureSettings", {
+      organizationId: org._id,
+      disabledFeatures: ["waste"],
+    });
+    await ctx.db.insert("kioskSettings", {
+      organizationId: org._id,
+      enabledPages: ["waste.register"],
+      homePage: "waste.register",
+      inactivitySeconds: 120,
+      pinFeatures: ["foodSafety"],
+      updatedAt: now,
+    });
+    await ctx.db.insert("kioskAccountPages", {
+      organizationId: org._id,
+      userId: kiosk.user._id,
+      enabledPages: ["foodSafety.today"],
+      homePage: "foodSafety.today",
+    });
+    await ctx.db.insert("kioskPins", {
+      organizationId: org._id,
+      locationId: allowedLocationId,
+      pinHash: "hash",
+      updatedAt: now,
+    });
+  });
+
+  const adminRuntime = await asUser.query(api.access.getRuntimeContext, {});
+  expect(adminRuntime.hideUnavailable).toBe(true);
+  expect(adminRuntime.disabledFeatures).toContain("waste");
+  expect(adminRuntime.disabledFeatures).toContain("count");
+  expect(adminRuntime.nonEntitledFeatures).toContain("count");
+  expect(adminRuntime.nonEntitledFeatures).not.toContain("waste");
+
+  const lockedKiosk = await kiosk.asUser.query(api.access.getRuntimeContext, {});
+  expect(lockedKiosk.kiosk.locationId).toBe(allowedLocationId);
+  expect(lockedKiosk.kiosk.locationName).toBe("Nord");
+  expect(lockedKiosk.kiosk.settings?.enabledPages).toEqual(["foodSafety.today"]);
+  expect(lockedKiosk.kiosk.settings?.homePage).toBe("foodSafety.today");
+  expect(lockedKiosk.kiosk.pinLocked).toBe(true);
+  await expect(
+    kiosk.asUser.mutation(api.foodSafety.generateAttachmentUploadUrl, {}),
+  ).rejects.toThrowError("Siden kræver PIN-kode");
+
+  await t.run(async (ctx) => {
+    await ctx.db.insert("kioskPinUnlocks", {
+      sessionId: kiosk.session._id,
+      unlocked: true,
+      failedAttempts: 0,
+      blockedUntil: null,
+    });
+  });
+
+  const unlockedKiosk = await kiosk.asUser.query(api.access.getRuntimeContext, {});
+  expect(unlockedKiosk.kiosk.pinLocked).toBe(false);
+  await expect(
+    kiosk.asUser.mutation(api.foodSafety.generateAttachmentUploadUrl, {}),
+  ).resolves.toEqual(expect.any(String));
+});
+
+test("organization.getActive og testorganisationers rolleafvikling bevarer adgangsgrænser", async () => {
+  const t = convexTest(schema, modules);
+  const { user, org, now, asUser } = await setupAuthOrg(t);
+
+  await expect(asUser.query(api.organization.getActive, {})).resolves.toEqual({
+    id: org._id,
+    name: "Chain",
+    slug: org.slug,
+    logo: null,
+  });
+
+  const outsider = await baCreate(t, "user", {
+    name: "Outsider",
+    email: `outsider-${now}@example.com`,
+    emailVerified: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const outsiderSession = await baCreate(t, "session", {
+    expiresAt: now + 60 * 60 * 1000,
+    token: `outsider-token-${now}`,
+    createdAt: now,
+    updatedAt: now,
+    userId: outsider._id,
+    activeOrganizationId: org._id,
+  });
+  const asOutsider = t.withIdentity({
+    subject: outsider._id,
+    issuer: "http://localhost:3000",
+    tokenIdentifier: `http://localhost:3000|${outsider._id}`,
+    sessionId: outsiderSession._id,
+  } as never);
+  await expect(asOutsider.query(api.organization.getActive, {})).resolves.toBeNull();
+
+  // Test organization whose source member has a different role than the test-org member row.
+  const testOrg = await baCreate(t, "organization", {
+    name: "Chain Test",
+    slug: `chain-test-${now}`,
+    createdAt: now,
+  });
+  await baCreate(t, "member", {
+    organizationId: testOrg._id,
+    userId: user._id,
+    role: "member",
+    createdAt: now,
+  });
+  const testSession = await baCreate(t, "session", {
+    expiresAt: now + 60 * 60 * 1000,
+    token: `test-org-token-${now}`,
+    createdAt: now,
+    updatedAt: now,
+    userId: user._id,
+    activeOrganizationId: testOrg._id,
+  });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("testOrganizations", {
+      organizationId: testOrg._id,
+      sourceOrganizationId: org._id,
+      status: "ready",
+      runId: 1,
+      copiedAt: now,
+    });
+    await ctx.db.insert("rolePermissions", {
+      organizationId: testOrg._id,
+      role: "admin",
+      permissions: ["waste.report"],
+      updatedAt: now,
+    });
+    await ctx.db.insert("roles", {
+      organizationId: testOrg._id,
+      key: "admin",
+      name: "Administrator",
+      isSystem: true,
+      granularity: "aggregate",
+      updatedAt: now,
+    });
+  });
+
+  const asTestOrgUser = t.withIdentity({
+    subject: user._id,
+    issuer: "http://localhost:3000",
+    tokenIdentifier: `http://localhost:3000|${user._id}`,
+    sessionId: testSession._id,
+  } as never);
+  const testRuntime = await asTestOrgUser.query(api.access.getRuntimeContext, {});
+  expect(testRuntime.role).toBe("admin");
+  expect(testRuntime.granularity).toBe("aggregate");
+  expect(testRuntime.permissions).toEqual(["waste.report"]);
+});
+
+test("dashboardShare genbruger rettigheder ved adgangskontrol og widgetfiltrering", async () => {
+  const t = convexTest(schema, modules);
+  const { org, now, asUser } = await setupAuthOrg(t);
+  const dashboardId = await asUser.mutation(api.dashboard.initialize, {});
+
+  await t.run(async (ctx) => {
+    await ctx.db.insert("organizationEntitlements", {
+      organizationId: org._id,
+      status: "active",
+      features: ["dashboard", "waste"],
+      integrations: [],
+      updatedAt: now,
+    });
+    await ctx.db.insert("dashboardShares", {
+      organizationId: org._id,
+      dashboardId,
+      name: "Deling",
+      token: "share-token",
+      unlockKey: "share-secret",
+      expiresAt: now + 60 * 60 * 1000,
+      createdBy: "admin",
+      scope: { mode: "aggregate", locationIds: null },
+      range: { preset: "7days" },
+      widgets: [
+        {
+          key: "w1",
+          metric: { kind: "builtin", id: "wasteRegistrations" },
+          visualization: "kpi",
+          size: "2x1",
+        },
+        {
+          key: "w2",
+          metric: { kind: "builtin", id: "countCompliance" },
+          visualization: "kpi",
+          size: "2x1",
+        },
+      ],
+      customMetricSnapshots: [],
+    });
+  });
+
+  const meta = await t.query(api.dashboardShare.getPublicMeta, {
+    token: "share-token",
+  });
+  expect(meta).toEqual(expect.objectContaining({ name: "Deling" }));
+
+  const config = await t.query(api.dashboardShare.getSharedConfig, {
+    token: "share-token",
+    accessKey: "share-secret",
+  });
+  expect(config.widgets.map((widget) => widget.key)).toEqual(["w1"]);
+
+  await t.run(async (ctx) => {
+    const ent = await ctx.db
+      .query("organizationEntitlements")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", org._id))
+      .unique();
+    if (ent) await ctx.db.patch("organizationEntitlements", ent._id, { status: "suspended" });
+  });
+
+  await expect(
+    t.query(api.dashboardShare.getPublicMeta, { token: "share-token" }),
+  ).resolves.toBeNull();
+  await expect(
+    t.query(api.dashboardShare.getSharedConfig, {
+      token: "share-token",
+      accessKey: "share-secret",
+    }),
+  ).rejects.toThrowError("Delingen er udløbet eller ikke tilgængelig");
+});
+
+test("locationProducts BFS håndterer flerniveau-opskrifter og diamantgrafer uden ekstra opslag", async () => {
+  const t = convexTest(schema, modules);
+  const { org, now } = await setupAuthOrg(t);
+  const { allowedLocationId, foreignLocationId, unitId } = await seedLocations(
+    t,
+    org._id,
+  );
+
+  await t.run(async (ctx) => {
+    const categoryId = await ctx.db.insert("categories", {
+      organizationId: org._id,
+      name: "Mad",
+      normalizedName: "mad",
+    });
+    const makeProduct = (name: string) =>
+      ctx.db.insert("products", {
+        organizationId: org._id,
+        name,
+        normalizedName: name.toLowerCase(),
+        categoryId,
+        defaultUnitId: unitId,
+        status: "active",
+        createdBy: "test",
+        updatedAt: now,
+      });
+    const dishA = await makeProduct("Ret A");
+    const dishB = await makeProduct("Ret B");
+    const sauce = await makeProduct("Sauce");
+    const base = await makeProduct("Fond");
+    const salt = await makeProduct("Salt");
+    const unused = await makeProduct("Ubrugt");
+
+    // Diamond + depth-3 + cycle: dishA -> sauce -> base -> salt, dishB -> sauce, salt -> sauce
+    const edges: [Id<"products">, Id<"products">][] = [
+      [dishA, sauce],
+      [dishB, sauce],
+      [sauce, base],
+      [base, salt],
+      [salt, sauce],
+    ];
+    for (const [productId, ingredientProductId] of edges) {
+      await ctx.db.insert("productIngredients", {
+        organizationId: org._id,
+        productId,
+        ingredientProductId,
+        quantity: 1,
+        unitId,
+      });
+    }
+    await ctx.db.insert("locationProducts", {
+      organizationId: org._id,
+      locationId: allowedLocationId,
+      productId: dishA,
+    });
+    await ctx.db.insert("locationProducts", {
+      organizationId: org._id,
+      locationId: allowedLocationId,
+      productId: dishB,
+    });
+    await ctx.db.insert("locationUnusedProducts", {
+      organizationId: org._id,
+      locationId: foreignLocationId,
+      productId: unused,
+    });
+
+    const counted = withQueryCounter(ctx);
+    const access = await getLocationProductAccess(
+      counted.ctx,
+      org._id,
+      allowedLocationId,
+    );
+    expect(access.kind).toBe("selected");
+    if (access.kind === "selected") {
+      expect([...access.effectiveProductIds].sort()).toEqual(
+        [dishA, dishB, sauce, base, salt].sort(),
+      );
+    }
+    // Each of the 5 effective products is queried at most once.
+    expect(counted.counts.get("productIngredients")).toBe(5);
+
+    await expect(
+      requireLocationProduct(ctx, org._id, allowedLocationId, salt),
+    ).resolves.toBeUndefined();
+    await expect(
+      requireLocationProduct(ctx, org._id, allowedLocationId, unused),
+    ).rejects.toThrowError("Produktet bruges ikke på den valgte lokation");
+
+    const allAccess = await getLocationProductAccess(
+      ctx,
+      org._id,
+      foreignLocationId,
+    );
+    expect(allAccess.kind).toBe("all");
+    if (allAccess.kind === "all") {
+      expect(allAccess.unusedProductIds.has(unused)).toBe(true);
+    }
+    await expect(
+      requireLocationProduct(ctx, org._id, foreignLocationId, unused),
+    ).rejects.toThrowError("Produktet bruges ikke på den valgte lokation");
+    await expect(
+      requireLocationProduct(ctx, org._id, foreignLocationId, salt),
+    ).resolves.toBeUndefined();
+  });
 });

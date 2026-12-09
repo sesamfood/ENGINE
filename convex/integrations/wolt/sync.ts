@@ -21,6 +21,7 @@ import {
 } from "./lib/api";
 import { resolveTimeZone } from "../../lib/timeZone";
 import { woltDailyContribution } from "./lib/rollup";
+import { loadWoltCredentialsAndKey } from "./credentials";
 import {
   woltOrderSnapshotValidator,
   woltWebhookEnvelopeValidator,
@@ -198,6 +199,10 @@ export const getWioOrganization = internalQuery({
   },
 });
 
+// Health timestamps feed 26h freshness checks; skip rewrites (and the
+// dashboard invalidations they cause) for bursts of webhooks.
+const HEALTH_TOUCH_MS = 5 * 60_000;
+
 export const acceptWebhook = internalMutation({
   args: {
     organizationId: v.string(),
@@ -255,10 +260,12 @@ export const acceptWebhook = internalMutation({
       nextAttemptAt: args.receivedAt,
       receivedAt: args.receivedAt,
     });
-    await ctx.db.patch(connection._id, {
-      lastWebhookAt: args.receivedAt,
-      updatedAt: args.receivedAt,
-    });
+    if (args.receivedAt - (connection.lastWebhookAt ?? 0) >= HEALTH_TOUCH_MS) {
+      await ctx.db.patch(connection._id, {
+        lastWebhookAt: args.receivedAt,
+        updatedAt: args.receivedAt,
+      });
+    }
     await ctx.scheduler.runAfter(0, internal.woltSync.processWebhookEvent, {
       eventId,
     });
@@ -609,11 +616,9 @@ export const processOnboardingEvent = internalAction({
     });
     if (!claim) return null;
     try {
-      const credentials = await ctx.runMutation(internal.woltCredentials.getForOrganization, {
-        organizationId: claim.organizationId,
-      });
-      if (!credentials) throw new WoltProviderError("Organisationens Wolt-nøgler mangler", false);
-      const key = await ctx.runMutation(internal.integrations.credentials.ensureKey, { organizationId: claim.organizationId });
+      const loaded = await loadWoltCredentialsAndKey(ctx, claim.organizationId);
+      if (!loaded) throw new WoltProviderError("Organisationens Wolt-nøgler mangler", false);
+      const { credentials, key } = loaded;
       const code = await decryptWoltSecret(claim.authorizationCodeCiphertext, claim.organizationId, key);
       const tokens = await exchangeWoltAuthorizationCode(code, claim.redirectUri, credentials);
       const now = Date.now();
@@ -894,7 +899,7 @@ type AccessContext = {
 };
 
 async function usableAccessToken(ctx: ActionCtx, connection: AccessContext) {
-  const key = await ctx.runMutation(internal.integrations.credentials.ensureKey, { organizationId: connection.organizationId });
+  const loaded = await loadWoltCredentialsAndKey(ctx, connection.organizationId);
   if (
     !/^v[23]\./.test(connection.accessTokenCiphertext) ||
     !/^v[23]\./.test(connection.refreshTokenCiphertext)
@@ -909,10 +914,8 @@ async function usableAccessToken(ctx: ActionCtx, connection: AccessContext) {
     });
     throw new WoltProviderError(message, false);
   }
-  const credentials = await ctx.runMutation(internal.woltCredentials.getForOrganization, {
-    organizationId: connection.organizationId,
-  });
-  if (!credentials) throw new WoltProviderError("Organisationens Wolt-nøgler mangler", false);
+  if (!loaded) throw new WoltProviderError("Organisationens Wolt-nøgler mangler", false);
+  const { credentials, key } = loaded;
   if (connection.accessTokenExpiresAt > Date.now() + ACCESS_TOKEN_SKEW_MS) {
     return {
       accessToken: await decryptWoltSecret(connection.accessTokenCiphertext, connection.organizationId, key),
@@ -1049,7 +1052,12 @@ async function markConnectionSuccess(
         .eq("locationId", event.locationId),
     )
     .unique();
-  if (connection?.state === "ready" && connection.venueId === event.venueId) {
+  if (
+    connection?.state === "ready" &&
+    connection.venueId === event.venueId &&
+    (connection.lastError !== undefined ||
+      now - (connection.lastSuccessAt ?? 0) >= HEALTH_TOUCH_MS)
+  ) {
     await ctx.db.patch(connection._id, {
       lastSuccessAt: now,
       lastError: undefined,

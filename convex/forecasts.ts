@@ -47,6 +47,135 @@ import {
   SALES_FORECAST_DAYS,
 } from "../lib/sales-forecast";
 
+// Under two 6h cron intervals, so a location refreshes every second tick.
+const FORECAST_WEATHER_CACHE_MS = 11 * 3_600_000;
+const FAILED_WARNING = "Prognosen kunne ikke opdateres. Prøv igen senere.";
+const INCREMENTAL_OVERLAP_GUARD_MS = 2 * 3_600_000;
+
+const cachedWeatherValidator = v.object({
+  conditions: v.array(forecastConditionValidator),
+  archiveThrough: v.optional(v.string()),
+  warning: v.string(),
+});
+
+function isWeatherCacheFresh(
+  forecast: Pick<Doc<"locationForecasts">, "weatherUpdatedAt">,
+  timeZone: string,
+  now: number,
+  today = orderDate(now, timeZone),
+) {
+  return (
+    forecast.weatherUpdatedAt !== undefined &&
+    now - forecast.weatherUpdatedAt < FORECAST_WEATHER_CACHE_MS &&
+    orderDate(forecast.weatherUpdatedAt, timeZone) === today
+  );
+}
+
+function fnv1aHash(value: string) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function buildHistorySignature({
+  today,
+  from,
+  openingHoursKey,
+  rows,
+  status,
+}: {
+  today: string;
+  from: string;
+  openingHoursKey: string;
+  rows: readonly Doc<"salesDaily">[];
+  status: Doc<"onlinePosSyncStatus">;
+}) {
+  const historicalRows = rows
+    .filter((row) => row.date >= from && row.date < today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.dayStart - b.dayStart)
+    .map((row) => `${row.date}:${row.revenue}:${row.orderCount}:${row.itemCount}:${row.updatedAt}`);
+  const reconcileHashes = [...(status.reconcileHashes ?? [])]
+    .sort((a, b) => a.dayStart - b.dayStart)
+    .map((entry) => `${entry.dayStart}:${entry.hash}`);
+  return fnv1aHash(
+    JSON.stringify({
+      today,
+      from,
+      openingHoursKey,
+      dailyHistoryFrom: status.dailyHistoryFrom ?? null,
+      backfillThroughAt: status.backfillThroughAt ?? null,
+      productDailyFrom: status.productDailyFrom ?? null,
+      productDailyGeneration: status.productDailyGeneration ?? null,
+      reconcileHashes,
+      historicalRows,
+    }),
+  );
+}
+
+async function canSkipForecastRefresh(
+  ctx: QueryCtx,
+  forecast: Doc<"locationForecasts">,
+  timeZone: string,
+  now: number,
+) {
+  if (forecast.runStartedAt && now - forecast.runStartedAt < 15 * 60_000) {
+    return true;
+  }
+  const changedZone = timeZone !== forecast.timeZone;
+  const changedProvider =
+    forecast.weatherProvider !== FORECAST_WEATHER_PROVIDER;
+  const changedProfile = !usesGoogleForecastLocation(forecast.profile);
+  if (
+    changedZone ||
+    changedProvider ||
+    changedProfile ||
+    forecast.snapshot?.modelVersion !== FORECAST_MODEL_VERSION
+  ) {
+    return false;
+  }
+  if (forecast.updatedAt && now - forecast.updatedAt < 10 * 60_000) {
+    return true;
+  }
+  // Nothing to recompute when sales are unchanged since the snapshot and
+  // the cached weather is still inside its reuse window.
+  if (
+    forecast.snapshotSalesRunToken &&
+    snapshotIsCurrent(forecast) &&
+    isWeatherCacheFresh(forecast, timeZone, now)
+  ) {
+    const status = await ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q
+          .eq("organizationId", forecast.organizationId)
+          .eq("locationId", forecast.locationId),
+      )
+      .unique();
+    if (
+      status?.state === "idle" &&
+      status.runToken === forecast.snapshotSalesRunToken &&
+      !status.dayStartRerollToken &&
+      status.pendingReconcileDayStart === undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The snapshot was built from the cached weather and its last run did not fail.
+function snapshotIsCurrent(forecast: Doc<"locationForecasts">) {
+  return (
+    forecast.updatedAt !== undefined &&
+    forecast.weatherUpdatedAt !== undefined &&
+    forecast.updatedAt >= forecast.weatherUpdatedAt &&
+    forecast.warning !== FAILED_WARNING
+  );
+}
+
 async function requireUnchangedSales(
   ctx: QueryCtx,
   forecast: Doc<"locationForecasts">,
@@ -112,12 +241,31 @@ export const dispatch = internalMutation({
         numItems: 25,
         maximumBytesRead: 1_000_000,
       });
-    for (let index = 0; index < page.page.length; index++) {
-      await ctx.scheduler.runAfter(
-        index * 1000,
-        internal.forecasts.refreshLocation,
-        { forecastId: page.page[index]._id },
+    const now = Date.now();
+    let scheduled = 0;
+    for (const forecast of page.page) {
+      const location = await ctx.db.get("locations", forecast.locationId);
+      if (!location || location.organizationId !== forecast.organizationId) {
+        await ctx.db.delete("locationForecasts", forecast._id);
+        continue;
+      }
+      if ((await getEntitlements(ctx, forecast.organizationId))?.status === "suspended") {
+        continue;
+      }
+      const timeZone = await resolveTimeZone(
+        ctx,
+        forecast.organizationId,
+        forecast.locationId,
       );
+      if (await canSkipForecastRefresh(ctx, forecast, timeZone, now)) {
+        continue;
+      }
+      await ctx.scheduler.runAfter(
+        scheduled * 1000,
+        internal.forecasts.refreshLocation,
+        { forecastId: forecast._id },
+      );
+      scheduled += 1;
     }
     if (!page.isDone)
       await ctx.scheduler.runAfter(30_000, internal.forecasts.dispatch, {
@@ -142,54 +290,18 @@ export const claim = internalMutation({
       return null;
     }
     const now = Date.now();
-    if (forecast.runStartedAt && now - forecast.runStartedAt < 15 * 60_000)
-      return null;
     const timeZone = await resolveTimeZone(
       ctx,
       forecast.organizationId,
       forecast.locationId,
     );
+    if (await canSkipForecastRefresh(ctx, forecast, timeZone, now)) {
+      return null;
+    }
     const changedZone = timeZone !== forecast.timeZone;
     const changedProvider =
       forecast.weatherProvider !== FORECAST_WEATHER_PROVIDER;
     const changedProfile = !usesGoogleForecastLocation(forecast.profile);
-    if (
-      !changedZone &&
-      !changedProvider &&
-      !changedProfile &&
-      forecast.snapshot?.modelVersion === FORECAST_MODEL_VERSION &&
-      forecast.updatedAt &&
-      now - forecast.updatedAt < 10 * 60_000
-    )
-      return null;
-    // Nothing to recompute when sales are unchanged since the snapshot and
-    // the cached weather is still inside its reuse window.
-    if (
-      !changedZone &&
-      !changedProvider &&
-      !changedProfile &&
-      forecast.snapshot?.modelVersion === FORECAST_MODEL_VERSION &&
-      forecast.snapshotSalesRunToken &&
-      forecast.weatherUpdatedAt &&
-      now - forecast.weatherUpdatedAt < 5 * 3_600_000 &&
-      orderDate(forecast.weatherUpdatedAt, timeZone) === orderDate(now, timeZone)
-    ) {
-      const status = await ctx.db
-        .query("onlinePosSyncStatus")
-        .withIndex("by_organizationId_and_locationId", (q) =>
-          q
-            .eq("organizationId", forecast.organizationId)
-            .eq("locationId", forecast.locationId),
-        )
-        .unique();
-      if (
-        status?.state === "idle" &&
-        status.runToken === forecast.snapshotSalesRunToken &&
-        !status.dayStartRerollToken &&
-        status.pendingReconcileDayStart === undefined
-      )
-        return null;
-    }
     const changes = {
       runStartedAt: now,
       ...(changedZone || changedProvider || changedProfile
@@ -204,6 +316,7 @@ export const claim = internalMutation({
             weatherWarning: undefined,
             snapshot: undefined,
             snapshotSalesRunToken: undefined,
+            snapshotHistorySignature: undefined,
             updatedAt: undefined,
             warning: undefined,
           }
@@ -222,6 +335,7 @@ export const trainingData = internalQuery({
     openingDays: v.array(forecastOpeningDayValidator),
     openingHoursKey: v.string(),
     salesRunToken: v.union(v.string(), v.null()),
+    historySignature: v.union(v.string(), v.null()),
   }),
   handler: async (ctx, { forecastId, today }) => {
     const forecast = await ctx.db.get("locationForecasts", forecastId);
@@ -232,6 +346,7 @@ export const trainingData = internalQuery({
         openingDays: [],
         openingHoursKey: "",
         salesRunToken: null,
+        historySignature: null,
       };
     const { organizationId, locationId, timeZone } = forecast;
     const location = await ctx.db.get("locations", locationId);
@@ -242,6 +357,7 @@ export const trainingData = internalQuery({
         openingDays: [],
         openingHoursKey: "",
         salesRunToken: null,
+        historySignature: null,
       };
     const opening = await getForecastOpeningHours(
       ctx,
@@ -254,6 +370,7 @@ export const trainingData = internalQuery({
       openingDays: opening.days,
       openingHoursKey: opening.key,
       salesRunToken: null,
+      historySignature: null,
     };
     const status = await ctx.db
       .query("onlinePosSyncStatus")
@@ -320,6 +437,13 @@ export const trainingData = internalQuery({
       ...openingData,
       observations,
       salesRunToken: status.runToken,
+      historySignature: buildHistorySignature({
+        today,
+        from,
+        openingHoursKey: opening.key,
+        rows,
+        status,
+      }),
       warning:
         observations.length < 14
           ? "Prognosen kræver mindst 14 hele dage med salgshistorik."
@@ -617,7 +741,9 @@ export const finish = internalMutation({
     revision: v.number(),
     runStartedAt: v.number(),
     salesRunToken: v.union(v.string(), v.null()),
-    snapshot: forecastSnapshotValidator,
+    historySignature: v.optional(v.string()),
+    snapshot: v.optional(forecastSnapshotValidator),
+    weather: v.optional(cachedWeatherValidator),
     warning: v.string(),
   },
   returns: v.null(),
@@ -631,14 +757,31 @@ export const finish = internalMutation({
       return null;
     if (args.salesRunToken !== null)
       await requireUnchangedSales(ctx, current, args.salesRunToken);
-    if (args.snapshot.points.length > 28)
+    if (args.weather && args.weather.conditions.length > 428)
       throw new Error("Forecast exceeds bounded storage");
+    if (args.snapshot && args.snapshot.points.length > 28)
+      throw new Error("Forecast exceeds bounded storage");
+    const now = Date.now();
     await ctx.db.patch("locationForecasts", current._id, {
-      snapshot: args.snapshot,
+      ...(args.weather
+        ? {
+            conditions: args.weather.conditions,
+            archiveThrough: args.weather.archiveThrough,
+            weatherProvider: FORECAST_WEATHER_PROVIDER,
+            weatherUpdatedAt: now,
+            weatherWarning: args.weather.warning || undefined,
+          }
+        : {}),
+      ...(args.snapshot
+        ? {
+            snapshot: args.snapshot,
+            warning: args.warning || undefined,
+            updatedAt: now,
+          }
+        : {}),
       snapshotSalesRunToken: args.salesRunToken ?? undefined,
-      warning: args.warning || undefined,
+      snapshotHistorySignature: args.historySignature ?? undefined,
       runStartedAt: undefined,
-      updatedAt: Date.now(),
     });
     return null;
   },
@@ -649,6 +792,7 @@ export const fail = internalMutation({
     forecastId: v.id("locationForecasts"),
     revision: v.number(),
     runStartedAt: v.number(),
+    weather: v.optional(cachedWeatherValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -657,9 +801,21 @@ export const fail = internalMutation({
       current?.revision === args.revision &&
       current.runStartedAt === args.runStartedAt
     ) {
+      if (args.weather && args.weather.conditions.length > 428)
+        throw new Error("Forecast exceeds bounded storage");
+      const now = Date.now();
       await ctx.db.patch("locationForecasts", current._id, {
+        ...(args.weather
+          ? {
+              conditions: args.weather.conditions,
+              archiveThrough: args.weather.archiveThrough,
+              weatherProvider: FORECAST_WEATHER_PROVIDER,
+              weatherUpdatedAt: now,
+              weatherWarning: args.weather.warning || undefined,
+            }
+          : {}),
         runStartedAt: undefined,
-        warning: "Prognosen kunne ikke opdateres. Prøv igen senere.",
+        warning: FAILED_WARNING,
       });
     }
     return null;
@@ -707,17 +863,19 @@ export const refreshLocation = internalAction({
       revision: forecast.revision,
       runStartedAt: forecast.runStartedAt,
     };
+    let fetchedWeather:
+      | Awaited<ReturnType<typeof fetchForecastConditions>>
+      | undefined;
     try {
-      const today = orderDate(Date.now(), forecast.timeZone);
+      const now = Date.now();
+      const today = orderDate(now, forecast.timeZone);
       const weatherDates = new Set(
         forecast.conditions
           .filter((day) => day.temperature !== null && day.precipitation !== null)
           .map((day) => day.date),
       );
       const reuseWeather =
-        forecast.weatherUpdatedAt !== undefined &&
-        Date.now() - forecast.weatherUpdatedAt < 5 * 3_600_000 &&
-        orderDate(forecast.weatherUpdatedAt, forecast.timeZone) === today &&
+        isWeatherCacheFresh(forecast, forecast.timeZone, now, today) &&
         forecast.archiveThrough === shiftOrderDate(today, -1) &&
         Array.from({ length: SALES_FORECAST_DAYS + 1 }, (_, index) =>
           shiftOrderDate(today, index - 1),
@@ -755,19 +913,38 @@ export const refreshLocation = internalAction({
           cached: forecast.conditions,
           archiveThrough: forecast.archiveThrough,
         });
-      }
-      // Keep paid weather reads even when sales change before the forecast finishes.
-      if (!reuseWeather) {
-        const cached: boolean = await ctx.runMutation(
-          internal.forecasts.cacheConditions,
-          { ...run, ...environment },
-        );
-        if (!cached) return null;
+        // Persist with finish (or fail on error) to avoid an extra locationForecasts write.
+        fetchedWeather = environment;
       }
       const training = await ctx.runQuery(internal.forecasts.trainingData, {
         ...args,
         today,
       });
+      // When cached weather and historical (< today) sales + opening hours are
+      // unchanged (e.g. a same-day incremental POS sync bumped runToken), skip
+      // scanning 90 days of salesProductDaily and keep the current snapshot.
+      const historyUnchanged =
+        reuseWeather &&
+        !training.warning &&
+        training.salesRunToken !== null &&
+        training.historySignature !== null &&
+        forecast.snapshot?.modelVersion === FORECAST_MODEL_VERSION &&
+        forecast.snapshot.openingHoursKey === training.openingHoursKey &&
+        forecast.snapshotHistorySignature === training.historySignature &&
+        snapshotIsCurrent(forecast) &&
+        forecast.updatedAt !== undefined &&
+        (training.salesRunToken === forecast.snapshotSalesRunToken ||
+          forecast.updatedAt >=
+            zonedStart(today, forecast.timeZone) + INCREMENTAL_OVERLAP_GUARD_MS);
+      if (historyUnchanged) {
+        await ctx.runMutation(internal.forecasts.finish, {
+          ...run,
+          salesRunToken: training.salesRunToken,
+          historySignature: training.historySignature ?? undefined,
+          warning: "",
+        });
+        return null;
+      }
       const productSales = new Map<string, ProductDailySales>();
       let cursor: string | null = null;
       let rowsRead = 0;
@@ -907,7 +1084,9 @@ export const refreshLocation = internalAction({
       await ctx.runMutation(internal.forecasts.finish, {
         ...run,
         salesRunToken: training.salesRunToken,
+        historySignature: training.historySignature ?? undefined,
         snapshot,
+        ...(fetchedWeather ? { weather: fetchedWeather } : {}),
         warning: [
           training.warning,
           environment.warning,
@@ -919,8 +1098,12 @@ export const refreshLocation = internalAction({
           .join(" "),
       });
     } catch {
-      // Provider errors can contain credential-bearing URLs. Persist only safe copy.
-      await ctx.runMutation(internal.forecasts.fail, run);
+      // Provider errors can contain credential-bearing URLs. Persist only safe copy,
+      // while keeping any paid weather conditions fetched during this run.
+      await ctx.runMutation(internal.forecasts.fail, {
+        ...run,
+        ...(fetchedWeather ? { weather: fetchedWeather } : {}),
+      });
     }
     return null;
   },

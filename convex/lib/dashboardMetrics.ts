@@ -2,7 +2,7 @@ import { getOnlinePosOrganizationSettings } from "../integrations/onlinepos/lib/
 import { dateKey, addDays, daysBetween, zonedStart, DEFAULT_TIME_ZONE } from "../../lib/date";
 export { dateKey, zonedStart } from "../../lib/date";
 import { ConvexError } from "convex/values";
-import { resolveTimeZone } from "./timeZone";
+import { resolveLocationTimeZones } from "./timeZone";
 import { splitPaymentTypes } from "./salesRollup";
 import { getForecastOpeningHours } from "./forecastOpeningHours";
 import { usesGoogleForecastLocation } from "./forecastValidators";
@@ -37,6 +37,7 @@ const MAX_ROWS = 5_000;
 const MAX_SUMMARY_ROWS_PER_SOURCE = MAX_ROWS;
 const MAX_SCOPE_LOCATIONS = 200;
 const MAX_TRANSFER_DETAILS = 500;
+const LOCATION_BATCH_SIZE = 20;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const INTEGRATION_FRESHNESS_INTERVAL_MS = 26 * 60 * 60 * 1_000;
 
@@ -88,6 +89,8 @@ export type DashboardMetricParams = {
   timeZone: string;
   now: number;
   cache: Map<string, Promise<unknown>>;
+  sharedCache?: Map<string, Promise<unknown>>;
+  skipFreshness?: boolean;
   salesSource?: SalesSource;
 };
 
@@ -204,28 +207,58 @@ export function resolveDashboardRange(
   };
 }
 
-export async function resolveMetricParams(
+type ResolvedMetricScope = {
+  organizationId: string;
+  locations: DashboardLocation[];
+  scopeSelectsAllLocations: boolean;
+  canUseOrganizationSummaryRange: boolean;
+  compare: boolean;
+  comparisonGroups?: DashboardComparisonGroup[];
+  anonymousLocations?: DashboardLocation[];
+  anonymousComparisonGroups?: DashboardComparisonGroup[];
+  scopeTruncated?: boolean;
+  anonymousScopeTruncated?: boolean;
+  accessGranularity: DataGranularity;
+  salesDetailAllowed: boolean;
+  anonymousSeed: string;
+  ownLocationIds: ReadonlySet<Id<"locations">> | null;
+  scheduleTimeZone: string | undefined;
+};
+
+async function resolveMetricScope(
   ctx: QueryCtx,
   organizationId: string,
   scope: DashboardScope,
-  range: DashboardRange,
-  now: number,
   allowedLocationScope?: { all: boolean; ids: ReadonlySet<Id<"locations">> },
   access?: {
     granularity: DataGranularity;
     anonymousSeed: string;
     salesDetailAllowed?: boolean;
   },
-) {
-  if (!Number.isFinite(now)) throw new ConvexError("Tidspunktet er ugyldigt");
+): Promise<ResolvedMetricScope> {
   const anonymousAccess = access?.granularity === "anonymous";
   const widenAnonymousScope =
     anonymousAccess && scope.locationIds === null && scope.level !== "location";
-  const [requestedLocations, scheduleSettings] = await Promise.all([
-    scope.locationIds === null
+  const uniqueRequestedIds =
+    scope.locationIds === null ? null : [...new Set(scope.locationIds)];
+  const parentIdInRequested =
+    scope.level === "location" &&
+    Boolean(scope.parentId) &&
+    uniqueRequestedIds !== null &&
+    uniqueRequestedIds.includes(scope.parentId as Id<"locations">);
+
+  const [
+    requestedLocations,
+    scheduleSettings,
+    parentMarket,
+    parentOperator,
+    parentLocation,
+    scopedCandidates,
+  ] = await Promise.all([
+    uniqueRequestedIds === null
       ? null
       : Promise.all(
-          [...new Set(scope.locationIds)].map((locationId) =>
+          uniqueRequestedIds.map((locationId) =>
             ctx.db.get("locations", locationId),
           ),
         ),
@@ -235,7 +268,53 @@ export async function resolveMetricParams(
         q.eq("organizationId", organizationId),
       )
       .unique(),
+    scope.level === "market" && scope.parentId
+      ? ctx.db.get("markets", scope.parentId as Id<"markets">)
+      : null,
+    scope.level === "operator" && scope.parentId
+      ? ctx.db.get("operators", scope.parentId as Id<"operators">)
+      : null,
+    scope.level === "location" && scope.parentId && !parentIdInRequested
+      ? ctx.db.get("locations", scope.parentId as Id<"locations">)
+      : null,
+    scope.level === "market" && scope.parentId
+      ? ctx.db
+          .query("locations")
+          .withIndex("by_organizationId_and_marketId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("marketId", scope.parentId as Id<"markets">),
+          )
+          .take(MAX_SCOPE_LOCATIONS + 1)
+      : scope.level === "operator" && scope.parentId
+        ? ctx.db
+            .query("locations")
+            .withIndex("by_organizationId_and_operatorId", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("operatorId", scope.parentId as Id<"operators">),
+            )
+            .take(MAX_SCOPE_LOCATIONS + 1)
+        : scope.level === "location" && scope.parentId
+          ? null
+          : uniqueRequestedIds !== null
+            ? null
+            : allowedLocationScope &&
+                !allowedLocationScope.all &&
+                !widenAnonymousScope
+              ? Promise.all(
+                  [...allowedLocationScope.ids]
+                    .slice(0, MAX_SCOPE_LOCATIONS + 1)
+                    .map((locationId) => ctx.db.get("locations", locationId)),
+                )
+              : ctx.db
+                  .query("locations")
+                  .withIndex("by_organizationId_and_normalizedName", (q) =>
+                    q.eq("organizationId", organizationId),
+                  )
+                  .take(MAX_SCOPE_LOCATIONS + 1),
   ]);
+
   if (
     requestedLocations?.some(
       (location) => !location || location.organizationId !== organizationId,
@@ -249,65 +328,39 @@ export async function resolveMetricParams(
     ) ?? null;
 
   let candidateLocations: Doc<"locations">[];
+  let validatedParentMarket: Doc<"markets"> | null = null;
   if (scope.level === "market") {
     if (!scope.parentId) throw new ConvexError("Vælg et marked");
-    const market = await ctx.db.get("markets", scope.parentId as Id<"markets">);
-    if (!market || market.organizationId !== organizationId) {
+    if (!parentMarket || parentMarket.organizationId !== organizationId) {
       throw new ConvexError("Markedet blev ikke fundet");
     }
-    candidateLocations = await ctx.db
-      .query("locations")
-      .withIndex("by_organizationId_and_marketId", (q) =>
-        q.eq("organizationId", organizationId).eq("marketId", market._id),
-      )
-      .take(MAX_SCOPE_LOCATIONS + 1);
+    validatedParentMarket = parentMarket;
+    candidateLocations = (scopedCandidates ?? []).filter(
+      (location): location is NonNullable<typeof location> => Boolean(location),
+    );
   } else if (scope.level === "operator") {
     if (!scope.parentId) throw new ConvexError("Vælg en operatør");
-    const operator = await ctx.db.get(
-      "operators",
-      scope.parentId as Id<"operators">,
-    );
-    if (!operator || operator.organizationId !== organizationId) {
+    if (!parentOperator || parentOperator.organizationId !== organizationId) {
       throw new ConvexError("Operatøren blev ikke fundet");
     }
-    candidateLocations = await ctx.db
-      .query("locations")
-      .withIndex("by_organizationId_and_operatorId", (q) =>
-        q.eq("organizationId", organizationId).eq("operatorId", operator._id),
-      )
-      .take(MAX_SCOPE_LOCATIONS + 1);
-  } else if (scope.level === "location" && scope.parentId) {
-    const location = await ctx.db.get(
-      "locations",
-      scope.parentId as Id<"locations">,
+    candidateLocations = (scopedCandidates ?? []).filter(
+      (location): location is NonNullable<typeof location> => Boolean(location),
     );
+  } else if (scope.level === "location" && scope.parentId) {
+    const location = parentIdInRequested
+      ? (requestedRows?.find((row) => row._id === scope.parentId) ?? null)
+      : parentLocation;
     if (!location || location.organizationId !== organizationId) {
       throw new ConvexError("Lokationen blev ikke fundet");
     }
     candidateLocations = [location];
   } else if (requestedRows) {
     candidateLocations = requestedRows;
-  } else if (
-    allowedLocationScope &&
-    !allowedLocationScope.all &&
-    !widenAnonymousScope
-  ) {
-    const allowedRows = await Promise.all(
-      [...allowedLocationScope.ids]
-        .slice(0, MAX_SCOPE_LOCATIONS + 1)
-        .map((locationId) => ctx.db.get("locations", locationId)),
-    );
-    candidateLocations = allowedRows.filter(
+  } else {
+    candidateLocations = (scopedCandidates ?? []).filter(
       (location): location is NonNullable<typeof location> =>
         Boolean(location && location.organizationId === organizationId),
     );
-  } else {
-    candidateLocations = await ctx.db
-      .query("locations")
-      .withIndex("by_organizationId_and_normalizedName", (q) =>
-        q.eq("organizationId", organizationId),
-      )
-      .take(MAX_SCOPE_LOCATIONS + 1);
   }
   const lookupLocations = [
     ...new Map(
@@ -318,34 +371,51 @@ export async function resolveMetricParams(
     ).values(),
   ];
 
+  const needMarketNames = scope.level === "organization";
   const marketIds = [
     ...new Set(
       lookupLocations.flatMap((location) =>
-        location.marketId ? [location.marketId] : [],
+        location.marketId &&
+        location.marketId !== validatedParentMarket?._id &&
+        (needMarketNames || !location.currency)
+          ? [location.marketId]
+          : [],
       ),
     ),
   ];
-  const markets = await Promise.all(
-    marketIds.map((marketId) => ctx.db.get("markets", marketId)),
-  );
-  const marketById = new Map(
+  const needOperators = scope.level === "market" && Boolean(scope.parentId);
+  const operatorIds = needOperators
+    ? [
+        ...new Set(
+          lookupLocations.flatMap((location) =>
+            location.operatorId ? [location.operatorId] : [],
+          ),
+        ),
+      ]
+    : [];
+
+  const [markets, operators] = await Promise.all([
+    marketIds.length
+      ? Promise.all(marketIds.map((marketId) => ctx.db.get("markets", marketId)))
+      : [],
+    operatorIds.length
+      ? Promise.all(
+          operatorIds.map((operatorId) => ctx.db.get("operators", operatorId)),
+        )
+      : [],
+  ]);
+
+  const marketById = new Map<Id<"markets">, Doc<"markets">>(
     markets.flatMap((market) =>
       market?.organizationId === organizationId
         ? [[market._id, market] as const]
         : [],
     ),
   );
+  if (validatedParentMarket) {
+    marketById.set(validatedParentMarket._id, validatedParentMarket);
+  }
 
-  const operatorIds = [
-    ...new Set(
-      lookupLocations.flatMap((location) =>
-        location.operatorId ? [location.operatorId] : [],
-      ),
-    ),
-  ];
-  const operators = await Promise.all(
-    operatorIds.map((operatorId) => ctx.db.get("operators", operatorId)),
-  );
   const operatorById = new Map(
     operators.flatMap((operator) =>
       operator?.organizationId === organizationId
@@ -506,11 +576,54 @@ export async function resolveMetricParams(
         : allowedLocationScope?.all
           ? null
           : (allowedLocationScope?.ids ?? null),
+    scheduleTimeZone: scheduleSettings?.timeZone,
+  };
+}
+
+function buildMetricParams(
+  resolved: ResolvedMetricScope,
+  range: DashboardRange,
+  now: number,
+  sharedCache: Map<string, Promise<unknown>>,
+): DashboardMetricParams {
+  const { scheduleTimeZone, ...rest } = resolved;
+  return {
+    ...rest,
     granularity: "day" as const,
     now,
     cache: new Map<string, Promise<unknown>>(),
-    ...resolveDashboardRange(range, scheduleSettings?.timeZone, now),
+    sharedCache,
+    ...resolveDashboardRange(range, scheduleTimeZone, now),
   };
+}
+
+export async function resolveMetricParams(
+  ctx: QueryCtx,
+  organizationId: string,
+  scope: DashboardScope,
+  range: DashboardRange,
+  now: number,
+  allowedLocationScope?: { all: boolean; ids: ReadonlySet<Id<"locations">> },
+  access?: {
+    granularity: DataGranularity;
+    anonymousSeed: string;
+    salesDetailAllowed?: boolean;
+  },
+) {
+  if (!Number.isFinite(now)) throw new ConvexError("Tidspunktet er ugyldigt");
+  const resolved = await resolveMetricScope(
+    ctx,
+    organizationId,
+    scope,
+    allowedLocationScope,
+    access,
+  );
+  return buildMetricParams(
+    resolved,
+    range,
+    now,
+    new Map<string, Promise<unknown>>(),
+  );
 }
 
 export function createMetricParamsResolver(
@@ -531,19 +644,25 @@ export function createMetricParamsResolver(
   },
 ) {
   const paramsByRange = new Map<string, Promise<DashboardMetricParams>>();
+  const sharedCache = new Map<string, Promise<unknown>>();
+  let resolvedScope: Promise<ResolvedMetricScope> | null = null;
   return (range: DashboardRange) => {
     const key = `${range.preset}:${range.from ?? ""}:${range.to ?? ""}`;
     const existing = paramsByRange.get(key);
     if (existing) return existing;
-    const params = resolveMetricParams(
-      ctx,
-      organizationId,
-      scope,
-      range,
-      now,
-      allowedLocationScope,
-      access,
-    );
+    const params = (async () => {
+      if (!Number.isFinite(now)) throw new ConvexError("Tidspunktet er ugyldigt");
+      if (!resolvedScope) {
+        resolvedScope = resolveMetricScope(
+          ctx,
+          organizationId,
+          scope,
+          allowedLocationScope,
+          access,
+        );
+      }
+      return buildMetricParams(await resolvedScope, range, now, sharedCache);
+    })();
     paramsByRange.set(key, params);
     return params;
   };
@@ -581,6 +700,8 @@ export async function computeWithComparison(
     previousFrom: from,
     previousTo: from,
     cache,
+    sharedCache: params.sharedCache ?? params.cache,
+    skipFreshness: true,
   }).catch(() => null);
   if (
     !lastYear ||
@@ -623,24 +744,65 @@ export function cached<T>(
   return result;
 }
 
+export function cachedShared<T>(
+  params: DashboardMetricParams,
+  key: string,
+  load: () => Promise<T>,
+) {
+  const store = params.sharedCache ?? params.cache;
+  const existing = store.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const result = load();
+  store.set(key, result);
+  return result;
+}
+
+export async function getOnlinePosSyncStatus(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  cache?: Map<string, Promise<unknown>>,
+): Promise<Doc<"onlinePosSyncStatus"> | null> {
+  const load = () =>
+    ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", organizationId).eq("locationId", locationId),
+      )
+      .unique();
+  if (!cache) return await load();
+  const key = `onlinepos-sync-status:${organizationId}:${locationId}`;
+  const existing = cache.get(key) as
+    | Promise<Doc<"onlinePosSyncStatus"> | null>
+    | undefined;
+  if (existing) return await existing;
+  const promise = load();
+  cache.set(key, promise);
+  return await promise;
+}
+
 async function dashboardSummaryReady(
   ctx: QueryCtx,
   params: DashboardMetricParams,
   source: SummarySource,
 ) {
-  return await cached(params, `summary-status:${source}`, async () => {
-    const status = await ctx.db
-      .query("dashboardSummaryStatuses")
-      .withIndex("by_organizationId_and_source", (q) =>
-        q.eq("organizationId", params.organizationId).eq("source", source),
-      )
-      .unique();
-    return (
-      status?.state === "ready" &&
-      status.timeZone === params.timeZone &&
-      status.version === DASHBOARD_SUMMARY_VERSION
-    );
-  });
+  return await cachedShared(
+    params,
+    `summary-status:${params.organizationId}:${params.timeZone}:${source}`,
+    async () => {
+      const status = await ctx.db
+        .query("dashboardSummaryStatuses")
+        .withIndex("by_organizationId_and_source", (q) =>
+          q.eq("organizationId", params.organizationId).eq("source", source),
+        )
+        .unique();
+      return (
+        status?.state === "ready" &&
+        status.timeZone === params.timeZone &&
+        status.version === DASHBOARD_SUMMARY_VERSION
+      );
+    },
+  );
 }
 
 function mapSummaryRows(
@@ -698,105 +860,117 @@ async function dashboardSummaryRows(
     const seen = new Set<Id<"dashboardDailySummaries">>();
     let truncated = false;
     let documentsRead = 0;
-    for (const location of params.locations) {
-      if (
-        rows.length >= MAX_SUMMARY_ROWS_PER_SOURCE ||
-        documentsRead >= MAX_SUMMARY_ROWS_PER_SOURCE + 1
-      ) {
-        truncated = true;
-        break;
-      }
-      const remaining = MAX_SUMMARY_ROWS_PER_SOURCE - rows.length;
-      const nextReadLimit = () =>
-        Math.min(
-          remaining + 1,
-          MAX_SUMMARY_ROWS_PER_SOURCE + 1 - documentsRead,
-        );
-      const append = (part: Doc<"dashboardDailySummaries">[]) => {
-        documentsRead += part.length;
-        for (const row of part) {
-          if (seen.has(row._id)) continue;
-          seen.add(row._id);
-          rows.push(row);
-          if (rows.length >= MAX_SUMMARY_ROWS_PER_SOURCE) break;
-        }
-      };
-      if (source === "transfers") {
-        const sentLimit = nextReadLimit();
-        const sent = await ctx.db
-          .query("dashboardDailySummaries")
-          .withIndex(
-            "by_org_source_timeZone_locationId_dayStart",
-            (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("source", source)
-                .eq("timeZone", params.timeZone)
-                .eq("locationId", location.id)
-                .gte("dayStart", params.previousFrom)
-                .lt("dayStart", params.to),
-          )
-          .take(sentLimit);
-        append(sent);
-        if (
-          sent.length > remaining ||
-          (sentLimit < remaining + 1 && sent.length === sentLimit)
-        ) {
-          truncated = true;
-        }
-        const receivedRemaining =
-          MAX_SUMMARY_ROWS_PER_SOURCE - rows.length;
-        const receivedLimit = Math.min(
-          receivedRemaining + 1,
-          MAX_SUMMARY_ROWS_PER_SOURCE + 1 - documentsRead,
-        );
-        if (receivedLimit <= 0) {
+    const maxDocs = MAX_SUMMARY_ROWS_PER_SOURCE + 1;
+    const append = (part: Doc<"dashboardDailySummaries">[]) => {
+      documentsRead += part.length;
+      for (const row of part) {
+        if (seen.has(row._id)) continue;
+        if (rows.length >= MAX_SUMMARY_ROWS_PER_SOURCE) {
           truncated = true;
           break;
         }
-        const received = await ctx.db
-          .query("dashboardDailySummaries")
-          .withIndex(
-            "by_org_source_timeZone_counterpartLocationId_dayStart",
-            (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("source", source)
-                .eq("timeZone", params.timeZone)
-                .eq("counterpartLocationId", location.id)
-                .gte("dayStart", params.previousFrom)
-                .lt("dayStart", params.to),
-          )
-          .take(receivedLimit);
-        append(received);
+        seen.add(row._id);
+        rows.push(row);
+      }
+    };
+    const tasks: Array<(limit: number) => Promise<Doc<"dashboardDailySummaries">[]>> =
+      source === "transfers"
+        ? params.locations.flatMap((location) => [
+            (limit: number) =>
+              ctx.db
+                .query("dashboardDailySummaries")
+                .withIndex("by_org_source_timeZone_locationId_dayStart", (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("source", source)
+                    .eq("timeZone", params.timeZone)
+                    .eq("locationId", location.id)
+                    .gte("dayStart", params.previousFrom)
+                    .lt("dayStart", params.to),
+                )
+                .take(limit),
+            (limit: number) =>
+              ctx.db
+                .query("dashboardDailySummaries")
+                .withIndex(
+                  "by_org_source_timeZone_counterpartLocationId_dayStart",
+                  (q) =>
+                    q
+                      .eq("organizationId", params.organizationId)
+                      .eq("source", source)
+                      .eq("timeZone", params.timeZone)
+                      .eq("counterpartLocationId", location.id)
+                      .gte("dayStart", params.previousFrom)
+                      .lt("dayStart", params.to),
+                )
+                .take(limit),
+          ])
+        : params.locations.map(
+            (location) => (limit: number) =>
+              ctx.db
+                .query("dashboardDailySummaries")
+                .withIndex("by_org_source_timeZone_locationId_dayStart", (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("source", source)
+                    .eq("timeZone", params.timeZone)
+                    .eq("locationId", location.id)
+                    .gte("dayStart", params.previousFrom)
+                    .lt("dayStart", params.to),
+                )
+                .take(limit),
+          );
+
+    for (let start = 0; start < tasks.length; start += LOCATION_BATCH_SIZE) {
+      if (rows.length >= MAX_SUMMARY_ROWS_PER_SOURCE || documentsRead >= maxDocs) {
+        truncated = true;
+        break;
+      }
+      const batch = tasks.slice(start, start + LOCATION_BATCH_SIZE);
+      const remainingRows = MAX_SUMMARY_ROWS_PER_SOURCE - rows.length;
+      const budget = Math.min(remainingRows + 1, maxDocs - documentsRead);
+      const cap = Math.max(1, Math.ceil(budget / batch.length));
+      const parts = await Promise.all(batch.map((run) => run(cap)));
+      if (batch.length === 1) {
+        const part = parts[0];
+        append(part);
         if (
-          received.length > receivedRemaining ||
-          (receivedLimit < receivedRemaining + 1 &&
-            received.length === receivedLimit)
+          part.length > remainingRows ||
+          (budget < remainingRows + 1 && part.length === budget)
         ) {
           truncated = true;
         }
-      } else {
-        const partLimit = nextReadLimit();
-        const part = await ctx.db
-          .query("dashboardDailySummaries")
-          .withIndex(
-            "by_org_source_timeZone_locationId_dayStart",
-            (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("source", source)
-                .eq("timeZone", params.timeZone)
-                .eq("locationId", location.id)
-                .gte("dayStart", params.previousFrom)
-                .lt("dayStart", params.to),
-          )
-          .take(partLimit);
+        continue;
+      }
+      const batchDocs = parts.reduce((sum, part) => sum + part.length, 0);
+      const hasSaturated = parts.some((part) => part.length >= cap);
+      if (!hasSaturated) {
+        for (const part of parts) append(part);
+        continue;
+      }
+      if (documentsRead + batchDocs >= maxDocs) {
+        for (const part of parts) append(part);
+        truncated = true;
+        break;
+      }
+      const saturated: typeof batch = [];
+      for (let index = 0; index < batch.length; index += 1) {
+        if (parts[index].length >= cap) {
+          saturated.push(batch[index]);
+        } else {
+          append(parts[index]);
+        }
+      }
+      for (const run of saturated) {
+        if (rows.length >= MAX_SUMMARY_ROWS_PER_SOURCE || documentsRead >= maxDocs) {
+          truncated = true;
+          break;
+        }
+        const rem = MAX_SUMMARY_ROWS_PER_SOURCE - rows.length;
+        const limit = Math.min(rem + 1, maxDocs - documentsRead);
+        const part = await run(limit);
         append(part);
-        if (
-          part.length > remaining ||
-          (partLimit < remaining + 1 && part.length === partLimit)
-        ) {
+        if (part.length > rem || (limit < rem + 1 && part.length === limit)) {
           truncated = true;
         }
       }
@@ -854,8 +1028,13 @@ async function onlinePosHealth(
   params: DashboardMetricParams,
 ): Promise<ProviderHealth[]> {
   return await cached(params, "health:onlinepos", async () => {
+    const statusCache = params.sharedCache ?? params.cache;
     const [master, connections, statuses] = await Promise.all([
-      getOnlinePosOrganizationSettings(ctx, params.organizationId),
+      cachedShared(
+        params,
+        `onlinepos-org-settings:${params.organizationId}`,
+        () => getOnlinePosOrganizationSettings(ctx, params.organizationId),
+      ),
       Promise.all(
         params.locations.map((location) =>
           ctx.db
@@ -870,14 +1049,12 @@ async function onlinePosHealth(
       ),
       Promise.all(
         params.locations.map((location) =>
-          ctx.db
-            .query("onlinePosSyncStatus")
-            .withIndex("by_organizationId_and_locationId", (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("locationId", location.id),
-            )
-            .unique(),
+          getOnlinePosSyncStatus(
+            ctx,
+            params.organizationId,
+            location.id,
+            statusCache,
+          ),
         ),
       ),
     ]);
@@ -964,12 +1141,17 @@ async function workfeedFreshness(
   params: DashboardMetricParams,
 ): Promise<Freshness> {
   return await cached(params, "freshness:workfeed", async () => {
-    const status = await ctx.db
-      .query("workfeedSyncStatus")
-      .withIndex("by_organizationId", (q) =>
-        q.eq("organizationId", params.organizationId),
-      )
-      .unique();
+    const status = await cachedShared(
+      params,
+      `workfeed-sync-status:${params.organizationId}`,
+      () =>
+        ctx.db
+          .query("workfeedSyncStatus")
+          .withIndex("by_organizationId", (q) =>
+            q.eq("organizationId", params.organizationId),
+          )
+          .unique(),
+    );
     const lastSuccessAt = status?.lastShiftSuccessAt ?? null;
     const stale =
       lastSuccessAt === null ||
@@ -1156,10 +1338,42 @@ async function readSelectedLocationRows<T>(
   read: (locationId: Id<"locations">, limit: number) => Promise<T[]>,
 ) {
   const rows: T[] = [];
-  for (const location of params.locations) {
-    const remaining = MAX_ROWS + 1 - rows.length;
-    if (remaining === 0) break;
-    rows.push(...await read(location.id, remaining));
+  const target = MAX_ROWS + 1;
+  for (let start = 0; start < params.locations.length; start += LOCATION_BATCH_SIZE) {
+    const remaining = target - rows.length;
+    if (remaining <= 0) break;
+    const batch = params.locations.slice(start, start + LOCATION_BATCH_SIZE);
+    const cap = Math.ceil(remaining / batch.length);
+    const parts = await Promise.all(
+      batch.map((location) => read(location.id, cap)),
+    );
+    if (batch.length === 1) {
+      rows.push(...parts[0].slice(0, remaining));
+      if (rows.length >= target) break;
+      continue;
+    }
+    const batchTotal = parts.reduce((sum, part) => sum + part.length, 0);
+    if (rows.length + batchTotal >= target) {
+      for (const part of parts) {
+        const left = target - rows.length;
+        if (left <= 0) break;
+        rows.push(...part.slice(0, left));
+      }
+      break;
+    }
+    const saturated: Id<"locations">[] = [];
+    for (let index = 0; index < batch.length; index += 1) {
+      if (parts[index].length >= cap) {
+        saturated.push(batch[index].id);
+      } else {
+        rows.push(...parts[index]);
+      }
+    }
+    for (const locationId of saturated) {
+      const left = target - rows.length;
+      if (left <= 0) break;
+      rows.push(...(await read(locationId, left)));
+    }
   }
   return rows;
 }
@@ -1507,33 +1721,33 @@ async function transferRows(ctx: QueryCtx, params: DashboardMetricParams) {
     const selected = new Set(params.locations.map((location) => location.id));
     const rows = !params.canUseOrganizationSummaryRange || params.locations.length <= 1
       ? await readSelectedLocationRows(params, async (locationId, limit) => {
-          const sent = await ctx.db
-            .query("transfers")
-            .withIndex(
-              "by_organizationId_and_fromLocationId_and_transferredAt",
-              (q) =>
-                q
-                  .eq("organizationId", params.organizationId)
-                  .eq("fromLocationId", locationId)
-                  .gte("transferredAt", params.previousFrom)
-                  .lt("transferredAt", params.to),
-            )
-            .take(limit);
-          const remaining = limit - sent.length;
-          if (remaining === 0) return sent;
-          const received = await ctx.db
-            .query("transfers")
-            .withIndex(
-              "by_organizationId_and_toLocationId_and_transferredAt",
-              (q) =>
-                q
-                  .eq("organizationId", params.organizationId)
-                  .eq("toLocationId", locationId)
-                  .gte("transferredAt", params.previousFrom)
-                  .lt("transferredAt", params.to),
-            )
-            .take(remaining);
-          return [...sent, ...received];
+          const [sent, received] = await Promise.all([
+            ctx.db
+              .query("transfers")
+              .withIndex(
+                "by_organizationId_and_fromLocationId_and_transferredAt",
+                (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("fromLocationId", locationId)
+                    .gte("transferredAt", params.previousFrom)
+                    .lt("transferredAt", params.to),
+              )
+              .take(limit),
+            ctx.db
+              .query("transfers")
+              .withIndex(
+                "by_organizationId_and_toLocationId_and_transferredAt",
+                (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("toLocationId", locationId)
+                    .gte("transferredAt", params.previousFrom)
+                    .lt("transferredAt", params.to),
+              )
+              .take(limit),
+          ]);
+          return [...sent, ...received].slice(0, limit);
         })
       : await ctx.db
           .query("transfers")
@@ -1822,22 +2036,41 @@ async function shiftRows(
 
 export async function workfeedMetricCoverage(
   ctx: QueryCtx,
-  params: { organizationId: string; timeZone: string; summaryReady: boolean },
+  params: {
+    organizationId: string;
+    timeZone: string;
+    summaryReady: boolean;
+    sharedCache?: Map<string, Promise<unknown>>;
+    cache?: Map<string, Promise<unknown>>;
+  },
 ): Promise<{ from: number; through: number } | null> {
   const { summaryReady } = params;
+  const cache = params.sharedCache ?? params.cache;
+  const loadCached = <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    if (!cache) return load();
+    const existing = cache.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const promise = load();
+    cache.set(key, promise);
+    return promise;
+  };
   const [status, settings] = await Promise.all([
-    ctx.db
-      .query("workfeedSyncStatus")
-      .withIndex("by_organizationId", (q) =>
-        q.eq("organizationId", params.organizationId),
-      )
-      .unique(),
-    ctx.db
-      .query("workfeedIntegrations")
-      .withIndex("by_organizationId", (q) =>
-        q.eq("organizationId", params.organizationId),
-      )
-      .unique(),
+    loadCached(`workfeed-sync-status:${params.organizationId}`, () =>
+      ctx.db
+        .query("workfeedSyncStatus")
+        .withIndex("by_organizationId", (q) =>
+          q.eq("organizationId", params.organizationId),
+        )
+        .unique(),
+    ),
+    loadCached(`workfeed-integrations:${params.organizationId}`, () =>
+      ctx.db
+        .query("workfeedIntegrations")
+        .withIndex("by_organizationId", (q) =>
+          q.eq("organizationId", params.organizationId),
+        )
+        .unique(),
+    ),
   ]);
   if (status || settings) {
     let coverageFrom = status?.shiftCoverageFrom;
@@ -2072,12 +2305,18 @@ const locationComparison: MetricComputer = async (ctx, params) => {
 
 export async function onlinePosDailyCoverage(
   ctx: QueryCtx,
-  params: { organizationId: string; locationId: Id<"locations"> },
+  params: {
+    organizationId: string;
+    locationId: Id<"locations">;
+    cache?: Map<string, Promise<unknown>>;
+  },
 ): Promise<{ from: number; through: number }> {
-  const status = await ctx.db.query("onlinePosSyncStatus")
-    .withIndex("by_organizationId_and_locationId", (q) =>
-      q.eq("organizationId", params.organizationId).eq("locationId", params.locationId),
-    ).unique();
+  const status = await getOnlinePosSyncStatus(
+    ctx,
+    params.organizationId,
+    params.locationId,
+    params.cache,
+  );
   if (status?.dayStartRerollToken) {
     throw new ConvexError("Salgsdata i den valgte tidszone er ved at blive genopbygget");
   }
@@ -2104,88 +2343,150 @@ async function salesDailyRows(
     // A payment type source counts that one type as "online".
     let onlinePaymentTypes = new Set(paymentType ? [paymentType] : []);
     if (channel && !paymentType) {
-      const settings = await getOnlinePosOrganizationSettings(ctx, params.organizationId);
+      const settings = await cachedShared(
+        params,
+        `onlinepos-org-settings:${params.organizationId}`,
+        () => getOnlinePosOrganizationSettings(ctx, params.organizationId),
+      );
       onlinePaymentTypes = new Set(settings?.onlinePaymentTypes ?? []);
       if (onlinePaymentTypes.size === 0) {
         throw new ConvexError("Vælg online betalingstyper i OnlinePOS-indstillingerne");
       }
     }
-    for (const provider of salesSourceProviders(source)) {
-      for (const location of params.locations) {
-        const remaining = MAX_ROWS - rows.length;
-        if (remaining === 0) {
+    const statusCache = params.sharedCache ?? params.cache;
+    const tasks = salesSourceProviders(source).flatMap((provider) =>
+      params.locations.map((location) => ({ provider, location })),
+    );
+    const fetchTask = async (
+      provider: MetricSource,
+      location: DashboardLocation,
+      limit: number,
+    ): Promise<{
+      rows: SalesDailyMetricRow[];
+      fetchedLength: number;
+      previousAvailable: boolean;
+    }> => {
+      if (provider === "onlinepos") {
+        const coverage = await onlinePosDailyCoverage(ctx, {
+          organizationId: params.organizationId,
+          locationId: location.id,
+          cache: statusCache,
+        });
+        if (params.from < coverage.from) {
+          throw new ConvexError("Salgsdata i den valgte tidszone dækker ikke hele perioden");
+        }
+        const locationPreviousAvailable = params.previousFrom >= coverage.from;
+        const locationRows = await ctx.db
+          .query("salesDaily")
+          .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", location.id)
+              .gte("dayStart", Math.max(params.previousFrom, coverage.from))
+              .lt("dayStart", params.to),
+          )
+          .take(limit);
+        const mapped: SalesDailyMetricRow[] = [];
+        for (const row of locationRows) {
+          // Days without a breakdown predate retained orders and cannot be split.
+          if (channel && !row.paymentTypes) continue;
+          const totals = channel
+            ? splitPaymentTypes(row.paymentTypes!, onlinePaymentTypes)[channel]
+            : row;
+          mapped.push({
+            locationId: row.locationId,
+            dayStart: row.dayStart,
+            currency: location.currency || DEFAULT_CURRENCY,
+            revenue: totals.revenue,
+            orderCount: totals.orderCount,
+            itemCount: totals.itemCount,
+            canceledCount: 0,
+            totalCount: totals.orderCount,
+          });
+        }
+        return {
+          rows: mapped,
+          fetchedLength: locationRows.length,
+          previousAvailable: locationPreviousAvailable,
+        };
+      }
+      const locationRows = await ctx.db
+        .query("woltSalesDaily")
+        .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+          q
+            .eq("organizationId", params.organizationId)
+            .eq("locationId", location.id)
+            .gte("dayStart", params.previousFrom)
+            .lt("dayStart", params.to),
+        )
+        .take(limit);
+      return {
+        rows: locationRows.map((row) => ({
+          locationId: row.locationId,
+          dayStart: row.dayStart,
+          currency: row.currency || location.currency || DEFAULT_CURRENCY,
+          revenue: row.revenue,
+          orderCount: row.orderCount,
+          itemCount: row.itemCount,
+          canceledCount: row.canceledCount,
+          totalCount: row.totalCount,
+        })),
+        fetchedLength: locationRows.length,
+        previousAvailable: true,
+      };
+    };
+
+    for (let start = 0; start < tasks.length; start += LOCATION_BATCH_SIZE) {
+      const remaining = MAX_ROWS - rows.length;
+      if (remaining <= 0) {
+        truncated = true;
+        break;
+      }
+      const batch = tasks.slice(start, start + LOCATION_BATCH_SIZE);
+      const cap = Math.ceil((remaining + 1) / batch.length);
+      const parts = await Promise.all(
+        batch.map(({ provider, location }) => fetchTask(provider, location, cap)),
+      );
+      for (const part of parts) {
+        if (!part.previousAvailable) previousAvailable = false;
+      }
+      if (batch.length === 1) {
+        const part = parts[0];
+        rows.push(...part.rows.slice(0, remaining));
+        if (part.fetchedLength > remaining) {
           truncated = true;
           break;
         }
-        let fetchedLength = 0;
-        if (provider === "onlinepos") {
-          const coverage = await onlinePosDailyCoverage(ctx, { organizationId: params.organizationId, locationId: location.id });
-          if (params.from < coverage.from) {
-            throw new ConvexError("Salgsdata i den valgte tidszone dækker ikke hele perioden");
-          }
-          if (params.previousFrom < coverage.from) previousAvailable = false;
-          const locationRows = await ctx.db
-            .query("salesDaily")
-            .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
-              q
-                .eq("organizationId", params.organizationId)
-                .eq("locationId", location.id)
-                .gte(
-                  "dayStart",
-                  Math.max(
-                    params.previousFrom,
-                    coverage.from,
-                  ),
-                )
-                .lt("dayStart", params.to),
-            )
-            .take(remaining + 1);
-          fetchedLength = locationRows.length;
-          for (const row of locationRows.slice(0, remaining)) {
-            // Days without a breakdown predate retained orders and cannot be split.
-            if (channel && !row.paymentTypes) continue;
-            const totals = channel
-              ? splitPaymentTypes(row.paymentTypes!, onlinePaymentTypes)[channel]
-              : row;
-            rows.push({
-              locationId: row.locationId,
-              dayStart: row.dayStart,
-              currency: location.currency || DEFAULT_CURRENCY,
-              revenue: totals.revenue,
-              orderCount: totals.orderCount,
-              itemCount: totals.itemCount,
-              canceledCount: 0,
-              totalCount: totals.orderCount,
-            });
-          }
-        } else {
-          const locationRows = await ctx.db
-            .query("woltSalesDaily")
-            .withIndex(
-              "by_organizationId_and_locationId_and_dayStart",
-              (q) =>
-                q
-                  .eq("organizationId", params.organizationId)
-                  .eq("locationId", location.id)
-                  .gte("dayStart", params.previousFrom)
-                  .lt("dayStart", params.to),
-            )
-            .take(remaining + 1);
-          fetchedLength = locationRows.length;
-          rows.push(
-            ...locationRows.slice(0, remaining).map((row) => ({
-              locationId: row.locationId,
-              dayStart: row.dayStart,
-              currency: row.currency || location.currency || DEFAULT_CURRENCY,
-              revenue: row.revenue,
-              orderCount: row.orderCount,
-              itemCount: row.itemCount,
-              canceledCount: row.canceledCount,
-              totalCount: row.totalCount,
-            })),
-          );
+        continue;
+      }
+      const batchMappedTotal = parts.reduce((sum, part) => sum + part.rows.length, 0);
+      if (rows.length + batchMappedTotal > MAX_ROWS) {
+        for (const part of parts) {
+          const left = MAX_ROWS - rows.length;
+          if (left <= 0) break;
+          rows.push(...part.rows.slice(0, left));
         }
-        if (fetchedLength > remaining) {
+        truncated = true;
+        break;
+      }
+      const saturated: typeof batch = [];
+      for (let index = 0; index < batch.length; index += 1) {
+        if (parts[index].fetchedLength >= cap) {
+          saturated.push(batch[index]);
+        } else {
+          rows.push(...parts[index].rows);
+        }
+      }
+      for (const task of saturated) {
+        const left = MAX_ROWS - rows.length;
+        if (left <= 0) {
+          truncated = true;
+          break;
+        }
+        const part = await fetchTask(task.provider, task.location, left + 1);
+        if (!part.previousAvailable) previousAvailable = false;
+        rows.push(...part.rows.slice(0, left));
+        if (part.fetchedLength > left) {
           truncated = true;
           break;
         }
@@ -2549,17 +2850,17 @@ function withMetricMetadata(
     const effectiveParams = selectedSalesSource
       ? { ...params, salesSource: selectedSalesSource }
       : params;
+    if (effectiveParams.skipFreshness) {
+      return await accessAware(ctx, effectiveParams);
+    }
     const freshnessSources = selectedSalesSource
       ? salesSourceProviders(selectedSalesSource)
       : [configuredSource];
-    return {
-      ...(await accessAware(ctx, effectiveParams)),
-      freshness: await integrationFreshness(
-        ctx,
-        effectiveParams,
-        freshnessSources,
-      ),
-    };
+    const [result, freshness] = await Promise.all([
+      accessAware(ctx, effectiveParams),
+      integrationFreshness(ctx, effectiveParams, freshnessSources),
+    ]);
+    return { ...result, freshness };
   };
 }
 
@@ -2574,34 +2875,44 @@ const predictedSalesRevenue: MetricComputer = async (ctx, params) => {
   const now = params.now;
   const tomorrow = addDays(dateKey(now, params.timeZone), 1);
   const through = addDays(tomorrow, 7);
-  const selectedForecasts = await Promise.all(
-    params.locations.map(async (location) => {
-      const forecast = await ctx.db
-        .query("locationForecasts")
-        .withIndex("by_organizationId_and_locationId", (q) =>
-          q
-            .eq("organizationId", params.organizationId)
-            .eq("locationId", location.id),
-        )
-        .unique();
-      const timeZone = await resolveTimeZone(
-        ctx,
-        params.organizationId,
-        location.id,
-      );
-      const storedLocation = await ctx.db.get("locations", location.id);
+  const [storedLocationsRaw, forecastRows] = await Promise.all([
+    Promise.all(
+      params.locations.map((location) => ctx.db.get("locations", location.id)),
+    ),
+    Promise.all(
+      params.locations.map((location) =>
+        ctx.db
+          .query("locationForecasts")
+          .withIndex("by_organizationId_and_locationId", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", location.id),
+          )
+          .unique(),
+      ),
+    ),
+  ]);
+  const storedLocations: Doc<"locations">[] = storedLocationsRaw.map(
+    (storedLocation) => {
       if (
         !storedLocation ||
         storedLocation.organizationId !== params.organizationId
-      )
+      ) {
         throw new ConvexError("Lokationen findes ikke længere");
-      const opening = await getForecastOpeningHours(
-        ctx,
-        storedLocation,
-        dateKey(now, timeZone),
-        tomorrow,
-        through,
-      );
+      }
+      return storedLocation;
+    },
+  );
+  const timeZones = await resolveLocationTimeZones(
+    ctx,
+    params.organizationId,
+    storedLocations,
+    { fallbackTimeZone: params.timeZone },
+  );
+  const selectedForecasts = await Promise.all(
+    storedLocations.map(async (storedLocation, index) => {
+      const forecast = forecastRows[index];
+      const timeZone = timeZones.get(storedLocation._id) ?? params.timeZone;
       const points =
         forecast?.snapshot?.points.filter(
           (point) => point.date >= tomorrow && point.date < through,
@@ -2614,9 +2925,18 @@ const predictedSalesRevenue: MetricComputer = async (ctx, params) => {
         !forecast.updatedAt ||
         now - forecast.updatedAt > 26 * 3_600_000 ||
         points.length !== 7 ||
-        forecast.snapshot?.modelVersion !== FORECAST_MODEL_VERSION ||
-        forecast.snapshot.openingHoursKey !== opening.key
+        forecast.snapshot?.modelVersion !== FORECAST_MODEL_VERSION
       ) {
+        return null;
+      }
+      const opening = await getForecastOpeningHours(
+        ctx,
+        storedLocation,
+        dateKey(now, timeZone),
+        tomorrow,
+        through,
+      );
+      if (forecast.snapshot.openingHoursKey !== opening.key) {
         return null;
       }
       return { forecast, points };
@@ -2687,7 +3007,7 @@ const predictedSalesRevenue: MetricComputer = async (ctx, params) => {
         ? Math.min(...forecasts.map(({ forecast }) => forecast.updatedAt!))
         : null,
       staleLocationCount: forecasts.filter(
-        ({ forecast }) => now - forecast.updatedAt! > 8 * 3_600_000,
+        ({ forecast }) => now - forecast.updatedAt! > 18 * 3_600_000,
       ).length,
       errorLocationCount: forecasts.filter(({ forecast }) =>
         Boolean(forecast.warning),

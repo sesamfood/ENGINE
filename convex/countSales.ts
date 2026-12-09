@@ -22,6 +22,9 @@ const MAX_LOCATIONS = 200;
 const MAX_MAPPINGS = 500;
 const MAX_WASTE_SALES_LINES = 5_000;
 const MAX_WOLT_SALES_LINES = 5_000;
+const ORDER_PREFETCH_BATCH_SIZE = 25;
+// All lines of an OnlinePOS order share its local calendar day (26h safely covers DST).
+const MAX_ORDER_DAY_SPAN_MS = 26 * 60 * 60 * 1_000;
 const SALES_BUDGET = {
   documentsRead: 20_000,
   databaseQueries: 3_000,
@@ -300,26 +303,105 @@ async function loadOnlinePos(
       return factors.get(key)!.then((factor) => factor === null ? null : normalizeStock(quantity * factor));
     };
     let unmappedSalesQuantity = 0;
-    for (const orderId of new Set(lines.filter(line => line.source === "onlinePos").map(line => line.orderId))) {
-      const order = await ctx.db.get("salesOrders", orderId);
-      if (!order || order.organizationId !== report.organizationId || order.locationId !== report.locationId || order.source !== "onlinePos") continue;
-      const orderLines = await ctx.db.query("salesLines").withIndex("by_organizationId_and_orderId", q => q.eq("organizationId", report.organizationId).eq("orderId", orderId)).take(501);
-      if (orderLines.length > 500) throw new ConvexError("En salgsordre har for mange linjer til Count-rapporten");
-      const stored = connection ? await stockApplication(ctx, order, connection.companyId) : null;
-      const result = stored?.fingerprint === stockSalesFingerprint(orderLines) &&
-        stored.integrationId === onlinePosCatalogId(catalogMaster) &&
-        stored.mappingRevision === (master?.stockMappingRevision ?? 0) &&
-        stored.unmappedQuantity === 0
-        ? { entries: stored.entries, unmappedQuantity: 0 }
-        : await resolve(orderLines, order.paymentType);
-      unmappedSalesQuantity += result.unmappedQuantity;
-      for (const entry of result.entries) {
-        const row = rowByProduct.get(entry.productId);
-        if (!row || entry.occurredAt < row.expectedSinceAt || entry.occurredAt >= report.submittedAt) continue;
-        const quantity = await toReportUnit(entry.productId, entry.unitId, entry.quantity);
-        const reportUnitFactor = row.defaultUnitId ? await toReportUnit(entry.productId, row.defaultUnitId, 1) : 1;
-        if (quantity === null || !reportUnitFactor) throw new ConvexError("En lagerenhed mangler sin omregning i Count-rapporten");
-        addQuantity(salesByProduct, entry.productId, quantity / reportUnitFactor);
+    const fetchedByOrder = new Map<Id<"salesOrders">, Doc<"salesLines">[]>();
+    for (const line of lines) {
+      if (line.source !== "onlinePos") continue;
+      const group = fetchedByOrder.get(line.orderId);
+      if (group) group.push(line);
+      else fetchedByOrder.set(line.orderId, [line]);
+    }
+    const orderEntries = [...fetchedByOrder.entries()];
+    for (let offset = 0; offset < orderEntries.length; offset += ORDER_PREFETCH_BATCH_SIZE) {
+      const batch = orderEntries.slice(offset, offset + ORDER_PREFETCH_BATCH_SIZE);
+      const prefetched = await Promise.all(
+        batch.map(async ([orderId, fetchedLines]) => {
+          const order = await ctx.db.get("salesOrders", orderId);
+          if (
+            !order ||
+            order.organizationId !== report.organizationId ||
+            order.locationId !== report.locationId ||
+            order.source !== "onlinePos"
+          ) {
+            return null;
+          }
+          const stored = connection
+            ? await stockApplication(ctx, order, connection.companyId)
+            : null;
+          return { orderId, fetchedLines, order, stored };
+        }),
+      );
+      for (const item of prefetched) {
+        if (!item) continue;
+        const { orderId, fetchedLines, order, stored } = item;
+        const fetchedFingerprint = stockSalesFingerprint(fetchedLines);
+        let fetchedItemCount = 0;
+        let fetchedRevenue = 0;
+        for (const line of fetchedLines) {
+          fetchedItemCount += line.quantity;
+          fetchedRevenue += line.revenue;
+        }
+        const totalsMatch =
+          Math.abs(fetchedItemCount - order.itemCount) < 1e-6 &&
+          fetchedRevenue === order.revenue;
+        const startsInRange = order.occurredAt >= from;
+        const storedMatchesFetched =
+          stored !== null && stored.fingerprint === fetchedFingerprint;
+        const endsBeforeBoundary = order.dayStart + MAX_ORDER_DAY_SPAN_MS <= to;
+        // Reuse the already-fetched lines unless the order could have lines outside [from, to].
+        const needsFullOrderRead =
+          !startsInRange ||
+          !totalsMatch ||
+          (!storedMatchesFetched && !endsBeforeBoundary);
+        const orderLines = needsFullOrderRead
+          ? await ctx.db
+              .query("salesLines")
+              .withIndex("by_organizationId_and_orderId", (q) =>
+                q
+                  .eq("organizationId", report.organizationId)
+                  .eq("orderId", orderId),
+              )
+              .take(501)
+          : fetchedLines;
+        if (orderLines.length > 500) {
+          throw new ConvexError(
+            "En salgsordre har for mange linjer til Count-rapporten",
+          );
+        }
+        const fingerprint = needsFullOrderRead
+          ? stockSalesFingerprint(orderLines)
+          : fetchedFingerprint;
+        const result =
+          stored?.fingerprint === fingerprint &&
+          stored.integrationId === onlinePosCatalogId(catalogMaster) &&
+          stored.mappingRevision === (master?.stockMappingRevision ?? 0) &&
+          stored.unmappedQuantity === 0
+            ? { entries: stored.entries, unmappedQuantity: 0 }
+            : await resolve(orderLines, order.paymentType);
+        unmappedSalesQuantity += result.unmappedQuantity;
+        for (const entry of result.entries) {
+          const row = rowByProduct.get(entry.productId);
+          if (
+            !row ||
+            entry.occurredAt < row.expectedSinceAt ||
+            entry.occurredAt >= report.submittedAt
+          ) {
+            continue;
+          }
+          const quantity = await toReportUnit(
+            entry.productId,
+            entry.unitId,
+            entry.quantity,
+          );
+          const reportUnitFactor = row.defaultUnitId
+            ? await toReportUnit(entry.productId, row.defaultUnitId, 1)
+            : 1;
+          if (quantity === null || !reportUnitFactor) {
+            throw new ConvexError(
+              "En lagerenhed mangler sin omregning i Count-rapporten",
+            );
+          }
+          addQuantity(salesByProduct, entry.productId, quantity / reportUnitFactor);
+        }
       }
     }
     const refunds = await ctx.db.query("wasteRegistrations")

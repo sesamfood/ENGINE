@@ -86,7 +86,7 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import posthog from "posthog-js";
+import { captureEvent } from "@/lib/analytics";
 import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -469,7 +469,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
         ...(deliveryNoteStorageId ? { deliveryNoteStorageId } : {}),
       });
       if (deviationCount > 0) {
-        posthog.capture("goods_receipt_registered_with_deviations", {
+        captureEvent("goods_receipt_registered_with_deviations", {
           item_count: totalLineCount,
           additional_item_count: additionalItems.length,
           deviation_count: deviationCount,
@@ -477,7 +477,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
           has_delivery_note_photo: Boolean(photo),
         });
       } else {
-        posthog.capture("goods_receipt_registered", {
+        captureEvent("goods_receipt_registered", {
           item_count: totalLineCount,
           additional_item_count: additionalItems.length,
           has_delivery_note_photo: Boolean(photo),

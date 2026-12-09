@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import posthog from "posthog-js";
+import { resetAnalytics } from "@/lib/analytics";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { LoginForm } from "@/components/auth/login-form";
 import { SignupForm } from "@/components/auth/signup-form";
@@ -102,7 +102,7 @@ export function InvitationCard({
         });
         return;
       }
-      posthog.reset();
+      resetAnalytics();
       // Reload so the page shows the form for the invited e-mail.
       window.location.reload();
     } catch {

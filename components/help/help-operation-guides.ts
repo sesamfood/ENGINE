@@ -170,7 +170,7 @@ export const operationFeatures: HelpFeature[] = [
               "Kontrollér Forhåndsvisning. 12.000 kr. og 40 timer giver 300 kr. pr. time. Dage uden timer udelades.",
             ],
             screenshot: {
-              src: "/help/screenshots/datapunkter.png",
+              src: "/help/screenshots/datapunkter.webp",
               alt: "Tilpasset måling med omsætning som tæller, planlagte timer som nævner og gruppering efter Lokation og dag",
               caption:
                 "Omsætning pr. planlagt time: tæller og nævner fra hvert sit datasæt.",

@@ -10,8 +10,9 @@ registerWorkfeedCrons(crons);
 registerOnlinePosCrons(crons);
 registerWoltCrons(crons);
 
-// Forecasts hide after 26h without an update, so refresh well inside that
-// window; claim skips runs where neither sales nor weather changed.
+// Forecasts hide after 26h without an update; check every 6h so day rollovers
+// and transient failures recover promptly while dispatch/claim skip locations
+// whose 11h weather cache and sales history are still fresh.
 crons.interval("refresh weather and holiday forecasts", { hours: 6 }, internal.forecasts.dispatch, { cursor: null });
 
 crons.interval(
@@ -28,6 +29,13 @@ crons.interval(
   "prune REST API idempotency records",
   { hours: 1 },
   internal.apiIdempotency.prune,
+  {},
+);
+
+crons.interval(
+  "expire waste popularity stats",
+  { hours: 1 },
+  internal.waste.expireStaleStatsBatch,
   {},
 );
 

@@ -39,10 +39,12 @@ export const list = query({
   }),
   handler: async (ctx) => {
     const auth = await requireDashboardViewer(ctx);
-    const integrations = await getIntegrationState(ctx, auth.organizationId);
-    const rows = await ctx.db.query("locationTargetDashboards")
-      .withIndex("by_organizationId_and_locationId", (q) => q.eq("organizationId", auth.organizationId))
-      .take(200);
+    const [integrations, rows] = await Promise.all([
+      getIntegrationState(ctx, auth.organizationId),
+      ctx.db.query("locationTargetDashboards")
+        .withIndex("by_organizationId_and_locationId", (q) => q.eq("organizationId", auth.organizationId))
+        .take(200),
+    ]);
     const locations = await Promise.all(rows
       .filter((row) => canAccessLocation(auth, row.locationId))
       .map(async (row) => {
@@ -65,10 +67,12 @@ export const get = query({
   handler: async (ctx, args) => {
     const auth = await requireDashboardViewer(ctx);
     requireLocationAccess(auth, args.locationId);
-    await requireOrganizationLocation(ctx, auth.organizationId, args.locationId);
-    const row = await targetDashboard(ctx, auth.organizationId, args.locationId);
+    const [, row, integrations] = await Promise.all([
+      requireOrganizationLocation(ctx, auth.organizationId, args.locationId),
+      targetDashboard(ctx, auth.organizationId, args.locationId),
+      getIntegrationState(ctx, auth.organizationId),
+    ]);
     if (!row) return null;
-    const integrations = await getIntegrationState(ctx, auth.organizationId);
     const { widgets } = await availableWidgets(ctx, auth, row.widgets, integrations);
     return { widgets, updatedAt: row.updatedAt };
   },

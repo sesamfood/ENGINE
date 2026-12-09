@@ -34,7 +34,7 @@ import {
 import { equalSecrets, hashDashboardPassword } from "./lib/dashboardShareCrypto";
 import { rateLimiter } from "./lib/rateLimits";
 import { getIntegrationState } from "./integrations/state";
-import { getDisabledFeatures, getEntitlements } from "./lib/features";
+import { combineDisabledFeatures, getEntitlements, getOrganizationDisabledFeatures } from "./lib/features";
 import { customMetricAvailable, widgetAvailable } from "../integrations/dashboard";
 
 const MAX_METRIC_BATCH = 3;
@@ -71,19 +71,33 @@ export const expireShare = internalMutation({
   },
 });
 
+async function getShareOrganizationAccess(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+) {
+  const [entitlements, organizationDisabled] = await Promise.all([
+    getEntitlements(ctx, organizationId),
+    getOrganizationDisabledFeatures(ctx, organizationId),
+  ]);
+  const disabledFeatures = combineDisabledFeatures(
+    organizationDisabled,
+    entitlements,
+  );
+  return {
+    entitlements,
+    disabledFeatures,
+    available:
+      entitlements?.status !== "suspended" &&
+      !disabledFeatures.includes("dashboard"),
+  };
+}
+
 // Shares stop working while the organization is suspended or Dashboard is off.
 async function shareOrganizationAvailable(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
 ) {
-  const [entitlements, disabledFeatures] = await Promise.all([
-    getEntitlements(ctx, organizationId),
-    getDisabledFeatures(ctx, organizationId),
-  ]);
-  return (
-    entitlements?.status !== "suspended" &&
-    !disabledFeatures.includes("dashboard")
-  );
+  return (await getShareOrganizationAccess(ctx, organizationId)).available;
 }
 
 async function requireShare(
@@ -98,13 +112,20 @@ async function requireShare(
   if (
     !share ||
     !active(share, Date.now()) ||
-    !equalSecrets(share.unlockKey, accessKey) ||
-    !(await shareOrganizationAvailable(ctx, share.organizationId))
+    !equalSecrets(share.unlockKey, accessKey)
   ) {
     throw new ConvexError("Delingen er udløbet eller ikke tilgængelig");
   }
-  const integrations = await getIntegrationState(ctx, share.organizationId);
-  const disabledFeatures = await getDisabledFeatures(ctx, share.organizationId);
+  const { entitlements, disabledFeatures, available } =
+    await getShareOrganizationAccess(ctx, share.organizationId);
+  if (!available) {
+    throw new ConvexError("Delingen er udløbet eller ikke tilgængelig");
+  }
+  const integrations = await getIntegrationState(
+    ctx,
+    share.organizationId,
+    entitlements,
+  );
   return {
     ...share,
     widgets: share.widgets.filter((widget) => {

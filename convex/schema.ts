@@ -345,6 +345,18 @@ export default defineSchema({
     storageId: v.id("_storage"),
   }).index("by_storageId", ["storageId"]),
 
+  storageCleanupState: defineTable({
+    checkedThroughCreationTime: v.number(),
+    updatedAt: v.number(),
+  }),
+
+  storageCleanupCandidates: defineTable({
+    storageId: v.id("_storage"),
+    queuedAt: v.number(),
+  })
+    .index("by_storageId", ["storageId"])
+    .index("by_queuedAt", ["queuedAt"]),
+
   organizationAssets: defineTable({
     organizationId: v.string(),
     logoStorageId: v.optional(v.id("_storage")),
@@ -1798,6 +1810,16 @@ export default defineSchema({
       "unitId",
       "quantityKey",
       "status",
+      "registeredAt",
+    ])
+    .index("by_status_and_activeIn30Days_and_registeredAt", [
+      "status",
+      "activeIn30Days",
+      "registeredAt",
+    ])
+    .index("by_status_and_activeIn90Days_and_registeredAt", [
+      "status",
+      "activeIn90Days",
       "registeredAt",
     ]),
 

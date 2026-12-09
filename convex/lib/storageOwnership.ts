@@ -78,6 +78,28 @@ export async function claimStorageForOrganization(
   }
 }
 
+// Files whose last reference was just removed; weekly cleanup rechecks them.
+async function enqueueStorageCleanupCandidate(
+  ctx: MutationCtx,
+  storageId: Id<"_storage">,
+) {
+  const now = Date.now();
+  const existing = await ctx.db
+    .query("storageCleanupCandidates")
+    .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
+    .unique();
+  if (existing) {
+    await ctx.db.patch("storageCleanupCandidates", existing._id, {
+      queuedAt: now,
+    });
+  } else {
+    await ctx.db.insert("storageCleanupCandidates", {
+      storageId,
+      queuedAt: now,
+    });
+  }
+}
+
 export async function preserveStorageOwnership(
   ctx: MutationCtx,
   organizationId: string,
@@ -85,5 +107,6 @@ export async function preserveStorageOwnership(
 ) {
   if (storageId && await ctx.db.system.get("_storage", storageId)) {
     await claimStorageForOrganization(ctx, organizationId, storageId);
+    await enqueueStorageCleanupCandidate(ctx, storageId);
   }
 }

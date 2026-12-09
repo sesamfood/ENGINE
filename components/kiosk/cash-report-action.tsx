@@ -3,9 +3,9 @@
 import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { CameraIcon, CircleCheckIcon, ImageIcon } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { ReceiptCamera } from "@/components/organization/receipt-camera";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,9 +29,16 @@ import {
   type ComparedCashReportField,
 } from "@/lib/cash-report";
 import { dateTimeFormatter } from "@/lib/date";
-import { extractReceipt, parseAmount } from "@/lib/receipt-scan/extract";
-import { readText } from "@/lib/receipt-scan/ocr";
+import { parseAmount } from "@/lib/receipt-scan/parse-amount";
 import { getUserErrorMessage } from "@/lib/user-errors";
+
+const ReceiptCamera = dynamic(
+  () =>
+    import("@/components/organization/receipt-camera").then(
+      (module) => module.ReceiptCamera,
+    ),
+  { ssr: false },
+);
 
 export type CashReport = NonNullable<FunctionReturnType<typeof api.kioskDay.getCashReport>>;
 type Inputs = Record<CashReportField, string>;
@@ -112,9 +119,12 @@ export function CashReportAction({
 
   async function read(source: HTMLCanvasElement) {
     try {
+      const [{ readText }, { extractReceipt }] = await Promise.all([
+        import("@/lib/receipt-scan/ocr"),
+        import("@/lib/receipt-scan/extract"),
+      ]);
       const bitmap = await createImageBitmap(source);
-      const { boxes } = await readText(bitmap);
-      bitmap.close();
+      const { boxes } = await readText(bitmap).finally(() => bitmap.close());
       const { fields } = extractReceipt(boxes);
       setInputs(
         Object.fromEntries(

@@ -388,7 +388,7 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
                 alt="Kvittering for supermarkedsindkøb"
                 width={800}
                 height={600}
-                unoptimized
+                sizes="(max-width: 640px) 100vw, 624px"
                 className="max-h-72 w-full object-contain"
               />
             </div>

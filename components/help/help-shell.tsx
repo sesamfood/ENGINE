@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ArrowLeftIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -29,37 +29,43 @@ function navigationGuides(
 
 export function HelpShell({ children }: { children: ReactNode }) {
   const { features: helpFeatures, pages: helpPages } = useVisibleHelp();
-  const searchDocuments = helpPages.map(({ feature, guide, href, parents }) => ({
-    href,
-    feature: [feature.label, ...parents.map((parent) => parent.label)].join(" · "),
-    label: guide.label,
-    summary: guide.summary,
-    sections: [
-      ...guide.sections.map((section) => ({
-        id: section.id,
-        title: section.title,
-        text: [
-          ...(section.paragraphs ?? []),
-          ...(section.steps ?? []),
-          ...(section.bullets ?? []),
-          ...(section.screenshot
-            ? [section.screenshot.alt, section.screenshot.caption]
+  const searchDocuments = useMemo(
+    () =>
+      helpPages.map(({ feature, guide, href, parents }) => ({
+        href,
+        feature: [feature.label, ...parents.map((parent) => parent.label)].join(
+          " · ",
+        ),
+        label: guide.label,
+        summary: guide.summary,
+        sections: [
+          ...guide.sections.map((section) => ({
+            id: section.id,
+            title: section.title,
+            text: [
+              ...(section.paragraphs ?? []),
+              ...(section.steps ?? []),
+              ...(section.bullets ?? []),
+              ...(section.screenshot
+                ? [section.screenshot.alt, section.screenshot.caption]
+                : []),
+            ].join(" "),
+          })),
+          ...(guide.troubleshooting?.length
+            ? [
+                {
+                  id: "troubleshooting",
+                  title: "Spørgsmål og fejlfinding",
+                  text: guide.troubleshooting
+                    .map((item) => `${item.question} ${item.answer}`)
+                    .join(" "),
+                },
+              ]
             : []),
-        ].join(" "),
+        ],
       })),
-      ...(guide.troubleshooting?.length
-        ? [
-            {
-              id: "troubleshooting",
-              title: "Spørgsmål og fejlfinding",
-              text: guide.troubleshooting
-                .map((item) => `${item.question} ${item.answer}`)
-                .join(" "),
-            },
-          ]
-        : []),
-    ],
-  }));
+    [helpPages],
+  );
   return (
     <main className="min-h-screen bg-background">
       <a
