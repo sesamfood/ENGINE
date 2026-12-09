@@ -121,36 +121,57 @@ export async function resolveLocationTimeZones(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
   locations: ReadonlyArray<Pick<Doc<"locations">, "_id" | "timeZone" | "marketId">>,
+  options?: {
+    marketsById?: ReadonlyMap<Id<"markets">, Doc<"markets">>;
+    fallbackTimeZone?: string;
+  },
 ) {
-  const settings = await ctx.db
-    .query("organizationScheduleSettings")
-    .withIndex("by_organizationId", (q) =>
-      q.eq("organizationId", organizationId),
-    )
-    .unique();
   const marketIds = [
     ...new Set(
       locations.flatMap((location) =>
-        location.marketId ? [location.marketId] : [],
+        !location.timeZone &&
+        location.marketId &&
+        !options?.marketsById?.has(location.marketId)
+          ? [location.marketId]
+          : [],
       ),
     ),
   ];
-  const markets = await Promise.all(
-    marketIds.map((marketId) => ctx.db.get("markets", marketId)),
-  );
-  const marketTimeZones = new Map(
-    markets
-      .filter(
-        (market) =>
-          market?.organizationId === organizationId && market.timeZone,
-      )
-      .map((market) => [market!._id, market!.timeZone!]),
-  );
-  const fallback = settings?.timeZone ?? DEFAULT_TIME_ZONE;
+  const needsFallback =
+    options?.fallbackTimeZone === undefined &&
+    locations.some((location) => !location.timeZone);
+  const [settings, fetchedMarkets] = await Promise.all([
+    needsFallback
+      ? ctx.db
+          .query("organizationScheduleSettings")
+          .withIndex("by_organizationId", (q) =>
+            q.eq("organizationId", organizationId),
+          )
+          .unique()
+      : null,
+    Promise.all(marketIds.map((marketId) => ctx.db.get("markets", marketId))),
+  ]);
+  const marketTimeZones = new Map<Id<"markets">, string>();
+  if (options?.marketsById) {
+    for (const [id, market] of options.marketsById) {
+      if (market.organizationId === organizationId && market.timeZone) {
+        marketTimeZones.set(id, market.timeZone);
+      }
+    }
+  }
+  for (const market of fetchedMarkets) {
+    if (market?.organizationId === organizationId && market.timeZone) {
+      marketTimeZones.set(market._id, market.timeZone);
+    }
+  }
+  const fallback =
+    options?.fallbackTimeZone ?? settings?.timeZone ?? DEFAULT_TIME_ZONE;
   return new Map(
     locations.map((location) => [
       location._id,
-      location.timeZone ?? (location.marketId ? marketTimeZones.get(location.marketId) : undefined) ?? fallback,
+      location.timeZone ??
+        (location.marketId ? marketTimeZones.get(location.marketId) : undefined) ??
+        fallback,
     ]),
   );
 }
