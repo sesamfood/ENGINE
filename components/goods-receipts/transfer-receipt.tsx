@@ -87,7 +87,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { captureEvent } from "@/lib/analytics";
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 const MAX_PHOTO_SIZE = 10 * 1024 * 1024;
@@ -157,29 +157,57 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
     item,
     quantity: parseQuantity(quantities[item.id] ?? ""),
   }));
-  const usedPairKeys = new Set([
-    ...transfer.items.flatMap((item) => [
-      `${item.productId}:${item.unitId}`,
-      `${item.productId}:${unitIds[item.id] ?? item.unitId}`,
-    ]),
-    ...additionalLines.map((line) => `${line.productId}:${line.unitId}`),
-  ]);
+  // Units each line holds, grouped by product, so a row's taken units are a lookup.
+  const unitUsesByProduct = useMemo(() => {
+    const byProduct = new Map<
+      string,
+      Array<{ key: string; unitIds: Id<"units">[] }>
+    >();
+    const add = (productId: string, key: string, ids: Id<"units">[]) => {
+      const uses = byProduct.get(productId);
+      if (uses) uses.push({ key, unitIds: ids });
+      else byProduct.set(productId, [{ key, unitIds: ids }]);
+    };
+    for (const item of transfer.items) {
+      add(item.productId, item.id, [
+        item.unitId,
+        unitIds[item.id] ?? item.unitId,
+      ]);
+    }
+    for (const line of additionalLines) {
+      add(line.productId, line.key, [line.unitId]);
+    }
+    return byProduct;
+  }, [additionalLines, transfer.items, unitIds]);
+  const unavailableUnitIdsFor = (productId: string, key: string) =>
+    new Set(
+      (unitUsesByProduct.get(productId) ?? [])
+        .filter((use) => use.key !== key)
+        .flatMap((use) => use.unitIds),
+    );
   const totalLineCount = transfer.items.length + additionalLines.length;
-  const productOptions: ComboboxOption[] = products
-    .filter(
-      (product) =>
-        totalLineCount < MAX_TRANSFER_ITEMS &&
-        product.units.some(
-          (unit) => !usedPairKeys.has(`${product.id}:${unit.id}`),
-        ),
-    )
-    .map((product) => ({
-      value: product.id,
-      label: product.name,
-      searchText: product.categories
-        .map((category) => category.path)
-        .join(" · "),
-    }));
+  const productOptions: ComboboxOption[] = useMemo(
+    () =>
+      totalLineCount < MAX_TRANSFER_ITEMS
+        ? products
+            .filter((product) => {
+              const used = new Set(
+                unitUsesByProduct
+                  .get(product.id)
+                  ?.flatMap((use) => use.unitIds),
+              );
+              return product.units.some((unit) => !used.has(unit.id));
+            })
+            .map((product) => ({
+              value: product.id,
+              label: product.name,
+              searchText: product.categories
+                .map((category) => category.path)
+                .join(" · "),
+            }))
+        : [],
+    [products, totalLineCount, unitUsesByProduct],
+  );
   const additionalReceivedLineCount = additionalLines.filter((line) => {
     const quantity = parseQuantity(line.quantity);
     return quantity !== null && quantity > 0;
@@ -275,15 +303,11 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
       toast.error("Produktet blev ikke fundet");
       return;
     }
+    const used = unavailableUnitIdsFor(product.id, "");
     const unit =
       product.units.find(
-        (item) =>
-          item.id === product.defaultUnitId &&
-          !usedPairKeys.has(`${product.id}:${item.id}`),
-      ) ??
-      product.units.find(
-        (item) => !usedPairKeys.has(`${product.id}:${item.id}`),
-      );
+        (item) => item.id === product.defaultUnitId && !used.has(item.id),
+      ) ?? product.units.find((item) => !used.has(item.id));
     if (!unit) {
       toast.error("Produktet har ingen flere enheder");
       return;
@@ -630,21 +654,10 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                       normalizeQuantity(
                         quantity * selectedUnit.factorToDefault,
                       ) === sentDefaultQuantity(item);
-                    const unavailableUnitIds = new Set([
-                      ...transfer.items
-                        .filter(
-                          (other) =>
-                            other.id !== item.id &&
-                            other.productId === item.productId,
-                        )
-                        .flatMap((other) => [
-                          other.unitId,
-                          unitIds[other.id] ?? other.unitId,
-                        ]),
-                      ...additionalLines
-                        .filter((line) => line.productId === item.productId)
-                        .map((line) => line.unitId),
-                    ]);
+                    const unavailableUnitIds = unavailableUnitIdsFor(
+                      item.productId,
+                      item.id,
+                    );
                     const unitItems = units.map((unit) => ({
                       value: unit.id,
                       label: unit.name,
@@ -779,21 +792,10 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                   })}
 
                   {additionalLines.map((line, index) => {
-                    const unavailableUnitIds = new Set([
-                      ...transfer.items
-                        .filter((item) => item.productId === line.productId)
-                        .flatMap((item) => [
-                          item.unitId,
-                          unitIds[item.id] ?? item.unitId,
-                        ]),
-                      ...additionalLines
-                        .filter(
-                          (item) =>
-                            item.key !== line.key &&
-                            item.productId === line.productId,
-                        )
-                        .map((item) => item.unitId),
-                    ]);
+                    const unavailableUnitIds = unavailableUnitIdsFor(
+                      line.productId,
+                      line.key,
+                    );
                     return (
                       <Fragment key={line.key}>
                         <ReceiptProductLine

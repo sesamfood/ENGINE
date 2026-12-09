@@ -157,8 +157,10 @@ function stepPlanDate(date: string, orderWindows: number[], step: 1 | -1) {
   return date;
 }
 
-function roundedNow() {
-  return Math.floor(Date.now() / 300_000) * 300_000;
+const HOUR_MS = 60 * 60 * 1_000;
+
+function currentHour() {
+  return Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
 }
 
 // A default-unit amount in the product's chosen unit, else the largest unit it fills.
@@ -210,11 +212,31 @@ export function PrepPlan() {
     Number.isInteger(lastVisit.step) ? lastVisit.step! : 0,
   );
   const [restoring, setRestoring] = useState(date !== null);
-  // Refreshed so a kiosk left open moves to the next prep day after midnight.
-  const [now, setNow] = useState(() => roundedNow());
+  // Refreshed hourly (and on tab wake) so a kiosk left open moves to the next prep day after midnight.
+  const [now, setNow] = useState(currentHour);
   useEffect(() => {
-    const timer = setInterval(() => setNow(roundedNow()), 60_000);
-    return () => clearInterval(timer);
+    let timeout: number | undefined;
+    const refresh = () => setNow(currentHour());
+    const scheduleNext = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const delay = HOUR_MS - (Date.now() % HOUR_MS) + 100;
+      timeout = window.setTimeout(() => {
+        refresh();
+        scheduleNext();
+      }, delay);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+        scheduleNext();
+      }
+    };
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
   const live = useQuery(api.prepPlans.get, {
     ...(locationId ? { locationId } : {}),

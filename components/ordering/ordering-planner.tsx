@@ -29,7 +29,15 @@ import {
   XIcon,
 } from "lucide-react";
 import { SupermarketOrderForm } from "./supermarket-order-form";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { DraftRestoredNotice } from "@/components/draft-restored-notice";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -113,6 +121,7 @@ import {
   clearOrderingDraft,
   readOrderingDraft,
   writeOrderingDraft,
+  type OrderingDraft,
 } from "@/lib/ordering-draft";
 import { setOrderingLocation, useOrderingLocation } from "@/lib/ordering-prefs";
 import {
@@ -154,7 +163,80 @@ function formatPlanDay(date: string) {
   const label = planDayFormatter.format(parseDateKey(date));
   return label.charAt(0).toLocaleUpperCase("da") + label.slice(1);
 }
-const currentMinute = () => Math.floor(Date.now() / 60_000) * 60_000;
+const HOUR_MS = 60 * 60 * 1_000;
+const DRAFT_DEBOUNCE_MS = 300;
+const CATALOG_PAGE_SIZE = 50;
+const currentHour = () => Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+
+type UnitLineInput = { unitId: Id<"units">; input: string };
+
+type BaseOrderingRow = {
+  id: Id<"products">;
+  name: string;
+  imageUrl: string | null;
+  category: string;
+  unitId: Id<"units">;
+  unitName: string;
+  units: Array<{ id: Id<"units">; name: string; factor: number }>;
+  hasIngredients: boolean;
+  prepCutoffPercent: number | null;
+  rawStock: number | null;
+  lastCountedAt: number | null;
+  forecast: ReturnType<typeof forecastOrder>;
+  orderUnits: Array<{ id: Id<"units">; name: string; factor: number }>;
+  key: string;
+  suggested: number | null;
+  orderUnitId: Id<"units">;
+  orderUnitName: string;
+  productNumber: string | null;
+  linkUnit: { name: string; factor: number } | null;
+  catalogItem: CatalogProduct | undefined;
+  editStart: UnitLineInput[] | undefined;
+};
+
+function resolveOrderingRowState(
+  row: BaseOrderingRow,
+  override: string | undefined,
+  rowUnitLines: UnitLineInput[] | undefined,
+  internalSupplier: boolean,
+) {
+  const input = override ?? String(row.suggested ?? 0);
+  const parsed = parseOrderQuantity(input);
+  const lines = (
+    (internalSupplier && (rowUnitLines ?? row.editStart)) || [
+      { unitId: row.orderUnitId, input },
+    ]
+  ).map((line) => {
+    const quantity = parseOrderQuantity(line.input);
+    // Edited orders and drafts can hold a unit disabled since; it must be 0 or changed.
+    const disabled = !row.orderUnits.some((unit) => unit.id === line.unitId);
+    return {
+      ...line,
+      disabled,
+      quantity: disabled && quantity !== 0 ? null : quantity,
+    };
+  });
+  const quantity = internalSupplier
+    ? lines.some((line) => line.quantity === null)
+      ? null
+      : lines.reduce((sum, line) => sum + (line.quantity ?? 0), 0)
+    : row.linkUnit && parsed !== null && !Number.isInteger(parsed)
+      ? null
+      : parsed;
+  // Stock is kept in the default unit; show it in the first order unit.
+  const stockUnit = row.linkUnit
+    ? row.linkUnit
+    : row.units.find((unit) => unit.id === lines[0]?.unitId);
+  const stock =
+    row.rawStock !== null && stockUnit?.factor
+      ? row.rawStock / stockUnit.factor
+      : row.rawStock;
+  const stockUnitName = stockUnit?.factor ? stockUnit.name : row.unitName;
+  const edited =
+    override !== undefined ||
+    (internalSupplier && rowUnitLines !== undefined);
+  return { input, lines, quantity, stock, stockUnitName, edited };
+}
 
 export function OrderingPlanner({ navigation }: { navigation?: ReactNode }) {
   const { data: session } = authClient.useSession();
@@ -201,7 +283,7 @@ function Planner({
         lockedId,
         isLocked,
       });
-  const [asOf, setAsOf] = useState(currentMinute);
+  const [asOf, setAsOf] = useState(currentHour);
   const [search, setSearch] = useState("");
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   // Internal orders can list a product in several units.
@@ -240,6 +322,13 @@ function Planner({
   const submitting = useRef(false);
   const restoredDraftFor = useRef<string | null>(null);
   const draftAppliedFor = useRef<string | null>(null);
+  const pendingDraftRef = useRef<{
+    organizationId: string;
+    userId: string;
+    locationId: Id<"locations">;
+    draft: OrderingDraft;
+  } | null>(null);
+  const draftTimerRef = useRef<number | null>(null);
   const [draftNoticeVisible, setDraftNoticeVisible] = useState(false);
   const { data: session } = authClient.useSession();
   // Kiosk accounts are shared, so a draft would reach the next person.
@@ -248,11 +337,44 @@ function Planner({
       ? session?.user.id
       : undefined;
 
+  const cancelPendingDraft = useCallback(() => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
+  }, []);
+
+  const flushPendingDraft = useCallback(() => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    const pending = pendingDraftRef.current;
+    pendingDraftRef.current = null;
+    if (pending) {
+      writeOrderingDraft(
+        pending.organizationId,
+        pending.userId,
+        pending.locationId,
+        pending.draft,
+      );
+    }
+  }, []);
+
+  useEffect(() => () => flushPendingDraft(), [flushPendingDraft]);
+
   // Restore an unfinished order draft after navigation remounted the planner.
   useEffect(() => {
     if (editing || !locationId || !draftUserId) return;
     const key = `${organizationId}:${locationId}`;
     if (restoredDraftFor.current === key) return;
+    if (
+      pendingDraftRef.current &&
+      pendingDraftRef.current.locationId !== locationId
+    ) {
+      flushPendingDraft();
+    }
     const switchedLocation = restoredDraftFor.current !== null;
     restoredDraftFor.current = key;
     const draft = readOrderingDraft(organizationId, draftUserId, locationId);
@@ -272,7 +394,7 @@ function Planner({
       setDraftNoticeVisible(Boolean(draft));
       draftAppliedFor.current = key;
     });
-  }, [draftUserId, editing, locationId, organizationId]);
+  }, [draftUserId, editing, flushPendingDraft, locationId, organizationId]);
 
   useEffect(() => {
     if (editing || !locationId || !draftUserId) return;
@@ -283,17 +405,42 @@ function Planner({
       !Object.keys(unitLines).length &&
       !Object.keys(catalogInputs).length;
     if (empty) {
+      cancelPendingDraft();
       clearOrderingDraft(organizationId, draftUserId, locationId);
       return;
     }
-    writeOrderingDraft(organizationId, draftUserId, locationId, {
-      supplierChoice,
-      overrides,
-      unitLines,
-      catalogInputs,
-      sendEmail,
-    });
-  }, [catalogInputs, draftUserId, editing, locationId, organizationId, overrides, sendEmail, supplierChoice, unitLines]);
+    pendingDraftRef.current = {
+      organizationId,
+      userId: draftUserId,
+      locationId,
+      draft: {
+        supplierChoice,
+        overrides,
+        unitLines,
+        catalogInputs,
+        sendEmail,
+      },
+    };
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+    }
+    draftTimerRef.current = window.setTimeout(
+      flushPendingDraft,
+      DRAFT_DEBOUNCE_MS,
+    );
+  }, [
+    cancelPendingDraft,
+    catalogInputs,
+    draftUserId,
+    editing,
+    flushPendingDraft,
+    locationId,
+    organizationId,
+    overrides,
+    sendEmail,
+    supplierChoice,
+    unitLines,
+  ]);
   const convex = useConvex();
   const placeOrder = useMutation(api.ordering.placeOrder);
   const checkAbOrder = useAction(api.integrations.abcatering.orders.check);
@@ -381,12 +528,27 @@ function Planner({
   const mounted = useRef(true);
 
   useEffect(() => {
-    const update = () => setAsOf(currentMinute());
-    const interval = window.setInterval(update, 60_000);
-    window.addEventListener("focus", update);
+    let timeout: number | undefined;
+    const update = () => setAsOf(currentHour());
+    const scheduleNext = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const delay = HOUR_MS - (Date.now() % HOUR_MS) + 100;
+      timeout = window.setTimeout(() => {
+        update();
+        scheduleNext();
+      }, delay);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        update();
+        scheduleNext();
+      }
+    };
+    scheduleNext();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", update);
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
 
@@ -633,164 +795,257 @@ function Planner({
       applyPrepCutoff,
     ],
   );
-  const rows = forecasts.flatMap((product) => {
-    // Catalog suppliers list their linked products, ordered in whole packs.
-    const link = catalogSupplier ? linksByProduct.get(product.id) : undefined;
-    if (
-      internalSupplier
-        ? !internalProductIds.has(product.id)
-        : catalogSupplier
-          ? !link
-          : !includeRecipes && product.hasIngredients
-    ) {
-      return [];
-    }
-    // Internal orders use the supplier's enabled units, starting in the unit
-    // last ordered and suggested in whole units.
-    const units = internalSupplier
-      ? product.units.filter((unit) => unitEnabled(product.id, unit.id))
-      : product.units;
-    // Keep a Produkt whose units are all disabled only to fix an order being edited.
-    if (!units.length && !editLines.has(product.id)) return [];
-    const internalUnit = internalSupplier
-      ? (units.find((unit) => unit.id === recentUnitIds.get(product.id)) ??
-        units.find((unit) => unit.id === product.unitId) ??
-        units[0])
-      : undefined;
-    const recentUnit =
-      internalUnit?.id === product.unitId ? undefined : internalUnit;
-    const orderUnitId = link?.unitId ?? internalUnit?.id ?? product.unitId;
-    const factor = link?.factorToDefault ?? recentUnit?.factor;
-    const catalogItem = link
-      ? catalogByNumber.get(link.productNumber)
-      : undefined;
-    const packs =
-      product.forecast.suggested === null || !factor
-        ? product.forecast.suggested
-        : Math.ceil(product.forecast.suggested / factor - 1e-9) || 0;
-    const suggested =
-      packs && catalogItem ? Math.max(packs, catalogItem.minOrder) : packs;
-    const key = `${locationId}:${product.id}:${orderUnitId}`;
-    const input = overrides[key] ?? String(suggested ?? 0);
-    const parsed = parseOrderQuantity(input);
-    // Editing starts from the order, with other products at 0.
-    const editStart = editOrder
-      ? (editLines.get(product.id) ?? [{ unitId: orderUnitId, input: "0" }])
-      : undefined;
-    const lines = (
-      (internalSupplier && (unitLines[key] ?? editStart)) || [
-        { unitId: orderUnitId, input },
-      ]
-    ).map((line) => {
-      const quantity = parseOrderQuantity(line.input);
-      // Edited orders and drafts can hold a unit disabled since; it must be 0 or changed.
-      const disabled = !units.some((unit) => unit.id === line.unitId);
-      return {
-        ...line,
-        disabled,
-        quantity: disabled && quantity !== 0 ? null : quantity,
-      };
-    });
-    const quantity = internalSupplier
-      ? lines.some((line) => line.quantity === null)
-        ? null
-        : lines.reduce((sum, line) => sum + (line.quantity ?? 0), 0)
-      : link && parsed !== null && !Number.isInteger(parsed)
-        ? null
-        : parsed;
-    // Stock is kept in the default unit; show it in the first order unit.
-    const stockUnit = link
-      ? { name: link.unitName, factor: link.factorToDefault }
-      : product.units.find((unit) => unit.id === lines[0]?.unitId);
-    return [
-      {
-        ...product,
-        orderUnits: units,
-        stock:
-          product.stock !== null && stockUnit?.factor
-            ? product.stock / stockUnit.factor
-            : product.stock,
-        stockUnitName: stockUnit?.factor ? stockUnit.name : product.unitName,
-        key,
-        input,
-        quantity,
-        suggested,
-        orderUnitId,
-        orderUnitName: link?.unitName ?? recentUnit?.name ?? product.unitName,
-        productNumber: link?.productNumber ?? null,
-        catalogItem,
-        lines,
-        edited:
-          overrides[key] !== undefined ||
-          (internalSupplier !== null && unitLines[key] !== undefined),
-      },
-    ];
-  });
-  const planned = rows.filter(
-    (row) => row.quantity !== null && row.quantity > 0,
+  const baseRows = useMemo<BaseOrderingRow[]>(
+    () =>
+      forecasts.flatMap((product) => {
+        // Catalog suppliers list their linked products, ordered in whole packs.
+        const link = catalogSupplier ? linksByProduct.get(product.id) : undefined;
+        if (
+          internalSupplier
+            ? !internalProductIds.has(product.id)
+            : catalogSupplier
+              ? !link
+              : !includeRecipes && product.hasIngredients
+        ) {
+          return [];
+        }
+        // Internal orders use the supplier's enabled units, starting in the unit
+        // last ordered and suggested in whole units.
+        const units = internalSupplier
+          ? product.units.filter((unit) => unitEnabled(product.id, unit.id))
+          : product.units;
+        // Keep a Produkt whose units are all disabled only to fix an order being edited.
+        if (!units.length && !editLines.has(product.id)) return [];
+        const internalUnit = internalSupplier
+          ? (units.find((unit) => unit.id === recentUnitIds.get(product.id)) ??
+            units.find((unit) => unit.id === product.unitId) ??
+            units[0])
+          : undefined;
+        const recentUnit =
+          internalUnit?.id === product.unitId ? undefined : internalUnit;
+        const orderUnitId = link?.unitId ?? internalUnit?.id ?? product.unitId;
+        const factor = link?.factorToDefault ?? recentUnit?.factor;
+        const catalogItem = link
+          ? catalogByNumber.get(link.productNumber)
+          : undefined;
+        const packs =
+          product.forecast.suggested === null || !factor
+            ? product.forecast.suggested
+            : Math.ceil(product.forecast.suggested / factor - 1e-9) || 0;
+        const suggested =
+          packs && catalogItem ? Math.max(packs, catalogItem.minOrder) : packs;
+        const key = `${locationId}:${product.id}:${orderUnitId}`;
+        // Editing starts from the order, with other products at 0.
+        const editStart = editOrder
+          ? (editLines.get(product.id) ?? [{ unitId: orderUnitId, input: "0" }])
+          : undefined;
+        return [
+          {
+            id: product.id,
+            name: product.name,
+            imageUrl: product.imageUrl,
+            category: product.category,
+            unitId: product.unitId,
+            unitName: product.unitName,
+            units: product.units,
+            hasIngredients: product.hasIngredients,
+            prepCutoffPercent: product.prepCutoffPercent,
+            rawStock: product.stock,
+            lastCountedAt: product.lastCountedAt,
+            forecast: product.forecast,
+            orderUnits: units,
+            key,
+            suggested,
+            orderUnitId,
+            orderUnitName:
+              link?.unitName ?? recentUnit?.name ?? product.unitName,
+            productNumber: link?.productNumber ?? null,
+            linkUnit: link
+              ? { name: link.unitName, factor: link.factorToDefault }
+              : null,
+            catalogItem,
+            editStart,
+          },
+        ];
+      }),
+    [
+      catalogByNumber,
+      catalogSupplier,
+      editLines,
+      editOrder,
+      forecasts,
+      includeRecipes,
+      internalProductIds,
+      internalSupplier,
+      linksByProduct,
+      locationId,
+      recentUnitIds,
+      unitEnabled,
+    ],
+  );
+  const isInternalSupplier = internalSupplier !== null;
+  const rows = useMemo(
+    () =>
+      baseRows.map((row) => ({
+        ...row,
+        ...resolveOrderingRowState(
+          row,
+          overrides[row.key],
+          unitLines[row.key],
+          isInternalSupplier,
+        ),
+      })),
+    [baseRows, isInternalSupplier, overrides, unitLines],
   );
   // Catalog items without a linked product can still be ordered in whole packs.
-  const linkedNumbers = new Set(
-    (supplierLinks?.links ?? []).map((link) => link.productNumber),
+  const linkedNumbers = useMemo(
+    () =>
+      new Set((supplierLinks?.links ?? []).map((link) => link.productNumber)),
+    [supplierLinks],
   );
-  const catalogRows =
-    catalogSupplier && catalog
-      ? catalog
-          .filter((item) => !linkedNumbers.has(item.productNumber))
-          .map((item) => {
-            const input = catalogInputs[item.productNumber] ?? "";
-            const parsed = parseOrderQuantity(input);
-            return {
-              ...item,
-              input,
-              quantity:
-                parsed !== null && Number.isInteger(parsed) ? parsed : null,
-            };
-          })
-      : [];
-  const plannedCatalog = catalogRows.filter(
-    (row) => row.quantity !== null && row.quantity > 0,
-  );
-  const orderLines = planned.flatMap((row) =>
-    row.lines.flatMap((line) =>
-      line.quantity
-        ? [{ productId: row.id, unitId: line.unitId, quantity: line.quantity }]
+  const baseCatalogRows = useMemo(
+    () =>
+      catalogSupplier && catalog
+        ? catalog.filter((item) => !linkedNumbers.has(item.productNumber))
         : [],
-    ),
+    [catalog, catalogSupplier, linkedNumbers],
   );
-  const plannedCount = orderLines.length + plannedCatalog.length;
-  const invalidQuantity =
-    rows.some((row) => row.quantity === null) ||
-    catalogRows.some((row) => row.quantity === null);
-  const orderTotal =
-    planned.reduce(
-      (sum, row) => sum + (row.catalogItem?.price ?? 0) * (row.quantity ?? 0),
-      0,
-    ) +
-    plannedCatalog.reduce((sum, row) => sum + row.price * (row.quantity ?? 0), 0);
-  const catalogLines = plannedCatalog.map((row) => ({
-    productNumber: row.productNumber,
-    productName: row.name,
-    quantity: row.quantity ?? 0,
-  }));
-  // A check only counts for the exact order and date it was made for.
-  const supplierCheckKey = JSON.stringify([
-    supplier?.id,
-    deliveryDate,
+  const catalogRows = useMemo(
+    () =>
+      baseCatalogRows.map((item) => {
+        const input = catalogInputs[item.productNumber] ?? "";
+        const parsed = parseOrderQuantity(input);
+        return {
+          ...item,
+          input,
+          quantity:
+            parsed !== null && Number.isInteger(parsed) ? parsed : null,
+        };
+      }),
+    [baseCatalogRows, catalogInputs],
+  );
+  const {
     orderLines,
     catalogLines,
-  ]);
+    plannedCount,
+    invalidQuantity,
+    orderTotal,
+    missingPrices,
+  } = useMemo(() => {
+    const nextOrderLines: Array<{
+      productId: Id<"products">;
+      unitId: Id<"units">;
+      quantity: number;
+    }> = [];
+    let nextInvalidQuantity = false;
+    let nextOrderTotal = 0;
+    let nextMissingPrices = false;
+    for (const row of rows) {
+      if (row.quantity === null) {
+        nextInvalidQuantity = true;
+        continue;
+      }
+      if (row.quantity > 0) {
+        if (row.productNumber && !row.catalogItem) nextMissingPrices = true;
+        nextOrderTotal += (row.catalogItem?.price ?? 0) * row.quantity;
+        for (const line of row.lines) {
+          if (line.quantity) {
+            nextOrderLines.push({
+              productId: row.id,
+              unitId: line.unitId,
+              quantity: line.quantity,
+            });
+          }
+        }
+      }
+    }
+    const nextCatalogLines: Array<{
+      productNumber: string;
+      productName: string;
+      quantity: number;
+    }> = [];
+    for (const row of catalogRows) {
+      if (row.quantity === null) {
+        nextInvalidQuantity = true;
+        continue;
+      }
+      if (row.quantity > 0) {
+        nextOrderTotal += row.price * row.quantity;
+        nextCatalogLines.push({
+          productNumber: row.productNumber,
+          productName: row.name,
+          quantity: row.quantity,
+        });
+      }
+    }
+    return {
+      orderLines: nextOrderLines,
+      catalogLines: nextCatalogLines,
+      plannedCount: nextOrderLines.length + nextCatalogLines.length,
+      invalidQuantity: nextInvalidQuantity,
+      orderTotal: nextOrderTotal,
+      missingPrices: nextMissingPrices,
+    };
+  }, [catalogRows, rows]);
+  // A check only counts for the exact order and date it was made for.
+  const supplierCheckKey = useMemo(
+    () =>
+      sendsToApi
+        ? JSON.stringify([supplier?.id, deliveryDate, orderLines, catalogLines])
+        : "",
+    [catalogLines, deliveryDate, orderLines, sendsToApi, supplier?.id],
+  );
   const supplierCheck =
     sendsToApi && checkedOrder?.key === supplierCheckKey ? checkedOrder : null;
-  const missingPrices = planned.some((row) => row.productNumber && !row.catalogItem);
-  const visible = searchProducts(rows, search, (row) => ({
-    name: row.name,
-    categoryPath: row.category,
-  }));
-  const visibleCatalog = searchProducts(catalogRows, search, (row) => ({
-    name: `${row.productNumber} ${row.name}`,
-    categoryPath: row.category,
-  }));
+  const visible = useMemo(
+    () =>
+      searchProducts(baseRows, search, (row) => ({
+        name: row.name,
+        categoryPath: row.category,
+      })),
+    [baseRows, search],
+  );
+  const visibleCatalog = useMemo(
+    () =>
+      searchProducts(baseCatalogRows, search, (row) => ({
+        name: `${row.productNumber} ${row.name}`,
+        categoryPath: row.category,
+      })),
+    [baseCatalogRows, search],
+  );
+
+  const handleOverrideChange = useCallback((key: string, value: string) => {
+    setOverrides((current) => ({ ...current, [key]: value }));
+  }, []);
+  const handleOverrideReset = useCallback((key: string) => {
+    setOverrides((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
+  const handleUnitLinesChange = useCallback(
+    (key: string, lines: UnitLineInput[]) => {
+      setUnitLines((current) => ({ ...current, [key]: lines }));
+    },
+    [],
+  );
+  const handleUnitLinesReset = useCallback((key: string) => {
+    setUnitLines((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
+  const handleCatalogQuantityChange = useCallback(
+    (productNumber: string, value: string) => {
+      setCatalogInputs((current) => ({
+        ...current,
+        [productNumber]: value,
+      }));
+    },
+    [],
+  );
 
   const supplierItems = [
     { value: NO_SUPPLIER, label: "Alle produkter" },
@@ -921,7 +1176,7 @@ function Planner({
                   if (location) {
                     setDismissedExistingKey(null);
                     setOrderingLocation(organizationId, location.id);
-                    setAsOf(currentMinute());
+                    setAsOf(currentHour());
                   }
                 }}
               />
@@ -1051,6 +1306,7 @@ function Planner({
         ...(internalSupplier && planDate !== NO_PLAN_DATE ? { planDate } : {}),
         ...(sendsToApi ? { deliveryDate, acceptedWarnings } : {}),
       });
+      cancelPendingDraft();
       if (draftUserId) clearOrderingDraft(organizationId, draftUserId, locationId);
       if (!mounted.current) return;
       setPlaced(true);
@@ -1076,180 +1332,8 @@ function Planner({
     }
   }
 
-  function quantityInput(row: (typeof rows)[number]) {
-    if (internalSupplier) return unitLinesInput(row);
-    return (
-      <Field data-invalid={row.quantity === null} className="min-w-24">
-        <Input
-          id={`quantity-${row.id}`}
-          aria-label={`Bestil ${row.name} i ${row.orderUnitName}`}
-          value={row.input}
-          inputMode="decimal"
-          className="h-11"
-          disabled={busy}
-          aria-invalid={row.quantity === null}
-          onChange={(event) =>
-            setOverrides((current) => ({
-              ...current,
-              [row.key]: event.target.value,
-            }))
-          }
-        />
-        {row.edited ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              setOverrides((current) => {
-                const next = { ...current };
-                delete next[row.key];
-                return next;
-              })
-            }
-          >
-            Brug forslag
-          </Button>
-        ) : null}
-      </Field>
-    );
-  }
-
-  function unitLinesInput(row: (typeof rows)[number]) {
-    const setLines = (lines: { unitId: Id<"units">; input: string }[]) =>
-      setUnitLines((current) => ({ ...current, [row.key]: lines }));
-    const unusedUnits = row.orderUnits.filter(
-      (unit) => !row.lines.some((line) => line.unitId === unit.id),
-    );
-    return (
-      <div className="flex min-w-64 flex-col gap-2">
-        {row.lines.map((line, index) => {
-          const unitName =
-            row.units.find((unit) => unit.id === line.unitId)?.name ?? "";
-          const unitItems = row.units
-            .filter(
-              (unit) =>
-                unit.id === line.unitId ||
-                (row.orderUnits.some((item) => item.id === unit.id) &&
-                  !row.lines.some((other) => other.unitId === unit.id)),
-            )
-            .map((unit) => ({ value: unit.id, label: unit.name }));
-          const update = (next: { unitId?: Id<"units">; input?: string }) =>
-            setLines(
-              row.lines.map((item, itemIndex) => ({
-                unitId: item.unitId,
-                input: item.input,
-                ...(itemIndex === index ? next : {}),
-              })),
-            );
-          return (
-            <div key={index} className="flex flex-col gap-1">
-            <Field
-              orientation="horizontal"
-              data-invalid={line.quantity === null}
-            >
-              <Input
-                id={`quantity-${row.id}-${index}`}
-                aria-label={`Bestil ${row.name} i ${unitName}`}
-                value={line.input}
-                inputMode="decimal"
-                className="h-11 w-24"
-                disabled={busy}
-                aria-invalid={line.quantity === null}
-                onChange={(event) => update({ input: event.target.value })}
-              />
-              <Select
-                items={unitItems}
-                value={line.unitId}
-                onValueChange={(value) => {
-                  if (value) update({ unitId: value as Id<"units"> });
-                }}
-                disabled={busy || unitItems.length < 2}
-              >
-                <SelectTrigger
-                  className="h-11! w-32"
-                  aria-label={`Enhed for ${row.name}`}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {unitItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {row.lines.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-lg"
-                  className="size-11"
-                  aria-label={`Fjern ${unitName} for ${row.name}`}
-                  disabled={busy}
-                  onClick={() =>
-                    setLines(
-                      row.lines
-                        .filter((_, itemIndex) => itemIndex !== index)
-                        .map(({ unitId, input }) => ({ unitId, input })),
-                    )
-                  }
-                >
-                  <XIcon />
-                </Button>
-              ) : null}
-            </Field>
-            {line.disabled && line.quantity === null ? (
-              <FieldError>Enheden kan ikke længere bestilles. Vælg en anden.</FieldError>
-            ) : null}
-            </div>
-          );
-        })}
-        <div className="flex flex-wrap gap-1">
-          {unusedUnits.length ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                setLines([
-                  ...row.lines.map(({ unitId, input }) => ({ unitId, input })),
-                  { unitId: unusedUnits[0].id, input: "" },
-                ])
-              }
-            >
-              <PlusIcon data-icon="inline-start" />
-              Tilføj enhed
-            </Button>
-          ) : null}
-          {row.edited ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                setUnitLines((current) => {
-                  const next = { ...current };
-                  delete next[row.key];
-                  return next;
-                })
-              }
-            >
-              {editing ? "Fortryd" : "Brug forslag"}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
-
   function openExistingOrder(orderId: Id<"orders">) {
+    cancelPendingDraft();
     if (draftUserId && locationId) {
       clearOrderingDraft(organizationId, draftUserId, locationId);
     }
@@ -1257,6 +1341,7 @@ function Planner({
   }
 
   function discardDraft() {
+    cancelPendingDraft();
     setSupplierValue(null);
     setOverrides({});
     setUnitLines({});
@@ -1557,7 +1642,7 @@ function Planner({
                 size="lg"
                 disabled={busy || loading}
                 onClick={async () => {
-                  setAsOf(currentMinute());
+                  setAsOf(currentHour());
                   if (!locationId) return;
                   try {
                     await refreshEnvironment({ locationId });
@@ -1623,93 +1708,23 @@ function Planner({
                 </TableHeader>
                 <TableBody>
                   {visible.map((row) => (
-                    <TableRow key={row.id} className="h-20">
-                      <TableCell appearance="spaced" className="whitespace-normal">
-                        <div className="flex items-center gap-3">
-                          <Avatar className="size-14 shrink-0">
-                            <AvatarImage
-                              src={row.imageUrl ?? undefined}
-                              alt=""
-                            />
-                            <AvatarFallback>
-                              <PackageOpenIcon className="size-6" />
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="min-w-0">
-                            <div className="font-medium">{row.name}</div>
-                            <div className="text-sm text-muted-foreground">
-                              {row.productNumber ? `${row.productNumber} · ` : ""}
-                              {row.category} · {row.orderUnitName}
-                            </div>
-                            {row.hasIngredients ? (
-                              <Badge variant="secondary">
-                                Har ingredienser
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-normal">
-                        {row.stock === null
-                          ? "Ukendt"
-                          : stockFormatter.format(row.stock)}
-                        <div className="text-xs text-muted-foreground">
-                          {row.stockUnitName}
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-normal">
-                        {row.forecast.demand === null
-                          ? "Intet forbrugsgrundlag"
-                          : numberFormatter.format(row.forecast.demand)}
-                        {row.forecast.staffFoodDemand > 0 ||
-                        row.forecast.wasteDemand > 0 ? (
-                          <div className="text-xs text-muted-foreground">
-                            Heraf Staff food:{" "}
-                            {numberFormatter.format(
-                              row.forecast.staffFoodDemand,
-                            )}{" "}
-                            · Waste:{" "}
-                            {numberFormatter.format(row.forecast.wasteDemand)}
-                          </div>
-                        ) : null}
-                        {row.forecast.demand !== null &&
-                        row.forecast.limited ? (
-                          <div className="text-xs text-muted-foreground">
-                            Begrænset datagrundlag
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      {catalogSupplier ? (
-                        <TableCell className="whitespace-normal">
-                          <CatalogItemDetails
-                            supplierName={supplierCatalog?.name ?? ""}
-                            item={row.catalogItem}
-                            catalogLoaded={Boolean(catalog)}
-                            quantity={row.quantity}
-                          />
-                        </TableCell>
-                      ) : null}
-                      <TableCell className="whitespace-normal">
-                        {row.suggested === null
-                          ? "Angiv manuelt"
-                          : numberFormatter.format(row.suggested)}
-                        {row.productNumber || internalSupplier ? (
-                          <div className="text-xs text-muted-foreground">
-                            {row.orderUnitName}
-                          </div>
-                        ) : null}
-                        {applyPrepCutoff &&
-                        row.suggested !== null &&
-                        row.prepCutoffPercent ? (
-                          <div className="text-xs text-muted-foreground">
-                            Inkl.{" "}
-                            {numberFormatter.format(row.prepCutoffPercent)} %
-                            svind
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>{quantityInput(row)}</TableCell>
-                    </TableRow>
+                    <OrderingTableRow
+                      key={row.id}
+                      row={row}
+                      override={overrides[row.key]}
+                      rowUnitLines={unitLines[row.key]}
+                      internalSupplier={isInternalSupplier}
+                      catalogSupplier={catalogSupplier}
+                      supplierCatalogName={supplierCatalog?.name ?? ""}
+                      catalogLoaded={Boolean(catalog)}
+                      applyPrepCutoff={applyPrepCutoff}
+                      busy={busy}
+                      editing={editing}
+                      onOverrideChange={handleOverrideChange}
+                      onOverrideReset={handleOverrideReset}
+                      onUnitLinesChange={handleUnitLinesChange}
+                      onUnitLinesReset={handleUnitLinesReset}
+                    />
                   ))}
                 </TableBody>
               </Table>
@@ -1719,13 +1734,10 @@ function Planner({
               <CatalogItemsTable
                 supplierName={supplier?.name ?? ""}
                 rows={visibleCatalog}
+                catalogInputs={catalogInputs}
+                search={search}
                 disabled={busy}
-                onQuantityChange={(productNumber, value) =>
-                  setCatalogInputs((current) => ({
-                    ...current,
-                    [productNumber]: value,
-                  }))
-                }
+                onQuantityChange={handleCatalogQuantityChange}
               />
             ) : null}
             </>
@@ -1994,19 +2006,364 @@ function Planner({
   );
 }
 
-function CatalogItemsTable({
+const OrderingTableRow = memo(function OrderingTableRow({
+  row,
+  override,
+  rowUnitLines,
+  internalSupplier,
+  catalogSupplier,
+  supplierCatalogName,
+  catalogLoaded,
+  applyPrepCutoff,
+  busy,
+  editing,
+  onOverrideChange,
+  onOverrideReset,
+  onUnitLinesChange,
+  onUnitLinesReset,
+}: {
+  row: BaseOrderingRow;
+  override: string | undefined;
+  rowUnitLines: UnitLineInput[] | undefined;
+  internalSupplier: boolean;
+  catalogSupplier: boolean;
+  supplierCatalogName: string;
+  catalogLoaded: boolean;
+  applyPrepCutoff: boolean;
+  busy: boolean;
+  editing: boolean;
+  onOverrideChange: (key: string, value: string) => void;
+  onOverrideReset: (key: string) => void;
+  onUnitLinesChange: (key: string, lines: UnitLineInput[]) => void;
+  onUnitLinesReset: (key: string) => void;
+}) {
+  const { input, lines, quantity, stock, stockUnitName, edited } =
+    resolveOrderingRowState(row, override, rowUnitLines, internalSupplier);
+
+  const unusedUnits = internalSupplier
+    ? row.orderUnits.filter(
+        (unit) => !lines.some((line) => line.unitId === unit.id),
+      )
+    : [];
+
+  return (
+    <TableRow className="h-20">
+      <TableCell appearance="spaced" className="whitespace-normal">
+        <div className="flex items-center gap-3">
+          <Avatar className="size-14 shrink-0">
+            <AvatarImage src={row.imageUrl ?? undefined} alt="" />
+            <AvatarFallback>
+              <PackageOpenIcon className="size-6" />
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <div className="font-medium">{row.name}</div>
+            <div className="text-sm text-muted-foreground">
+              {row.productNumber ? `${row.productNumber} · ` : ""}
+              {row.category} · {row.orderUnitName}
+            </div>
+            {row.hasIngredients ? (
+              <Badge variant="secondary">Har ingredienser</Badge>
+            ) : null}
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="whitespace-normal">
+        {stock === null ? "Ukendt" : stockFormatter.format(stock)}
+        <div className="text-xs text-muted-foreground">{stockUnitName}</div>
+      </TableCell>
+      <TableCell className="whitespace-normal">
+        {row.forecast.demand === null
+          ? "Intet forbrugsgrundlag"
+          : numberFormatter.format(row.forecast.demand)}
+        {row.forecast.staffFoodDemand > 0 || row.forecast.wasteDemand > 0 ? (
+          <div className="text-xs text-muted-foreground">
+            Heraf Staff food:{" "}
+            {numberFormatter.format(row.forecast.staffFoodDemand)} · Waste:{" "}
+            {numberFormatter.format(row.forecast.wasteDemand)}
+          </div>
+        ) : null}
+        {row.forecast.demand !== null && row.forecast.limited ? (
+          <div className="text-xs text-muted-foreground">
+            Begrænset datagrundlag
+          </div>
+        ) : null}
+      </TableCell>
+      {catalogSupplier ? (
+        <TableCell className="whitespace-normal">
+          <CatalogItemDetails
+            supplierName={supplierCatalogName}
+            item={row.catalogItem}
+            catalogLoaded={catalogLoaded}
+            quantity={quantity}
+          />
+        </TableCell>
+      ) : null}
+      <TableCell className="whitespace-normal">
+        {row.suggested === null
+          ? "Angiv manuelt"
+          : numberFormatter.format(row.suggested)}
+        {row.productNumber || internalSupplier ? (
+          <div className="text-xs text-muted-foreground">
+            {row.orderUnitName}
+          </div>
+        ) : null}
+        {applyPrepCutoff &&
+        row.suggested !== null &&
+        row.prepCutoffPercent ? (
+          <div className="text-xs text-muted-foreground">
+            Inkl. {numberFormatter.format(row.prepCutoffPercent)} % svind
+          </div>
+        ) : null}
+      </TableCell>
+      <TableCell>
+        {internalSupplier ? (
+          <div className="flex min-w-64 flex-col gap-2">
+            {lines.map((line, index) => {
+              const unitName =
+                row.units.find((unit) => unit.id === line.unitId)?.name ?? "";
+              const unitItems = row.units
+                .filter(
+                  (unit) =>
+                    unit.id === line.unitId ||
+                    (row.orderUnits.some((item) => item.id === unit.id) &&
+                      !lines.some((other) => other.unitId === unit.id)),
+                )
+                .map((unit) => ({ value: unit.id, label: unit.name }));
+              const update = (next: {
+                unitId?: Id<"units">;
+                input?: string;
+              }) =>
+                onUnitLinesChange(
+                  row.key,
+                  lines.map((item, itemIndex) => ({
+                    unitId: item.unitId,
+                    input: item.input,
+                    ...(itemIndex === index ? next : {}),
+                  })),
+                );
+              return (
+                <div key={index} className="flex flex-col gap-1">
+                  <Field
+                    orientation="horizontal"
+                    data-invalid={line.quantity === null}
+                  >
+                    <Input
+                      id={`quantity-${row.id}-${index}`}
+                      aria-label={`Bestil ${row.name} i ${unitName}`}
+                      value={line.input}
+                      inputMode="decimal"
+                      className="h-11 w-24"
+                      disabled={busy}
+                      aria-invalid={line.quantity === null}
+                      onChange={(event) => update({ input: event.target.value })}
+                    />
+                    <Select
+                      items={unitItems}
+                      value={line.unitId}
+                      onValueChange={(value) => {
+                        if (value) update({ unitId: value as Id<"units"> });
+                      }}
+                      disabled={busy || unitItems.length < 2}
+                    >
+                      <SelectTrigger
+                        className="h-11! w-32"
+                        aria-label={`Enhed for ${row.name}`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {unitItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    {lines.length > 1 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-lg"
+                        className="size-11"
+                        aria-label={`Fjern ${unitName} for ${row.name}`}
+                        disabled={busy}
+                        onClick={() =>
+                          onUnitLinesChange(
+                            row.key,
+                            lines
+                              .filter((_, itemIndex) => itemIndex !== index)
+                              .map(({ unitId, input: lineInput }) => ({
+                                unitId,
+                                input: lineInput,
+                              })),
+                          )
+                        }
+                      >
+                        <XIcon />
+                      </Button>
+                    ) : null}
+                  </Field>
+                  {line.disabled && line.quantity === null ? (
+                    <FieldError>
+                      Enheden kan ikke længere bestilles. Vælg en anden.
+                    </FieldError>
+                  ) : null}
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap gap-1">
+              {unusedUnits.length ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    onUnitLinesChange(row.key, [
+                      ...lines.map(({ unitId, input: lineInput }) => ({
+                        unitId,
+                        input: lineInput,
+                      })),
+                      { unitId: unusedUnits[0].id, input: "" },
+                    ])
+                  }
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  Tilføj enhed
+                </Button>
+              ) : null}
+              {edited ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onUnitLinesReset(row.key)}
+                >
+                  {editing ? "Fortryd" : "Brug forslag"}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <Field data-invalid={quantity === null} className="min-w-24">
+            <Input
+              id={`quantity-${row.id}`}
+              aria-label={`Bestil ${row.name} i ${row.orderUnitName}`}
+              value={input}
+              inputMode="decimal"
+              className="h-11"
+              disabled={busy}
+              aria-invalid={quantity === null}
+              onChange={(event) => onOverrideChange(row.key, event.target.value)}
+            />
+            {edited ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => onOverrideReset(row.key)}
+              >
+                Brug forslag
+              </Button>
+            ) : null}
+          </Field>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+});
+
+const CatalogItemRow = memo(function CatalogItemRow({
+  item,
+  input,
+  supplierName,
+  disabled,
+  onQuantityChange,
+}: {
+  item: CatalogProduct;
+  input: string;
+  supplierName: string;
+  disabled: boolean;
+  onQuantityChange: (productNumber: string, value: string) => void;
+}) {
+  const parsed = parseOrderQuantity(input);
+  const quantity =
+    parsed !== null && Number.isInteger(parsed) ? parsed : null;
+
+  return (
+    <TableRow className="h-20">
+      <TableCell appearance="spaced" className="whitespace-normal">
+        <div className="flex items-center gap-3">
+          <CatalogPicture src={item.pictureUrl} className="size-14" />
+          <div className="min-w-0">
+            <div className="font-medium">{item.name}</div>
+            <div className="text-sm text-muted-foreground">
+              {item.productNumber} · {item.category}
+            </div>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="whitespace-normal">
+        <CatalogItemDetails
+          supplierName={supplierName}
+          item={item}
+          catalogLoaded
+          quantity={quantity}
+        />
+      </TableCell>
+      <TableCell>
+        <Field data-invalid={quantity === null} className="min-w-24">
+          <Input
+            id={`catalog-quantity-${item.productNumber}`}
+            aria-label={`Bestil ${item.name} i pakker`}
+            value={input}
+            inputMode="numeric"
+            placeholder="0"
+            className="h-11"
+            disabled={disabled}
+            aria-invalid={quantity === null}
+            onChange={(event) =>
+              onQuantityChange(item.productNumber, event.target.value)
+            }
+          />
+        </Field>
+      </TableCell>
+    </TableRow>
+  );
+});
+
+const CatalogItemsTable = memo(function CatalogItemsTable({
   supplierName,
   rows,
+  catalogInputs,
+  search,
   disabled,
   onQuantityChange,
 }: {
   supplierName: string;
-  rows: Array<
-    CatalogProduct & { input: string; quantity: number | null }
-  >;
+  rows: readonly CatalogProduct[];
+  catalogInputs: Record<string, string>;
+  search: string;
   disabled: boolean;
   onQuantityChange: (productNumber: string, value: string) => void;
 }) {
+  const [pageState, setPageState] = useState({
+    search,
+    limit: CATALOG_PAGE_SIZE,
+  });
+  const visibleLimit =
+    pageState.search === search ? pageState.limit : CATALOG_PAGE_SIZE;
+  const displayedRows = useMemo(
+    () => rows.slice(0, visibleLimit),
+    [rows, visibleLimit],
+  );
+  const remaining = rows.length - displayedRows.length;
+
   return (
     <section
       aria-labelledby="ordering-catalog-items"
@@ -2031,52 +2388,42 @@ function CatalogItemsTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((row) => (
-              <TableRow key={row.productNumber} className="h-20">
-                <TableCell appearance="spaced" className="whitespace-normal">
-                  <div className="flex items-center gap-3">
-                    <CatalogPicture src={row.pictureUrl} className="size-14" />
-                    <div className="min-w-0">
-                      <div className="font-medium">{row.name}</div>
-                      <div className="text-sm text-muted-foreground">
-                        {row.productNumber} · {row.category}
-                      </div>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="whitespace-normal">
-                  <CatalogItemDetails
-                    supplierName={supplierName}
-                    item={row}
-                    catalogLoaded
-                    quantity={row.quantity}
-                  />
-                </TableCell>
-                <TableCell>
-                  <Field data-invalid={row.quantity === null} className="min-w-24">
-                    <Input
-                      id={`catalog-quantity-${row.productNumber}`}
-                      aria-label={`Bestil ${row.name} i pakker`}
-                      value={row.input}
-                      inputMode="numeric"
-                      placeholder="0"
-                      className="h-11"
-                      disabled={disabled}
-                      aria-invalid={row.quantity === null}
-                      onChange={(event) =>
-                        onQuantityChange(row.productNumber, event.target.value)
-                      }
-                    />
-                  </Field>
-                </TableCell>
-              </TableRow>
+            {displayedRows.map((row) => (
+              <CatalogItemRow
+                key={row.productNumber}
+                item={row}
+                input={catalogInputs[row.productNumber] ?? ""}
+                supplierName={supplierName}
+                disabled={disabled}
+                onQuantityChange={onQuantityChange}
+              />
             ))}
           </TableBody>
         </Table>
       </div>
+      {remaining > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            onClick={() =>
+              setPageState({
+                search,
+                limit: visibleLimit + CATALOG_PAGE_SIZE,
+              })
+            }
+          >
+            Vis flere
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            Viser {displayedRows.length} af {rows.length} varer
+          </span>
+        </div>
+      ) : null}
     </section>
   );
-}
+});
 
 /** Price, pack size and supplier warnings for a catalog item. */
 function CatalogItemDetails({

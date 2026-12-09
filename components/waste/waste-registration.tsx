@@ -82,7 +82,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { captureEvent } from "@/lib/analytics";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 import { useWasteContext } from "./waste-header";
@@ -107,10 +107,12 @@ const UNDO_REASON_GRACE_MS = 30_000;
 
 const collator = new Intl.Collator("da", { sensitivity: "base" });
 
+const quantityFormatter = new Intl.NumberFormat("da-DK", {
+  maximumFractionDigits: 6,
+});
+
 function formatQuantity(quantity: number) {
-  return new Intl.NumberFormat("da-DK", { maximumFractionDigits: 6 }).format(
-    quantity,
-  );
+  return quantityFormatter.format(quantity);
 }
 
 const FALLBACK_QUANTITIES: Record<string, [number, number]> = {
@@ -272,6 +274,144 @@ function WasteUndoControls({
     </>
   );
 }
+
+type WasteConfig = NonNullable<
+  ReturnType<typeof useQuery<typeof api.waste.getViewState>>
+>["configs"][number];
+
+const WasteProductCard = memo(function WasteProductCard({
+  product,
+  learnedShortcuts,
+  config,
+  recentKey,
+  pendingKeys,
+  onOpen,
+  onTogglePin,
+  onRegister,
+}: {
+  product: Product;
+  learnedShortcuts: Shortcut[] | undefined;
+  config: WasteConfig | undefined;
+  recentKey: string | null;
+  // Pending shortcut keys for this product, joined so memo can compare them.
+  pendingKeys: string;
+  onOpen: (product: Product) => void;
+  onTogglePin: (product: Product) => void;
+  onRegister: (
+    product: Product,
+    shortcut: Shortcut,
+    source: "shortcut" | "custom",
+  ) => void;
+}) {
+  const shortcuts = shortcutsFor(
+    product,
+    learnedShortcuts,
+    config?.shortcutOverrides,
+  );
+  const pending = new Set(pendingKeys ? pendingKeys.split("|") : []);
+  return (
+    <Card
+      appearance="product"
+      interaction="product"
+      highlight={
+        recentKey ? "recent" : undefined
+      }
+      spacing="responsive"
+      className="relative isolate h-full"
+    >
+      <div className="relative">
+        <ProductCardMedia
+          imageUrl={product.imageUrl}
+          alt=""
+          fallback={
+            <span className="flex size-14 items-center justify-center rounded-full bg-background/70">
+              <ImageIcon className="size-7" aria-hidden="true" />
+            </span>
+          }
+          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+        />
+        <CardHeader appearance="productCompact">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <CardTitle appearance="productName" className="min-w-0">
+              {product.name}
+            </CardTitle>
+            <CardDescription appearance="truncate">
+              {product.categories
+                .map((category) => category.name)
+                .join(" · ")}
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <DialogTrigger
+          type="button"
+          data-card-trigger
+          appearance="card"
+          className="absolute inset-0 cursor-pointer"
+          aria-label={`Registrér en anden mængde Waste for ${product.name}`}
+          onClick={() => onOpen(product)}
+        />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                appearance="imageAction"
+                className="absolute right-1 top-1 z-10 size-11"
+                aria-label={
+                  config?.pinnedAt
+                    ? `Fjern ${product.name} fra fastgjorte produkter`
+                    : `Fastgør ${product.name}`
+                }
+                aria-pressed={Boolean(config?.pinnedAt)}
+                onClick={() => onTogglePin(product)}
+              />
+            }
+          >
+            <PinIcon
+              className={cn(
+                config?.pinnedAt && "fill-current text-primary",
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipContent>
+            {config?.pinnedAt ? "Fjern fra fastgjorte" : "Fastgør"}
+          </TooltipContent>
+        </Tooltip>
+      </div>
+      <CardContent appearance="productGrid" className="grid grid-cols-2">
+        {shortcuts.map((shortcut, index) => {
+          const unit = product.units.find(
+            (item) => item.id === shortcut.unitId,
+          );
+          const key = `${product.id}:${shortcut.unitId}:${shortcut.quantity}`;
+          return (
+            <Button
+              key={`${shortcut.unitId}:${shortcut.quantity}`}
+              variant={index === 0 ? "default" : "outline"}
+              appearance={
+                recentKey === key ? "recentQuantity" : "quantity"
+              }
+              className="h-12 min-w-0"
+              disabled={pending.has(key)}
+              aria-label={`Registrér ${formatQuantity(shortcut.quantity)} ${unit ? unitNameFor(unit, shortcut.quantity) : ""} ${product.name} som Waste`}
+              onClick={() =>
+                onRegister(product, shortcut, "shortcut")
+              }
+            >
+              {pending.has(key) ? (
+                <Spinner data-icon="inline-start" />
+              ) : null}
+              {formatQuantity(shortcut.quantity)}{" "}
+              {unit && unitNameFor(unit, shortcut.quantity)}
+            </Button>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+});
 
 export function WasteRegistration() {
   const { locationId, locations, setDraftState } = useWasteContext();
@@ -558,6 +698,26 @@ export function WasteRegistration() {
     }
   }
 
+  // Stable callbacks let memoized product cards skip re-rendering.
+  const handlersRef = useRef({ openProduct, togglePin, register });
+  useEffect(() => {
+    handlersRef.current = { openProduct, togglePin, register };
+  });
+  const handleOpenProduct = useCallback(
+    (product: Product) => handlersRef.current.openProduct(product),
+    [],
+  );
+  const handleTogglePin = useCallback(
+    (product: Product) => void handlersRef.current.togglePin(product),
+    [],
+  );
+  const handleRegister = useCallback(
+    (product: Product, shortcut: Shortcut, source: "shortcut" | "custom") =>
+      void handlersRef.current.register(product, shortcut, source),
+    [],
+  );
+
+
   async function saveShortcuts() {
     if (!locationId || !selected || !shortcutDrafts) return;
     if (
@@ -684,114 +844,21 @@ export function WasteRegistration() {
         {products.length ? (
           <div className={productGridClassName}>
             {products.map((product) => {
-              const config = configMap.get(product.id);
-              const shortcuts = shortcutsFor(
-                product,
-                rankMap.get(product.id)?.learnedShortcuts,
-                config?.shortcutOverrides,
-              );
+              const productPrefix = `${product.id}:`;
               return (
-                <Card
+                <WasteProductCard
                   key={product.id}
-                  appearance="product"
-                  interaction="product"
-                  highlight={
-                    recent?.startsWith(`${product.id}:`) ? "recent" : undefined
-                  }
-                  spacing="responsive"
-                  className="relative isolate h-full"
-                >
-                  <div className="relative">
-                    <ProductCardMedia
-                      imageUrl={product.imageUrl}
-                      alt=""
-                      fallback={
-                        <span className="flex size-14 items-center justify-center rounded-full bg-background/70">
-                          <ImageIcon className="size-7" aria-hidden="true" />
-                        </span>
-                      }
-                      sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                    />
-                    <CardHeader appearance="productCompact">
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <CardTitle appearance="productName" className="min-w-0">
-                          {product.name}
-                        </CardTitle>
-                        <CardDescription appearance="truncate">
-                          {product.categories
-                            .map((category) => category.name)
-                            .join(" · ")}
-                        </CardDescription>
-                      </div>
-                    </CardHeader>
-                    <DialogTrigger
-                      type="button"
-                      data-card-trigger
-                      appearance="card"
-                      className="absolute inset-0 cursor-pointer"
-                      aria-label={`Registrér en anden mængde Waste for ${product.name}`}
-                      onClick={() => openProduct(product)}
-                    />
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-lg"
-                            appearance="imageAction"
-                            className="absolute right-1 top-1 z-10 size-11"
-                            aria-label={
-                              config?.pinnedAt
-                                ? `Fjern ${product.name} fra fastgjorte produkter`
-                                : `Fastgør ${product.name}`
-                            }
-                            aria-pressed={Boolean(config?.pinnedAt)}
-                            onClick={() => togglePin(product)}
-                          />
-                        }
-                      >
-                        <PinIcon
-                          className={cn(
-                            config?.pinnedAt && "fill-current text-primary",
-                          )}
-                        />
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {config?.pinnedAt ? "Fjern fra fastgjorte" : "Fastgør"}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                  <CardContent appearance="productGrid" className="grid grid-cols-2">
-                    {shortcuts.map((shortcut, index) => {
-                      const unit = product.units.find(
-                        (item) => item.id === shortcut.unitId,
-                      );
-                      const key = `${product.id}:${shortcut.unitId}:${shortcut.quantity}`;
-                      return (
-                        <Button
-                          key={`${shortcut.unitId}:${shortcut.quantity}`}
-                          variant={index === 0 ? "default" : "outline"}
-                          appearance={
-                            recent === key ? "recentQuantity" : "quantity"
-                          }
-                          className="h-12 min-w-0"
-                          disabled={pendingKeys.has(key)}
-                          aria-label={`Registrér ${formatQuantity(shortcut.quantity)} ${unit ? unitNameFor(unit, shortcut.quantity) : ""} ${product.name} som Waste`}
-                          onClick={() =>
-                            register(product, shortcut, "shortcut")
-                          }
-                        >
-                          {pendingKeys.has(key) ? (
-                            <Spinner data-icon="inline-start" />
-                          ) : null}
-                          {formatQuantity(shortcut.quantity)}{" "}
-                          {unit && unitNameFor(unit, shortcut.quantity)}
-                        </Button>
-                      );
-                    })}
-                  </CardContent>
-                </Card>
+                  product={product}
+                  learnedShortcuts={rankMap.get(product.id)?.learnedShortcuts}
+                  config={configMap.get(product.id)}
+                  recentKey={recent?.startsWith(productPrefix) ? recent : null}
+                  pendingKeys={[...pendingKeys]
+                    .filter((key) => key.startsWith(productPrefix))
+                    .join("|")}
+                  onOpen={handleOpenProduct}
+                  onTogglePin={handleTogglePin}
+                  onRegister={handleRegister}
+                />
               );
             })}
           </div>

@@ -115,6 +115,9 @@ type Product = SessionState["products"][number];
 type Choices = { removals: Id<"products">[]; additions: Id<"products">[] };
 
 const noChoices: Choices = { removals: [], additions: [] };
+// Shift windows are checked server-side against a 5-minute bucket of `now`.
+const NOW_BUCKET_MS = 5 * 60_000;
+const IDLE_REFRESH_MS = 30 * 60_000;
 
 function hasModifiers(product: Product) {
   return product.removals.length > 0 || product.additions.length > 0;
@@ -369,7 +372,7 @@ export function StaffFoodRegistration() {
     lockedId,
     isLocked,
   });
-  const queryNow = Math.floor(now / 300_000) * 300_000;
+  const queryNow = Math.floor(now / NOW_BUCKET_MS) * NOW_BUCKET_MS;
   const queriedPicker = useQuery(
     api.staffFood.getPicker,
     canRegister && locationId ? { locationId, now: queryNow } : "skip",
@@ -393,9 +396,32 @@ export function StaffFoodRegistration() {
   );
   const state = useLastDefined(queriedState, sessionId);
 
+  // An idle kiosk refreshes rarely; a tap or wake-up catches up to the current bucket first.
   useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 300_000);
-    return () => window.clearInterval(interval);
+    const refresh = () =>
+      setNow((current) => {
+        const next = Date.now();
+        return Math.floor(next / NOW_BUCKET_MS) ===
+          Math.floor(current / NOW_BUCKET_MS)
+          ? current
+          : next;
+      });
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const interval = window.setInterval(refresh, IDLE_REFRESH_MS);
+    window.addEventListener("pointerdown", refresh, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("keydown", refresh, { capture: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("pointerdown", refresh, { capture: true });
+      window.removeEventListener("keydown", refresh, { capture: true });
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -600,13 +626,26 @@ export function StaffFoodRegistration() {
     }
   }
 
+  const productsById = useMemo(
+    () => new Map(state?.products.map((product) => [product.id, product])),
+    [state?.products],
+  );
+  const productsByCategory = useMemo(() => {
+    const byCategory = new Map<string, Product[]>();
+    for (const product of state?.products ?? []) {
+      const list = byCategory.get(product.allowanceCategoryId);
+      if (list) list.push(product);
+      else byCategory.set(product.allowanceCategoryId, [product]);
+    }
+    return byCategory;
+  }, [state?.products]);
   const basketProducts = useMemo(
     () =>
       Object.entries(basket).flatMap(([id, quantity]) => {
-        const product = state?.products.find((item) => item.id === id);
+        const product = productsById.get(id as Id<"products">);
         return product ? [{ product, quantity }] : [];
       }),
-    [basket, state],
+    [basket, productsById],
   );
   // Remaining picks per category group after used and basket picks, including swaps between groups.
   const allowances = state?.allowances ?? [];
@@ -636,9 +675,7 @@ export function StaffFoodRegistration() {
         allowance.categoryId === effectiveCategoryId,
     ) ?? [];
   const hasVisibleProducts = visibleAllowances.some((allowance) =>
-    state?.products.some(
-      (product) => product.allowanceCategoryId === allowance.categoryId,
-    ),
+    productsByCategory.has(allowance.categoryId),
   );
   const canManage = usePermission("staffFood.manage");
 
@@ -779,10 +816,8 @@ export function StaffFoodRegistration() {
                 {hasVisibleProducts ? (
                   <div className="flex flex-col gap-7">
                     {visibleAllowances.map((allowance) => {
-                      const products = state.products.filter(
-                        (product) =>
-                          product.allowanceCategoryId === allowance.categoryId,
-                      );
+                      const products =
+                        productsByCategory.get(allowance.categoryId) ?? [];
                       if (!products.length) return null;
                       const limit = allowanceLimits.get(allowance.categoryId);
                       const remaining = limit?.remaining ?? 0;

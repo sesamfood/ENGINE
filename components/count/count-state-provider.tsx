@@ -7,6 +7,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -110,19 +111,31 @@ export function CountStateProvider({ children }: { children: ReactNode }) {
     };
   }, [pathname, state?.nextTransitionAt]);
 
+  const contextValue = useMemo(
+    () => ({
+      organizationId,
+      locations,
+      isLocked,
+      lockedId,
+      lockedName,
+      locationId,
+      canRegister,
+      state,
+    }),
+    [
+      canRegister,
+      isLocked,
+      locationId,
+      locations,
+      lockedId,
+      lockedName,
+      organizationId,
+      state,
+    ],
+  );
+
   return (
-    <CountStateContext.Provider
-      value={{
-        organizationId,
-        locations,
-        isLocked,
-        lockedId,
-        lockedName,
-        locationId,
-        canRegister,
-        state,
-      }}
-    >
+    <CountStateContext.Provider value={contextValue}>
       {children}
     </CountStateContext.Provider>
   );
