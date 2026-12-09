@@ -154,6 +154,9 @@ export async function queueFinancialRange(ctx: MutationCtx, args: LocationArgs &
   fromMonth: string;
   toMonth: string;
   through: string;
+  // Skip months already synced through `through`. The scheduled refresh uses
+  // it; manual refreshes still re-fetch.
+  onlyMissing?: boolean;
 }): Promise<boolean> {
   const months = monthRange(args.fromMonth, args.toMonth, args.through);
   if (months.length === 0) return false;
@@ -167,10 +170,16 @@ export async function queueFinancialRange(ctx: MutationCtx, args: LocationArgs &
   for (let index = 0; index < months.length; index += 1) {
     const month = months[index];
     const record = records[index];
-    if (record && record.sourceKey === context.value.sourceKey &&
-      (record.state === "queued" || record.state === "running") && now - record.updatedAt < LEASE_MS) continue;
+    const requestedThrough = monthThrough(month, args.through);
+    const snapshot = record?.snapshot;
+    if (record && record.sourceKey === context.value.sourceKey && (
+      ((record.state === "queued" || record.state === "running") && now - record.updatedAt < LEASE_MS) ||
+      (args.onlyMissing && record.state === "idle" && snapshot?.sourceKey === context.value.sourceKey &&
+        snapshot.currency === context.value.currency && snapshot.timeZone === context.value.timeZone &&
+        snapshot.through >= requestedThrough)
+    )) continue;
     const values = { sourceKey: context.value.sourceKey, state: "queued" as const, runToken,
-      requestedThrough: monthThrough(month, args.through), lastError: undefined, updatedAt: now };
+      requestedThrough, lastError: undefined, updatedAt: now };
     if (record) await ctx.db.patch(record._id, values);
     else await ctx.db.insert("onlinePosFinancialMonths", { organizationId: args.organizationId, locationId: args.locationId, month, ...values });
     queued.push(month);
@@ -230,9 +239,14 @@ export const publishMonth = internalMutation({
       const daily = await ctx.db.query("salesDaily")
         .withIndex("by_organizationId_and_locationId_and_dayStart", (q) => q.eq("organizationId", args.organizationId).eq("locationId", args.locationId).eq("dayStart", dayStart))
         .unique();
-      const financial = { netRevenue: day.netRevenue, transactionCount: day.transactionCount,
-        currency: context.value.currency, timeZone: context.value.timeZone, syncedAt, sourceKey: args.sourceKey, version: 1 as const };
-      if (daily) await ctx.db.patch(daily._id, { financial });
+      const current = daily?.financial;
+      // Skip unchanged days so a refresh does not invalidate dashboard queries.
+      if (daily && !(current?.netRevenue === day.netRevenue && current.transactionCount === day.transactionCount &&
+        current.currency === context.value.currency && current.timeZone === context.value.timeZone &&
+        current.sourceKey === args.sourceKey)) {
+        await ctx.db.patch(daily._id, { financial: { netRevenue: day.netRevenue, transactionCount: day.transactionCount,
+          currency: context.value.currency, timeZone: context.value.timeZone, syncedAt, sourceKey: args.sourceKey, version: 1 } });
+      }
     }
     await ctx.db.patch(record._id, { state: "idle", runToken: undefined, lastError: undefined, updatedAt: syncedAt,
       snapshot: { netRevenue, transactionCount, currency: context.value.currency, timeZone: context.value.timeZone,
@@ -291,7 +305,7 @@ export const refreshRecentMonths = internalMutation({
       const currentMonth = today.slice(0, 7);
       const previousMonth = addDays(`${currentMonth}-01`, -1).slice(0, 7);
       await queueFinancialRange(ctx, { organizationId: connection.organizationId, locationId: connection.locationId,
-        fromMonth: previousMonth, toMonth: currentMonth, through: addDays(today, -1) });
+        fromMonth: previousMonth, toMonth: currentMonth, through: addDays(today, -1), onlyMissing: true });
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.onlinePosFinancial.refreshRecentMonths, { cursor: page.continueCursor });
     return null;
