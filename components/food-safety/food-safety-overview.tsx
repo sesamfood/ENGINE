@@ -55,6 +55,7 @@ import {
 import { cn } from "@/lib/utils";
 import { FoodSafetyRecord } from "./food-safety-record";
 import { useFoodSafetyNow } from "./use-food-safety-now";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 type PlanResult = NonNullable<
   ReturnType<typeof useQuery<typeof api.foodSafety.listFoodSafetyPlan>>
@@ -65,19 +66,27 @@ type EntriesResult = NonNullable<
 type Row = PlanResult["rows"][number] | EntriesResult["page"][number];
 const emptyRows: Row[] = [];
 
+const dateFormatter = new Intl.DateTimeFormat("da-DK", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function formatDate(key: string) {
-  return new Intl.DateTimeFormat("da-DK", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(`${key}T12:00:00Z`));
+  return dateFormatter.format(new Date(`${key}T12:00:00Z`));
 }
 
 function formatTime(timestamp: number, timeZone: string) {
-  return new Intl.DateTimeFormat("da-DK", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone,
-  }).format(timestamp);
+  let formatter = timeFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("da-DK", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone,
+    });
+    timeFormatters.set(timeZone, formatter);
+  }
+  return formatter.format(timestamp);
 }
 
 function isOverdue(row: Row, now: number) {
@@ -148,6 +157,7 @@ export function FoodSafetyOverview() {
     useState<Id<"foodSafetyEntries"> | null>(null);
   const locationId = lockedId ?? selectedLocation ?? locations?.[0]?.id ?? null;
   const now = useFoodSafetyNow(locationId ?? "");
+  const isMobile = useIsMobile();
   const dateContext = useQuery(
     api.foodSafetyOverview.getOverviewDateContext,
     locationId ? { locationId, now } : "skip",
@@ -405,8 +415,8 @@ export function FoodSafetyOverview() {
           {toDateKey ? formatDate(toDateKey) : ""}
         </p>
         {rows.length ? (
-          <>
-            <div className="hidden overflow-hidden rounded-xl border md:block">
+          !isMobile ? (
+            <div className="overflow-hidden rounded-xl border">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -462,7 +472,8 @@ export function FoodSafetyOverview() {
                 </TableBody>
               </Table>
             </div>
-            <div className="flex flex-col gap-2 md:hidden">
+          ) : (
+            <div className="flex flex-col gap-2">
               {rows.map((row) => (
                 <RowContent
                   key={`${row.locationId}-${row.templateId}-${row.dueDateKey}`}
@@ -472,7 +483,7 @@ export function FoodSafetyOverview() {
                 />
               ))}
             </div>
-          </>
+          )
         ) : (
           <Empty appearance="outlined" className="min-h-72">
             <EmptyHeader>

@@ -19,7 +19,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import type { Id } from "@/convex/_generated/dataModel";
 import { setRegistrationLocation, useWasteLocation } from "@/lib/waste-prefs";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useActiveOrganization } from "@/lib/active-organization";
 
 type WasteContextValue = {
@@ -96,6 +96,12 @@ export function WasteHeader({ children }: { children: React.ReactNode }) {
     }
   }, [isLocked, locations, organizationId, storedLocationId]);
 
+  // Stable value so draft-state updates re-render only the header, not the page.
+  const contextValue = useMemo(
+    () => ({ locationId, locations, setDraftState }),
+    [locationId, locations],
+  );
+
   const controls = (
     <Controls
       locationId={locationId}
@@ -113,9 +119,7 @@ export function WasteHeader({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <WasteContext.Provider
-      value={{ locationId, locations, setDraftState }}
-    >
+    <WasteContext.Provider value={contextValue}>
       <AppPageHeader>{controls}</AppPageHeader>
       <div
         key={pathname.startsWith("/waste/bad-delivery") ? locationId : undefined}

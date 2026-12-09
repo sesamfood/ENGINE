@@ -10,7 +10,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import type { Id } from "@/convex/_generated/dataModel";
 import { setRegistrationLocation, useWasteLocation } from "@/lib/waste-prefs";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { useActiveOrganization } from "@/lib/active-organization";
 
 type GoodsReceiptContextValue = {
@@ -101,6 +101,8 @@ export function GoodsReceiptHeader({
     }
   }
 
+  const contextValue = useMemo(() => ({ locationId }), [locationId]);
+
   const headerProps = {
     locationId,
     locations,
@@ -110,7 +112,7 @@ export function GoodsReceiptHeader({
   };
 
   return (
-    <GoodsReceiptContext.Provider value={{ locationId }}>
+    <GoodsReceiptContext.Provider value={contextValue}>
       <AppPageHeader>
         <HeaderContent controlId="goods-receipt-location" {...headerProps} />
       </AppPageHeader>

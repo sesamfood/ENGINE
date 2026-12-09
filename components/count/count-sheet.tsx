@@ -48,7 +48,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   Empty,
@@ -85,28 +84,10 @@ import {
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { downloadCsv } from "@/lib/download-csv";
-import { productSearchScore, searchProducts } from "@/lib/product-search";
+import { searchProducts } from "@/lib/product-search";
 import { useLastDefined } from "@/lib/use-last-defined";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
-import usePresence from "@convex-dev/presence/react";
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  arrayMove,
-  rectSortingStrategy,
-  sortableKeyboardCoordinates,
-  useSortable,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { useConvex, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import {
@@ -123,9 +104,32 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+
+const CountSortableGrid = dynamic(
+  () =>
+    import("@/components/count/count-sortable-grid").then(
+      (mod) => mod.CountSortableGrid,
+    ),
+  { ssr: false },
+);
+
+const countOpensAtFormatter = new Intl.DateTimeFormat("da-DK", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const PRESENCE_USER_ID = "counter";
+// convex/presence.ts only accepts a 10s interval, and a session times out
+// 2.5 intervals (25s) after its last heartbeat. Sending every 12s still
+// survives one missed heartbeat.
+const PRESENCE_SERVER_INTERVAL_MS = 10_000;
+const PRESENCE_HEARTBEAT_CADENCE_MS = 12_000;
 
 type CountUnit = {
   id: Id<"units">;
@@ -239,12 +243,7 @@ function CountOpenCountdown({ target }: { target: number }) {
     return () => window.clearInterval(interval);
   }, []);
 
-  const opensAtLabel = new Intl.DateTimeFormat("da-DK", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(target);
+  const opensAtLabel = countOpensAtFormatter.format(target);
   return (
     <>
       <span aria-hidden="true">
@@ -283,24 +282,30 @@ function UnavailableTooltip({
   );
 }
 
-function ProductCard({
+const ProductCard = memo(function ProductCard({
   product,
   selectedUnitId,
+  selectedQuantity,
   disabledReason,
   editingOrder,
   dragHandle,
-  quantityFor,
+  getUnitQuantity,
   onSelectedUnitChange,
   onQuantityChange,
 }: {
   product: CountProduct;
   selectedUnitId: Id<"units">;
+  selectedQuantity: number;
   disabledReason: string | null;
   editingOrder: boolean;
   dragHandle?: React.ReactNode;
-  quantityFor: (unit: CountUnit) => number;
-  onSelectedUnitChange: (unitId: Id<"units">) => void;
-  onQuantityChange: (unit: CountUnit, quantity: number) => void;
+  getUnitQuantity: (productId: Id<"products">, unit: CountUnit) => number;
+  onSelectedUnitChange: (productId: Id<"products">, unitId: Id<"units">) => void;
+  onQuantityChange: (
+    product: CountProduct,
+    unit: CountUnit,
+    quantity: number,
+  ) => void;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [draftQuantities, setDraftQuantities] = useState<
@@ -310,15 +315,22 @@ function ProductCard({
   const selectedUnit =
     product.units.find((unit) => unit.id === selectedUnitId) ??
     product.units[0];
-  const unitItems = product.units.map((unit) => ({
-    value: unit.id,
-    label: unit.name,
-  }));
+  const unitItems = useMemo(
+    () =>
+      product.units.map((unit) => ({
+        value: unit.id,
+        label: unit.name,
+      })),
+    [product.units],
+  );
 
   function openDialog() {
     setDraftQuantities(
       Object.fromEntries(
-        product.units.map((unit) => [unit.id, quantityFor(unit)]),
+        product.units.map((unit) => [
+          unit.id,
+          getUnitQuantity(product.id, unit),
+        ]),
       ),
     );
     setDialogOpen(true);
@@ -332,21 +344,17 @@ function ProductCard({
   function confirmDialog(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     for (const unit of product.units) {
-      const quantity = draftQuantities[unit.id] ?? quantityFor(unit);
-      if (quantity !== quantityFor(unit)) {
-        onQuantityChange(unit, quantity);
+      const currentQuantity = getUnitQuantity(product.id, unit);
+      const quantity = draftQuantities[unit.id] ?? currentQuantity;
+      if (quantity !== currentQuantity) {
+        onQuantityChange(product, unit, quantity);
       }
     }
     closeDialog();
   }
 
   return (
-    <Dialog
-      open={dialogOpen}
-      onOpenChange={(open) => {
-        if (!open) closeDialog();
-      }}
-    >
+    <>
       <Card
         appearance="product"
         interaction={!editingOrder && !disabled ? "product" : undefined}
@@ -374,11 +382,10 @@ function ProductCard({
             </div>
           </CardHeader>
           {!editingOrder ? (
-            <DialogTrigger
+            <button
               type="button"
               data-card-trigger
-              appearance="card"
-              className="absolute inset-0 cursor-pointer disabled:cursor-not-allowed"
+              className="absolute inset-0 cursor-pointer rounded-t-xl outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed"
               aria-label={`Tæl ${product.name} i flere enheder`}
               disabled={disabled}
               onClick={openDialog}
@@ -396,7 +403,7 @@ function ProductCard({
                     const unitId = product.units.find(
                       (unit) => unit.id === value,
                     )?.id;
-                    if (unitId) onSelectedUnitChange(unitId);
+                    if (unitId) onSelectedUnitChange(product.id, unitId);
                   }}
                   disabled={disabled}
                 >
@@ -420,12 +427,12 @@ function ProductCard({
               <UnavailableTooltip reason={disabledReason}>
                 <QuantityInput
                   label={`Mængde af ${product.name} i ${selectedUnit.name}`}
-                  value={quantityFor(selectedUnit)}
+                  value={selectedQuantity}
                   disabled={disabled}
                   onValueChange={(value) => {
                     const quantity = Number(value.replace(",", "."));
                     if (Number.isFinite(quantity))
-                      onQuantityChange(selectedUnit, Math.max(0, quantity));
+                      onQuantityChange(product, selectedUnit, Math.max(0, quantity));
                   }}
                 />
               </UnavailableTooltip>
@@ -447,49 +454,61 @@ function ProductCard({
         </CardContent>
       </Card>
 
-      <DialogContent className="sm:max-w-lg" showCloseButton={false}>
-        <form className="flex flex-col gap-4" onSubmit={confirmDialog}>
-          <DialogHeader>
-            <DialogTitle>{product.name}</DialogTitle>
-            <DialogDescription>
-              Registrér beholdningen i alle relevante enheder.
-            </DialogDescription>
-          </DialogHeader>
-          <FieldGroup>
-            {product.units.map((unit) => (
-              <Field key={unit.id} orientation="responsive">
-                <FieldLabel className="@md/field-group:min-w-24">
-                  {unit.name}
-                </FieldLabel>
-                <div className="w-full @md/field-group:w-56">
-                  <CountQuantityInput
-                    label={`Mængde af ${product.name} i ${unit.name}`}
-                    units={product.units}
-                    unit={unit}
-                    value={draftQuantities[unit.id] ?? quantityFor(unit)}
-                    disabled={disabled}
-                    onQuantityChange={(quantity) =>
-                      setDraftQuantities((current) => ({
-                        ...current,
-                        [unit.id]: quantity,
-                      }))
-                    }
-                  />
-                </div>
-              </Field>
-            ))}
-          </FieldGroup>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={closeDialog}>
-              Annullér
-            </Button>
-            <Button type="submit">Bekræft</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+      {dialogOpen ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeDialog();
+          }}
+        >
+          <DialogContent className="sm:max-w-lg" showCloseButton={false}>
+            <form className="flex flex-col gap-4" onSubmit={confirmDialog}>
+              <DialogHeader>
+                <DialogTitle>{product.name}</DialogTitle>
+                <DialogDescription>
+                  Registrér beholdningen i alle relevante enheder.
+                </DialogDescription>
+              </DialogHeader>
+              <FieldGroup>
+                {product.units.map((unit) => (
+                  <Field key={unit.id} orientation="responsive">
+                    <FieldLabel className="@md/field-group:min-w-24">
+                      {unit.name}
+                    </FieldLabel>
+                    <div className="w-full @md/field-group:w-56">
+                      <CountQuantityInput
+                        label={`Mængde af ${product.name} i ${unit.name}`}
+                        units={product.units}
+                        unit={unit}
+                        value={
+                          draftQuantities[unit.id] ??
+                          getUnitQuantity(product.id, unit)
+                        }
+                        disabled={disabled}
+                        onQuantityChange={(quantity) =>
+                          setDraftQuantities((current) => ({
+                            ...current,
+                            [unit.id]: quantity,
+                          }))
+                        }
+                      />
+                    </div>
+                  </Field>
+                ))}
+              </FieldGroup>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={closeDialog}>
+                  Annullér
+                </Button>
+                <Button type="submit">Bekræft</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
   );
-}
+});
 
 function SingleProductCounter({
   product,
@@ -755,7 +774,102 @@ function CountAreaStatusBadge({
 }
 
 function CountAreaPresence({ countAreaId }: { countAreaId: Id<"countAreas"> }) {
-  usePresence(api.presence, countAreaId, "counter", 10_000);
+  const convex = useConvex();
+  const [instanceId] = useState(() => crypto.randomUUID());
+  const sessionId = JSON.stringify([instanceId, countAreaId, PRESENCE_USER_ID]);
+  const sessionTokenRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
+  const heartbeat = useMutation(api.presence.heartbeat);
+  const disconnect = useMutation(api.presence.disconnect);
+
+  useEffect(() => {
+    let canceled = false;
+    let intervalId: number | null = null;
+    sessionTokenRef.current = null;
+    inFlightRef.current = false;
+
+    const sendHeartbeat = async () => {
+      if (canceled || inFlightRef.current || document.hidden) return;
+      inFlightRef.current = true;
+      try {
+        const result = await heartbeat({
+          roomId: countAreaId,
+          userId: PRESENCE_USER_ID,
+          sessionId,
+          interval: PRESENCE_SERVER_INTERVAL_MS,
+        });
+        if (canceled) {
+          void disconnect({ sessionToken: result.sessionToken }).catch(
+            () => {},
+          );
+          return;
+        }
+        sessionTokenRef.current = result.sessionToken;
+      } catch {
+        // Transient network errors will be retried on the next cadence tick.
+      } finally {
+        inFlightRef.current = false;
+      }
+    };
+
+    const start = () => {
+      if (intervalId !== null) window.clearInterval(intervalId);
+      void sendHeartbeat();
+      intervalId = window.setInterval(() => {
+        void sendHeartbeat();
+      }, PRESENCE_HEARTBEAT_CADENCE_MS);
+    };
+
+    const stopAndDisconnect = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+      const token = sessionTokenRef.current;
+      sessionTokenRef.current = null;
+      if (token) {
+        void disconnect({ sessionToken: token }).catch(() => {});
+      }
+    };
+
+    if (!document.hidden) {
+      start();
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopAndDisconnect();
+      } else {
+        start();
+      }
+    };
+
+    const handleBeforeUnload = () => {
+      const token = sessionTokenRef.current;
+      if (!token) return;
+      const blob = new Blob(
+        [
+          JSON.stringify({
+            path: "presence:disconnect",
+            args: { sessionToken: token },
+          }),
+        ],
+        { type: "application/json" },
+      );
+      navigator.sendBeacon(`${convex.url}/api/mutation`, blob);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    return () => {
+      canceled = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      stopAndDisconnect();
+    };
+  }, [convex.url, countAreaId, disconnect, heartbeat, sessionId]);
+
   return null;
 }
 
@@ -898,16 +1012,24 @@ function OrderBuilder({
 }) {
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Id<"products">[]>([]);
-  const selected = new Set(selectedIds);
-  const available = searchProducts(
-    products.filter((product) => !selected.has(product.id)),
-    search,
-    (product) => ({
-      name: product.name,
-      categoryPath: product.categories
-        .map((category) => category.path)
-        .join(" · "),
-    }),
+  const productsById = useMemo(
+    () => new Map(products.map((item) => [item.id, item])),
+    [products],
+  );
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const available = useMemo(
+    () =>
+      searchProducts(
+        products.filter((product) => !selected.has(product.id)),
+        search,
+        (product) => ({
+          name: product.name,
+          categoryPath: product.categories
+            .map((category) => category.path)
+            .join(" · "),
+        }),
+      ),
+    [products, search, selected],
   );
 
   function close(open: boolean) {
@@ -949,7 +1071,7 @@ function OrderBuilder({
             <div className="flex max-h-80 flex-col gap-2 overflow-y-auto rounded-xl border p-2">
               {selectedIds.length ? (
                 selectedIds.map((id, index) => {
-                  const product = products.find((item) => item.id === id);
+                  const product = productsById.get(id);
                   if (!product) return null;
                   return (
                     <Button
@@ -1036,168 +1158,6 @@ function OrderBuilder({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function SortableProduct({
-  product,
-  position,
-  productCount,
-  onMove,
-  children,
-}: {
-  product: CountProduct;
-  position: number;
-  productCount: number;
-  onMove: (position: number) => void;
-  children: (dragHandle: React.ReactNode) => React.ReactNode;
-}) {
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [placement, setPlacement] = useState("position");
-  const [selectedPosition, setSelectedPosition] = useState(
-    String(position + 1),
-  );
-  const {
-    attributes,
-    listeners,
-    setActivatorNodeRef,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: product.id });
-
-  function place() {
-    onMove(
-      placement === "first"
-        ? 0
-        : placement === "last"
-          ? productCount - 1
-          : Number(selectedPosition) - 1,
-    );
-    setDialogOpen(false);
-  }
-
-  return (
-    <>
-      <div
-        ref={setNodeRef}
-        className={cn(
-          transform && "transform-(--drag-transform)",
-          transition && "transition-drag!",
-          isDragging ? "opacity-50" : "opacity-100",
-        )}
-        style={
-          {
-            "--drag-transform": CSS.Transform.toString(transform),
-            "--drag-transition": transition,
-          } as React.CSSProperties
-        }
-      >
-        {children(
-          <Button
-            ref={setActivatorNodeRef}
-            type="button"
-            variant="outline"
-            size="icon-lg"
-            className="size-11 touch-none"
-            aria-label={`Flyt ${product.name}`}
-            onClick={() => {
-              setPlacement("position");
-              setSelectedPosition(String(position + 1));
-              setDialogOpen(true);
-            }}
-            {...attributes}
-            {...listeners}
-          >
-            <GripVerticalIcon />
-          </Button>,
-        )}
-      </div>
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Placér {product.name}</DialogTitle>
-            <DialogDescription>
-              Vælg en hurtig placering eller et bestemt nummer i rækkefølgen.
-            </DialogDescription>
-          </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={`${product.id}-placement`}>
-                Placering
-              </FieldLabel>
-              <Select
-                items={[
-                  { value: "first", label: "Først" },
-                  { value: "last", label: "Sidst" },
-                  { value: "position", label: "Bestemt placering" },
-                ]}
-                value={placement}
-                onValueChange={(value) => value && setPlacement(value)}
-              >
-                <SelectTrigger
-                  id={`${product.id}-placement`}
-                  className="h-11 w-full"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="first">Først</SelectItem>
-                    <SelectItem value="last">Sidst</SelectItem>
-                    <SelectItem value="position">Bestemt placering</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            {placement === "position" ? (
-              <Field>
-                <FieldLabel htmlFor={`${product.id}-position`}>
-                  Nummer i rækkefølgen
-                </FieldLabel>
-                <Select
-                  items={Array.from({ length: productCount }, (_, index) => ({
-                    value: String(index + 1),
-                    label: String(index + 1),
-                  }))}
-                  value={selectedPosition}
-                  onValueChange={(value) => value && setSelectedPosition(value)}
-                >
-                  <SelectTrigger
-                    id={`${product.id}-position`}
-                    className="h-11 w-full"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {Array.from({ length: productCount }, (_, index) => (
-                        <SelectItem key={index} value={String(index + 1)}>
-                          {index + 1}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-            ) : null}
-          </FieldGroup>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDialogOpen(false)}
-            >
-              Annullér
-            </Button>
-            <Button type="button" onClick={place}>
-              Placér produkt
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }
 
@@ -1332,13 +1292,11 @@ export function CountSheet() {
   );
   const queriedProducts = useCompleteCatalog(
     api.count.listCatalogPage,
-    canRegister && locationId && countAreaSelectionReady
-      ? { locationId }
-      : "skip",
+    canRegister && locationId ? { locationId } : "skip",
   );
   const catalogProducts = useLastDefined(
     queriedProducts,
-    canRegister && locationId && countAreaSelectionReady ? locationId : null,
+    canRegister && locationId ? locationId : null,
   );
   const queriedChangedItems = useQuery(
     api.count.listChangedCountItems,
@@ -1380,15 +1338,10 @@ export function CountSheet() {
         (product) =>
           editingOrder ||
           viewMode === "single" ||
-          ((!selectedCategoryIds ||
-            product.categories.some((category) =>
-              selectedCategoryIds.has(category.id),
-            )) &&
-            productSearchScore(
-              product.name,
-              product.categories.map((category) => category.path).join(" · "),
-              search,
-            ) !== null),
+          !selectedCategoryIds ||
+          product.categories.some((category) =>
+            selectedCategoryIds.has(category.id),
+          ),
       )
       .map((product) => ({
         ...product,
@@ -1410,9 +1363,13 @@ export function CountSheet() {
     locationId,
     productOrder,
     quantities,
-    search,
     viewMode,
   ]);
+
+  const overridesRef = useRef(overrides);
+  useEffect(() => {
+    overridesRef.current = overrides;
+  }, [overrides]);
 
   useEffect(() => {
     if (!products) return;
@@ -1437,77 +1394,106 @@ export function CountSheet() {
     });
   }, [activeCountAreaId, locationId, products]);
 
-  async function persistQuantity(key: string) {
-    const timer = timers.current.get(key);
-    if (timer) window.clearTimeout(timer);
-    timers.current.delete(key);
-    const payload = pendingValues.current.get(key);
-    if (!payload) return;
-    pendingValues.current.delete(key);
-    const request = setQuantity(payload);
-    inFlight.current.set(key, request);
-    try {
-      await request;
-      if (
-        !pendingValues.current.has(key) &&
-        inFlight.current.get(key) === request
-      ) {
-        setOverrides((current) => {
-          if (!(key in current)) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
+  const persistQuantity = useCallback(
+    async (key: string) => {
+      const timer = timers.current.get(key);
+      if (timer) window.clearTimeout(timer);
+      timers.current.delete(key);
+      const payload = pendingValues.current.get(key);
+      if (!payload) return;
+      pendingValues.current.delete(key);
+      const request = setQuantity(payload);
+      inFlight.current.set(key, request);
+      try {
+        await request;
+        if (
+          !pendingValues.current.has(key) &&
+          inFlight.current.get(key) === request
+        ) {
+          setOverrides((current) => {
+            if (!(key in current)) return current;
+            const next = { ...current };
+            delete next[key];
+            return next;
+          });
+        }
+      } catch (error) {
+        if (
+          !pendingValues.current.has(key) &&
+          inFlight.current.get(key) === request
+        ) {
+          pendingValues.current.set(key, payload);
+        }
+        throw error;
+      } finally {
+        if (inFlight.current.get(key) === request) inFlight.current.delete(key);
+        if (!pendingValues.current.size && !inFlight.current.size) {
+          setQuantitySaveFailed(false);
+        }
       }
-    } catch (error) {
-      if (
-        !pendingValues.current.has(key) &&
-        inFlight.current.get(key) === request
-      ) {
-        pendingValues.current.set(key, payload);
-      }
-      throw error;
-    } finally {
-      if (inFlight.current.get(key) === request) inFlight.current.delete(key);
-      if (!pendingValues.current.size && !inFlight.current.size) {
-        setQuantitySaveFailed(false);
-      }
-    }
-  }
+    },
+    [setQuantity],
+  );
 
-  function changeQuantity(
-    product: CountProduct,
-    unit: CountUnit,
-    quantity: number,
-  ) {
-    if (!locationId) return;
-    const key = quantityKey(locationId, activeCountAreaId, product.id, unit.id);
-    setHasEditedQuantities(true);
-    setOverrides((current) => ({ ...current, [key]: quantity }));
-    pendingValues.current.set(key, {
-      locationId,
-      countAreaId: activeCountAreaId,
-      productId: product.id,
-      unitId: unit.id,
-      quantity,
-    });
-    const currentTimer = timers.current.get(key);
-    if (currentTimer) window.clearTimeout(currentTimer);
-    timers.current.set(
-      key,
-      window.setTimeout(() => {
-        void persistQuantity(key).catch((error) => {
-          setQuantitySaveFailed(true);
-          toast.error(
-            getUserErrorMessage(
-              error,
-              "Count-handlingen kunne ikke gennemføres. Prøv igen.",
-            ),
-          );
-        });
-      }, 300),
-    );
-  }
+  const changeQuantity = useCallback(
+    (product: CountProduct, unit: CountUnit, quantity: number) => {
+      if (!locationId) return;
+      const key = quantityKey(
+        locationId,
+        activeCountAreaId,
+        product.id,
+        unit.id,
+      );
+      setHasEditedQuantities(true);
+      setOverrides((current) => {
+        const next = { ...current, [key]: quantity };
+        overridesRef.current = next;
+        return next;
+      });
+      pendingValues.current.set(key, {
+        locationId,
+        countAreaId: activeCountAreaId,
+        productId: product.id,
+        unitId: unit.id,
+        quantity,
+      });
+      const currentTimer = timers.current.get(key);
+      if (currentTimer) window.clearTimeout(currentTimer);
+      timers.current.set(
+        key,
+        window.setTimeout(() => {
+          void persistQuantity(key).catch((error) => {
+            setQuantitySaveFailed(true);
+            toast.error(
+              getUserErrorMessage(
+                error,
+                "Count-handlingen kunne ikke gennemføres. Prøv igen.",
+              ),
+            );
+          });
+        }, 300),
+      );
+    },
+    [activeCountAreaId, locationId, persistQuantity],
+  );
+
+  const getUnitQuantity = useCallback(
+    (productId: Id<"products">, unit: CountUnit) =>
+      overridesRef.current[
+        quantityKey(locationId, activeCountAreaId, productId, unit.id)
+      ] ?? unit.quantity,
+    [activeCountAreaId, locationId],
+  );
+
+  const handleSelectedUnitChange = useCallback(
+    (productId: Id<"products">, unitId: Id<"units">) => {
+      setSelectedUnits((current) => ({
+        ...current,
+        [productId]: unitId,
+      }));
+    },
+    [],
+  );
 
   async function flushPending() {
     await Promise.all(
@@ -1549,16 +1535,15 @@ export function CountSheet() {
 
   const displayedProducts = useMemo(() => {
     if (!editingOrder || !orderDraft) {
-      return searchProducts(
-        serverOrderedProducts,
-        editingOrder || viewMode === "single" ? "" : search,
-        (product) => ({
-          name: product.name,
-          categoryPath: product.categories
-            .map((category) => category.path)
-            .join(" · "),
-        }),
-      );
+      if (editingOrder || viewMode === "single" || !search.trim()) {
+        return serverOrderedProducts;
+      }
+      return searchProducts(serverOrderedProducts, search, (product) => ({
+        name: product.name,
+        categoryPath: product.categories
+          .map((category) => category.path)
+          .join(" · "),
+      }));
     }
     const byId = new Map(products?.map((product) => [product.id, product]));
     if (activeCountAreaId) {
@@ -1583,11 +1568,19 @@ export function CountSheet() {
     search,
   ]);
 
-  const productListKey = `${locationId ?? ""}:${activeCountAreaId ?? "location"}:${displayedProducts.map((product) => product.id).join(",")}`;
-  const countedProductIds = new Set(
-    state?.count?.countAreaProgress.find(
-      (progress) => progress.countAreaId === activeCountAreaId,
-    )?.countedProductIds ?? [],
+  const productListKey = useMemo(
+    () =>
+      `${locationId ?? ""}:${activeCountAreaId ?? "location"}:${displayedProducts.map((product) => product.id).join(",")}`,
+    [activeCountAreaId, displayedProducts, locationId],
+  );
+  const countedProductIds = useMemo(
+    () =>
+      new Set(
+        state?.count?.countAreaProgress.find(
+          (progress) => progress.countAreaId === activeCountAreaId,
+        )?.countedProductIds ?? [],
+      ),
+    [activeCountAreaId, state?.count?.countAreaProgress],
   );
   const firstUncountedProductIndex = displayedProducts.findIndex(
     (product) => !countedProductIds.has(product.id),
@@ -1659,34 +1652,6 @@ export function CountSheet() {
       ),
     );
     moveSingleProduct(1);
-  }
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
-
-  function onDragEnd(event: DragEndEvent) {
-    if (!editingOrder || !event.over || event.active.id === event.over.id) {
-      return;
-    }
-    const ids = displayedProducts.map((product) => product.id);
-    const from = ids.findIndex((id) => id === event.active.id);
-    const to = ids.findIndex((id) => id === event.over?.id);
-    if (from >= 0 && to >= 0) {
-      setOrderDraft(arrayMove(ids, from, to));
-    }
-  }
-
-  function moveProduct(productId: Id<"products">, position: number) {
-    if (!editingOrder) return;
-    const ids = displayedProducts.map((product) => product.id);
-    const from = ids.indexOf(productId);
-    if (from >= 0 && position >= 0 && position < ids.length) {
-      setOrderDraft(arrayMove(ids, from, position));
-    }
   }
 
   function rebuildOrder(order: Id<"products">[]) {
@@ -1791,20 +1756,23 @@ export function CountSheet() {
     overrides[
       quantityKey(locationId, activeCountAreaId, product.id, unit.id)
     ] ?? unit.quantity;
-  const allQuantities = new Map(
-    quantities?.map((row) => [
-      quantityKey(locationId, row.countAreaId, row.productId, row.unitId),
-      row.quantity,
-    ]),
-  );
-  const currentLocationPrefix = `${locationId ?? "no-location"}:`;
-  for (const [key, quantity] of Object.entries(overrides)) {
-    if (!key.startsWith(currentLocationPrefix)) continue;
-    allQuantities.set(key, quantity);
-  }
-  const hasQuantity = [...allQuantities.values()].some(
-    (quantity) => quantity > 0,
-  );
+  const hasQuantity = useMemo(() => {
+    const allQuantities = new Map(
+      quantities?.map((row) => [
+        quantityKey(locationId, row.countAreaId, row.productId, row.unitId),
+        row.quantity,
+      ]),
+    );
+    const currentLocationPrefix = `${locationId ?? "no-location"}:`;
+    for (const [key, quantity] of Object.entries(overrides)) {
+      if (!key.startsWith(currentLocationPrefix)) continue;
+      allQuantities.set(key, quantity);
+    }
+    for (const quantity of allQuantities.values()) {
+      if (quantity > 0) return true;
+    }
+    return false;
+  }, [locationId, overrides, quantities]);
   const disabledReason = !locationId
     ? "Vælg en lokation"
     : countAreas === undefined
@@ -2242,66 +2210,72 @@ export function CountSheet() {
 
           {(viewMode === "all" || editingOrder) &&
           displayedProducts.length > 0 ? (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={onDragEnd}
-            >
-              <SortableContext
-                items={displayedProducts.map((product) => product.id)}
-                strategy={rectSortingStrategy}
-              >
-                <div className={productGridClassName}>
-                  {displayedProducts.map((product, position) => {
-                    const selectedUnitId =
-                      selectedUnits[product.id] ?? product.defaultUnitId;
-                    const renderCard = (dragHandle?: React.ReactNode) => (
+            editingOrder ? (
+              <CountSortableGrid
+                products={displayedProducts}
+                onOrderChange={setOrderDraft}
+                renderItem={(position, dragHandle) => {
+                  const product = displayedProducts[position];
+                  const selectedUnitId =
+                    selectedUnits[product.id] ?? product.defaultUnitId;
+                  const selectedUnit =
+                    product.units.find((unit) => unit.id === selectedUnitId) ??
+                    product.units[0];
+                  return (
+                    <ProductCard
+                      product={product}
+                      selectedUnitId={selectedUnitId}
+                      selectedQuantity={
+                        selectedUnit ? quantityFor(product, selectedUnit) : 0
+                      }
+                      disabledReason={lockedReason}
+                      editingOrder
+                      dragHandle={dragHandle}
+                      getUnitQuantity={getUnitQuantity}
+                      onSelectedUnitChange={handleSelectedUnitChange}
+                      onQuantityChange={changeQuantity}
+                    />
+                  );
+                }}
+              />
+            ) : (
+              <div className={productGridClassName}>
+                {displayedProducts.map((product) => {
+                  const selectedUnitId =
+                    selectedUnits[product.id] ?? product.defaultUnitId;
+                  const selectedUnit =
+                    product.units.find((unit) => unit.id === selectedUnitId) ??
+                    product.units[0];
+                  return (
+                    <div key={product.id}>
                       <ProductCard
                         product={product}
                         selectedUnitId={selectedUnitId}
+                        selectedQuantity={
+                          selectedUnit ? quantityFor(product, selectedUnit) : 0
+                        }
                         disabledReason={lockedReason}
-                        editingOrder={editingOrder}
-                        dragHandle={dragHandle}
-                        quantityFor={(unit) => quantityFor(product, unit)}
-                        onSelectedUnitChange={(unitId) =>
-                          setSelectedUnits((current) => ({
-                            ...current,
-                            [product.id]: unitId,
-                          }))
-                        }
-                        onQuantityChange={(unit, quantity) =>
-                          changeQuantity(product, unit, quantity)
-                        }
+                        editingOrder={false}
+                        getUnitQuantity={getUnitQuantity}
+                        onSelectedUnitChange={handleSelectedUnitChange}
+                        onQuantityChange={changeQuantity}
                       />
-                    );
-                    return editingOrder ? (
-                      <SortableProduct
-                        key={product.id}
-                        product={product}
-                        position={position}
-                        productCount={displayedProducts.length}
-                        onMove={(nextPosition) =>
-                          moveProduct(product.id, nextPosition)
-                        }
-                      >
-                        {renderCard}
-                      </SortableProduct>
-                    ) : (
-                      <div key={product.id}>{renderCard()}</div>
-                    );
-                  })}
-                </div>
-              </SortableContext>
-            </DndContext>
+                    </div>
+                  );
+                })}
+              </div>
+            )
           ) : null}
 
-          <OrderBuilder
-            open={orderBuilderOpen && editingOrder}
-            products={products ?? []}
-            appendUnselected={activeCountAreaId === null}
-            onOpenChange={setOrderBuilderOpen}
-            onSave={rebuildOrder}
-          />
+          {orderBuilderOpen && editingOrder ? (
+            <OrderBuilder
+              open
+              products={products ?? []}
+              appendUnselected={activeCountAreaId === null}
+              onOpenChange={setOrderBuilderOpen}
+              onSave={rebuildOrder}
+            />
+          ) : null}
         </>
       )}
 

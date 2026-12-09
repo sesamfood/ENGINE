@@ -69,14 +69,39 @@ import {
   UsersRoundIcon,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useActiveOrganization } from "@/lib/active-organization";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 function mondayFor(timestamp: number, timeZone: string) {
   const current = dateKey(timestamp, timeZone);
   const weekday = new Date(`${current}T00:00:00Z`).getUTCDay();
   return addDays(current, -(weekday === 0 ? 6 : weekday - 1));
+}
+
+const STALE_SYNC_MS = 45 * 60 * 1_000;
+
+// Re-renders at the next given time (and optional aligned boundary) instead of polling.
+function useNowAt(
+  times: readonly (number | null | undefined)[],
+  alignMs?: number,
+) {
+  const [now, setNow] = useState(() => Date.now());
+  const upcoming = times.filter(
+    (time): time is number => typeof time === "number" && time > now,
+  );
+  if (alignMs) upcoming.push((Math.floor(now / alignMs) + 1) * alignMs);
+  const next = upcoming.length ? Math.min(...upcoming) : null;
+  useEffect(() => {
+    if (next === null) return;
+    const timeout = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(Math.max(next - Date.now(), 0) + 50, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [next]);
+  return now;
 }
 
 function formatDate(value: string, options: Intl.DateTimeFormatOptions) {
@@ -133,18 +158,28 @@ function ScheduleTab({
   syncButton: ReactNode;
   timeZone: string;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  const currentMonday = mondayFor(now, timeZone);
-  const [weekStart, setWeekStart] = useState(currentMonday);
-  const [selectedDate, setSelectedDate] = useState(() => dateKey(now, timeZone));
+  const [weekStart, setWeekStart] = useState(() =>
+    mondayFor(Date.now(), timeZone),
+  );
+  const [selectedDate, setSelectedDate] = useState(() =>
+    dateKey(Date.now(), timeZone),
+  );
   const week = useQuery(
     api.employees.listWeek,
     locationId ? { locationId, weekStart } : "skip",
   );
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
+  const shiftTimes = useMemo(
+    () =>
+      week?.employees.flatMap((employee) =>
+        employee.shifts.flatMap((shift) => [shift.startsAt, shift.endsAt]),
+      ) ?? [],
+    [week],
+  );
+  // Shift boundaries update "På arbejde nu"; quarter hours catch the day rollover in any time zone.
+  const now = useNowAt(shiftTimes, 15 * 60_000);
+  const currentMonday = mondayFor(now, timeZone);
+  const todayKey = dateKey(now, timeZone);
+  const isMobile = useIsMobile();
 
   if (!hasLocations) {
     return (
@@ -167,7 +202,7 @@ function ScheduleTab({
 
   const selectWeek = (value: string) => {
     setWeekStart(value);
-    setSelectedDate(value === currentMonday ? dateKey(now, timeZone) : value);
+    setSelectedDate(value === currentMonday ? todayKey : value);
   };
   const goToWeek = (value: string) => {
     const date = new Date(`${value}T00:00:00Z`);
@@ -220,7 +255,8 @@ function ScheduleTab({
               </AlertDescription>
             </Alert>
           ) : null}
-          <div className="hidden rounded-xl border md:block">
+          {!isMobile ? (
+          <div className="rounded-xl border">
             <Table className="min-w-(--spacing-schedule) table-fixed">
               <TableHeader>
                 <TableRow>
@@ -231,7 +267,7 @@ function ScheduleTab({
                     <TableHead
                       key={date}
                       appearance={
-                        date === dateKey(now, timeZone) ? "currentDay" : "day"
+                        date === todayKey ? "currentDay" : "day"
                       }
                       className="text-center"
                     >
@@ -274,7 +310,7 @@ function ScheduleTab({
                         <TableCell
                           key={date}
                           appearance={
-                            date === dateKey(now, timeZone)
+                            date === todayKey
                               ? "currentDay"
                               : "day"
                           }
@@ -304,8 +340,8 @@ function ScheduleTab({
               </div>
             ) : null}
           </div>
-
-          <div className="flex flex-col gap-3 md:hidden">
+          ) : (
+          <div className="flex flex-col gap-3">
             <ToggleGroup
               value={[selectedDate]}
               onValueChange={(value) => value[0] && setSelectedDate(value[0])}
@@ -331,7 +367,7 @@ function ScheduleTab({
               const shifts = employee.shifts.filter(
                 (shift) => shift.date === selectedDate,
               );
-              const working = selectedDate === dateKey(now, timeZone) && employee.shifts.some(
+              const working = selectedDate === todayKey && employee.shifts.some(
                 (shift) => shift.startsAt <= now && shift.endsAt > now,
               );
               return (
@@ -393,6 +429,7 @@ function ScheduleTab({
               </Accordion>
             ) : null}
           </div>
+          )}
         </>
       )}
     </div>
@@ -667,11 +704,11 @@ export function EmployeeScheduling() {
   const storedLocationId = useEmployeeLocation(organizationId);
   const [syncing, setSyncing] = useState(false);
   const [retryAt, setRetryAt] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
+  const lastSyncAt = context?.lastShiftSyncAt ?? context?.lastEmployeeSyncAt;
+  const now = useNowAt([
+    retryAt ?? context?.manualSyncRetryAt,
+    lastSyncAt ? lastSyncAt + STALE_SYNC_MS : null,
+  ]);
   const queued =
     context?.syncState === "queued" || context?.syncState === "running";
   const request = async () => {
@@ -734,7 +771,7 @@ export function EmployeeScheduling() {
     isLocked,
   });
   const lastSync = context.lastShiftSyncAt ?? context.lastEmployeeSyncAt;
-  const stale = Boolean(lastSync && now - lastSync > 45 * 60 * 1_000);
+  const stale = Boolean(lastSync && now - lastSync > STALE_SYNC_MS);
   const header = (
     <div className="grid gap-5 sm:grid-cols-(--grid-cols-page-header) sm:items-center">
       <div className="flex min-w-0 flex-col gap-2">
