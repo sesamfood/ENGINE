@@ -78,11 +78,28 @@ async function requireOrdering(ctx: QueryCtx | MutationCtx) {
   return auth;
 }
 
+// Checks a second permission alongside other read-only work, so both auth lookups
+// run at once. The permission error wins when both fail.
+async function withPermission<T>(
+  ctx: QueryCtx | MutationCtx,
+  permission: Parameters<typeof requirePermission>[1],
+  work: Promise<T>,
+) {
+  const [auth, result] = await Promise.allSettled([
+    requirePermission(ctx, permission),
+    work,
+  ]);
+  if (auth.status === "rejected") throw auth.reason;
+  if (result.status === "rejected") throw result.reason;
+  return [auth.value, result.value] as const;
+}
+
 async function requirePlanner(
   ctx: QueryCtx | MutationCtx,
   locationId: Id<"locations">,
+  orderingAuth?: Awaited<ReturnType<typeof requireOrdering>>,
 ) {
-  const auth = await requireOrdering(ctx);
+  const auth = orderingAuth ?? (await requireOrdering(ctx));
   requireLocationAccess(auth, locationId);
   const location = await ctx.db.get("locations", locationId);
   if (!location || location.organizationId !== auth.organizationId) {
@@ -120,28 +137,37 @@ export const listProducts = query({
       args.locationId,
     );
     const showStock = !disabledFeatures.has("count");
-    const access = await getLocationProductAccess(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
-    const result = await ctx.db
-      .query("products")
-      .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
-        q.eq("organizationId", organizationId).eq("status", "active"),
-      )
-      .paginate(catalogPaginationOptions(args.paginationOpts, 25));
+    const [access, result] = await Promise.all([
+      getLocationProductAccess(ctx, organizationId, args.locationId),
+      ctx.db
+        .query("products")
+        .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
+          q.eq("organizationId", organizationId).eq("status", "active"),
+        )
+        .paginate(catalogPaginationOptions(args.paginationOpts, 25)),
+    ]);
     const products = result.page.filter((product) =>
       locationHasProduct(access, product._id),
     );
+    // Products on a page share a few units and categories.
+    const units = new Map<Id<"units">, Promise<Doc<"units"> | null>>();
+    const getUnit = (id: Id<"units">) => {
+      if (!units.has(id)) units.set(id, ctx.db.get("units", id));
+      return units.get(id)!;
+    };
+    const categories = new Map<Id<"categories">, Promise<Doc<"categories"> | null>>();
+    const getCategory = (id: Id<"categories">) => {
+      if (!categories.has(id)) categories.set(id, ctx.db.get("categories", id));
+      return categories.get(id)!;
+    };
     return {
       ...result,
       page: await Promise.all(
         products.map(async (product) => {
           const [unit, category, ingredient, stock, imageUrl, units] =
             await Promise.all([
-              ctx.db.get("units", product.defaultUnitId),
-              ctx.db.get("categories", product.categoryId),
+              getUnit(product.defaultUnitId),
+              getCategory(product.categoryId),
               ctx.db
                 .query("productIngredients")
                 .withIndex("by_organizationId_and_productId", (q) =>
@@ -171,7 +197,7 @@ export const listProducts = query({
                   [...factors]
                     .filter(([unitId]) => unitId !== product.defaultUnitId)
                     .map(async ([unitId, factor]) => {
-                      const item = await ctx.db.get("units", unitId);
+                      const item = await getUnit(unitId);
                       return item && { ...item, factor };
                     }),
                 ),
@@ -229,13 +255,9 @@ export const getContext = query({
     );
     if (!Number.isFinite(args.asOf) || Math.abs(args.asOf) > 8e12)
       throw new ConvexError("Datoen er ugyldig");
-    const [timeZone, currency] = await Promise.all([
-      resolveTimeZone(ctx, organizationId, args.locationId),
+    const [timeZone, currency, status, integration, connection, forecast] = await Promise.all([
+      resolveTimeZone(ctx, organizationId, location),
       resolveLocationCurrency(ctx, organizationId, location),
-    ]);
-    const today = orderDate(args.asOf, timeZone);
-    const historyFrom = shiftOrderDate(today, -ORDER_HISTORY_DAYS);
-    const [status, integration, connection] = await Promise.all([
       ctx.db
         .query("onlinePosStockSyncStatus")
         .withIndex("by_organizationId_and_locationId", (q) =>
@@ -253,15 +275,17 @@ export const getContext = query({
             .eq("locationId", args.locationId),
         )
         .unique(),
+      ctx.db
+        .query("locationForecasts")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", args.locationId),
+        )
+        .unique(),
     ]);
-    const forecast = await ctx.db
-      .query("locationForecasts")
-      .withIndex("by_organizationId_and_locationId", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId),
-      )
-      .unique();
+    const today = orderDate(args.asOf, timeZone);
+    const historyFrom = shiftOrderDate(today, -ORDER_HISTORY_DAYS);
     const usable =
       forecast?.timeZone === timeZone &&
       location.googlePlaceId &&
@@ -337,7 +361,7 @@ export const listConsumption = query({
   },
   returns: paginationResultValidator(consumptionValidator),
   handler: async (ctx, args) => {
-    const { organizationId } = await requirePlanner(ctx, args.locationId);
+    const { organizationId, location } = await requirePlanner(ctx, args.locationId);
     if (
       !Number.isFinite(args.from) ||
       !Number.isFinite(args.to) ||
@@ -346,25 +370,37 @@ export const listConsumption = query({
     ) {
       throw new ConvexError("Vælg højst 90 dages forbrugshistorik");
     }
-    const timeZone = await resolveTimeZone(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
-    const result = await ctx.db
-      .query("salesStockApplications")
-      .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId)
-          .gte("dayStart", args.from)
-          .lt("dayStart", args.to),
-      )
-      .paginate(catalogPaginationOptions(args.paginationOpts));
+    const [timeZone, result] = await Promise.all([
+      resolveTimeZone(ctx, organizationId, location),
+      ctx.db
+        .query("salesStockApplications")
+        .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", args.locationId)
+            .gte("dayStart", args.from)
+            .lt("dayStart", args.to),
+        )
+        .paginate(catalogPaginationOptions(args.paginationOpts)),
+    ]);
     // Sales entries already contain the recipe used when the sale was synced.
     const resolve = createForecastConsumptionResolver(ctx, organizationId, {
       expandRecipes: false,
     });
+    // Warm the resolver's caches once per product and unit, in parallel.
+    const pairs = new Map(
+      result.page.flatMap((row) =>
+        row.entries.map((entry) => [
+          `${entry.productId}:${entry.unitId}`,
+          entry,
+        ] as const),
+      ),
+    );
+    await Promise.all(
+      [...pairs.values()].map((entry) =>
+        resolve(entry.productId, entry.unitId, 0),
+      ),
+    );
     const page = [];
     for (const row of result.page) {
       if (row.fingerprint === "") continue;
@@ -420,7 +456,7 @@ export const listOperationalConsumption = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const { organizationId } = await requirePlanner(ctx, args.locationId);
+    const { organizationId, location } = await requirePlanner(ctx, args.locationId);
     if (
       !Number.isFinite(args.from) ||
       !Number.isFinite(args.to) ||
@@ -428,15 +464,11 @@ export const listOperationalConsumption = query({
       args.to - args.from > (ORDER_HISTORY_DAYS + 3) * 86_400_000
     )
       throw new ConvexError("Vælg højst 90 dages forbrugshistorik");
-    const timeZone = await resolveTimeZone(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
     const pagination = catalogPaginationOptions(args.paginationOpts, 20);
-    const result =
+    const [timeZone, result] = await Promise.all([
+      resolveTimeZone(ctx, organizationId, location),
       args.source === "staffFood"
-        ? await ctx.db
+        ? ctx.db
             .query("staffFoodRegistrations")
             .withIndex(
               "by_organizationId_and_locationId_and_registeredAt",
@@ -448,7 +480,7 @@ export const listOperationalConsumption = query({
                   .lt("registeredAt", args.to),
             )
             .paginate(pagination)
-        : await ctx.db
+        : ctx.db
             .query("wasteRegistrations")
             .withIndex("by_org_location_status_time", (q) =>
               q
@@ -458,7 +490,8 @@ export const listOperationalConsumption = query({
                 .gte("registeredAt", args.from)
                 .lt("registeredAt", args.to),
             )
-            .paginate(pagination);
+            .paginate(pagination),
+    ]);
     const resolve = createForecastConsumptionResolver(ctx, organizationId);
     const page = [];
     for (const row of result.page) {
@@ -818,8 +851,9 @@ export const listRecentInternalUnits = query({
 async function prepareOrder(
   ctx: QueryCtx | MutationCtx,
   args: Infer<typeof orderInputValidator>,
+  orderingAuth?: Awaited<ReturnType<typeof requireOrdering>>,
 ) {
-  const auth = await requirePlanner(ctx, args.locationId);
+  const auth = await requirePlanner(ctx, args.locationId, orderingAuth);
   const { organizationId } = auth;
   const catalogLines = args.catalogLines ?? [];
   const lineCount = args.lines.length + catalogLines.length;
@@ -976,8 +1010,11 @@ export const prepareExport = query({
     rows: v.array(orderRowValidator),
   }),
   handler: async (ctx, args) => {
-    await requirePermission(ctx, "ordering.export");
-    const { auth, supplierName, rows } = await prepareOrder(ctx, args);
+    const [, { auth, supplierName, rows }] = await withPermission(
+      ctx,
+      "ordering.export",
+      prepareOrder(ctx, args),
+    );
     return {
       locationName: auth.location.name,
       ...(supplierName ? { supplierName } : {}),
@@ -994,8 +1031,11 @@ export const prepareAbCateringOrder = internalQuery({
     lines: v.array(orderRowValidator.pick("supplierProductNumber", "quantity")),
   }),
   handler: async (ctx, args) => {
-    await requirePermission(ctx, "ordering.place");
-    const { auth, catalogProvider, rows } = await prepareOrder(ctx, args);
+    const [, { auth, catalogProvider, rows }] = await withPermission(
+      ctx,
+      "ordering.place",
+      prepareOrder(ctx, args),
+    );
     if (
       catalogProvider !== "abcatering" ||
       !(await sendsAbCateringOrders(ctx, auth.organizationId))
@@ -1074,18 +1114,20 @@ export const placeOrder = mutation({
   }).fields,
   returns: v.id("orders"),
   handler: async (ctx, args) => {
-    await requirePermission(ctx, "ordering.place");
-    const {
-      auth,
-      supplier,
-      supplierName,
-      fulfillingLocationId,
-      orderWindows,
-      allowExtraOrders,
-      planDayChoices,
-      catalogProvider,
-      rows,
-    } = await prepareOrder(ctx, args);
+    const [
+      ,
+      {
+        auth,
+        supplier,
+        supplierName,
+        fulfillingLocationId,
+        orderWindows,
+        allowExtraOrders,
+        planDayChoices,
+        catalogProvider,
+        rows,
+      },
+    ] = await withPermission(ctx, "ordering.place", prepareOrder(ctx, args));
     if (fulfillingLocationId && args.planDate === undefined) {
       requireExtraOrderAllowed({ orderWindows, allowExtraOrders });
     }
@@ -1356,8 +1398,11 @@ export const updateInternalOrder = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requirePermission(ctx, "ordering.place");
-    const order = await ctx.db.get("orders", args.orderId);
+    const [auth, [orderingAuth, order]] = await withPermission(
+      ctx,
+      "ordering.place",
+      Promise.all([requireOrdering(ctx), ctx.db.get("orders", args.orderId)]),
+    );
     if (
       !order ||
       order.organizationId !== auth.organizationId ||
@@ -1379,7 +1424,7 @@ export const updateInternalOrder = mutation({
         locationId: order.locationId,
         fulfillingLocationId: order.fulfillingLocationId,
         lines: args.lines,
-      });
+      }, orderingAuth);
     const planDate =
       typeof args.planDate === "string"
         ? await requirePlanDate(
@@ -1510,8 +1555,11 @@ export const exportHistory = query({
   args: { orderId: v.id("orders") },
   returns: historyDetailValidator,
   handler: async (ctx, args) => {
-    await requirePermission(ctx, "ordering.export");
-    const order = await readHistory(ctx, args.orderId);
+    const [, order] = await withPermission(
+      ctx,
+      "ordering.export",
+      readHistory(ctx, args.orderId),
+    );
     if (!order) throw new ConvexError("Bestillingen blev ikke fundet");
     return order;
   },
@@ -1547,8 +1595,11 @@ export const placeSupermarketOrder = mutation({
   },
   returns: v.id("orders"),
   handler: async (ctx, args) => {
-    await requirePermission(ctx, "ordering.place");
-    const auth = await requirePlanner(ctx, args.locationId);
+    const [, auth] = await withPermission(
+      ctx,
+      "ordering.place",
+      requirePlanner(ctx, args.locationId),
+    );
     const { organizationId, location } = auth;
 
     const storeName = args.storeName?.trim() || undefined;
@@ -1711,7 +1762,7 @@ export const placeSupermarketOrder = mutation({
       Date.now(),
       zonedStart(
         addDays(args.purchasedAt, 1),
-        await resolveTimeZone(ctx, organizationId, location._id),
+        await resolveTimeZone(ctx, organizationId, location),
       ) - 1,
     );
     for (const line of resolvedLines) {

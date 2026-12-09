@@ -83,10 +83,11 @@ export async function paginateActiveProducts(
   organizationId: string,
   paginationOpts: PaginationOptions,
   locationId?: Id<"locations">,
+  knownAccess?: Awaited<ReturnType<typeof getLocationProductAccess>>,
 ) {
-  const access = locationId
+  const access = knownAccess ?? (locationId
     ? await getLocationProductAccess(ctx, organizationId, locationId)
-    : { kind: "all" as const, unusedProductIds: new Set<Id<"products">>() };
+    : { kind: "all" as const, unusedProductIds: new Set<Id<"products">>() });
   const products = ctx.db
     .query("products")
     .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
@@ -118,12 +119,17 @@ export async function listActiveProductPage(
   paginationOpts: PaginationOptions,
   locationId?: Id<"locations">,
 ) {
-  const completeUnits = await ctx.db
-    .query("units")
-    .withIndex("by_organizationId_and_normalizedName", (q) =>
-      q.eq("organizationId", organizationId),
-    )
-    .take(MAX_COMPLETE_UNITS + 1);
+  const [completeUnits, access] = await Promise.all([
+    ctx.db
+      .query("units")
+      .withIndex("by_organizationId_and_normalizedName", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(MAX_COMPLETE_UNITS + 1),
+    locationId
+      ? getLocationProductAccess(ctx, organizationId, locationId)
+      : undefined,
+  ]);
   const maximumRowsRead =
     completeUnits.length <= MAX_COMPLETE_UNITS
       ? MAX_HYDRATED_PAGE_SIZE
@@ -139,6 +145,7 @@ export async function listActiveProductPage(
       ),
     },
     locationId,
+    access,
   );
   return {
     ...result,
@@ -251,6 +258,14 @@ export async function listActiveProductCatalog(
   ctx: QueryCtx,
   organizationId: string,
 ): Promise<ActiveProductCatalogItem[]> {
+  return await hydrateActiveProductCatalog(
+    ctx,
+    organizationId,
+    await loadActiveProducts(ctx, organizationId),
+  );
+}
+
+async function loadActiveProducts(ctx: QueryCtx, organizationId: string) {
   const products = await ctx.db
     .query("products")
     .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
@@ -262,7 +277,7 @@ export async function listActiveProductCatalog(
       "Der er over 500 produkter. Arkivér produkter, du ikke bruger, eller kontakt en bruger med rollen Administrator",
     );
   }
-  return await hydrateActiveProductCatalog(ctx, organizationId, products);
+  return products;
 }
 
 async function hydrateActiveProductCatalog(
@@ -272,18 +287,13 @@ async function hydrateActiveProductCatalog(
   knownUnits?: Doc<"units">[],
 ): Promise<ActiveProductCatalogItem[]> {
   if (products.length === 0) return [];
-  const categories = await ctx.db
-    .query("categories")
-    .withIndex("by_organizationId_and_normalizedName", (q) =>
-      q.eq("organizationId", organizationId),
-    )
-    .take(MAX_CATEGORIES_PER_ORGANIZATION + 1);
-  const hierarchy = buildCategoryHierarchy(categories, organizationId);
-  const categoriesById = new Map(
-    hierarchy.map((category) => [category.id, category]),
-  );
-
-  const [productUnits, productCategoryIds] = await Promise.all([
+  const [categories, productUnits, productCategoryIds] = await Promise.all([
+    ctx.db
+      .query("categories")
+      .withIndex("by_organizationId_and_normalizedName", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(MAX_CATEGORIES_PER_ORGANIZATION + 1),
     Promise.all(
       products.map((product) =>
         ctx.db
@@ -303,6 +313,10 @@ async function hydrateActiveProductCatalog(
   if (productUnits.some((rows) => rows.length > MAX_PRODUCT_UNITS)) {
     throw new ConvexError("Produktet har for mange enheder");
   }
+  const hierarchy = buildCategoryHierarchy(categories, organizationId);
+  const categoriesById = new Map(
+    hierarchy.map((category) => [category.id, category]),
+  );
 
   const unitIds = [
     ...new Set(productUnits.flatMap((rows) => rows.map((row) => row.unitId))),
@@ -404,19 +418,22 @@ export async function listLocationActiveProductCatalog(
   ctx: QueryCtx,
   organizationId: string,
   locationId: Id<"locations">,
+  excludedProductIds?: ReadonlySet<Id<"products">>,
 ) {
   const access = await getLocationProductAccess(ctx, organizationId, locationId);
   if (access.kind === "all") {
-    const catalog = await listActiveProductCatalog(ctx, organizationId);
-    return catalog.filter(
-      (product) => !access.unusedProductIds.has(product.id),
+    const products = (await loadActiveProducts(ctx, organizationId)).filter(
+      (product) =>
+        !access.unusedProductIds.has(product._id) &&
+        !excludedProductIds?.has(product._id),
     );
+    return await hydrateActiveProductCatalog(ctx, organizationId, products);
   }
   const products = (
     await Promise.all(
-      [...access.effectiveProductIds].map((productId) =>
-        ctx.db.get("products", productId),
-      ),
+      [...access.effectiveProductIds]
+        .filter((productId) => !excludedProductIds?.has(productId))
+        .map((productId) => ctx.db.get("products", productId)),
     )
   )
     .filter(

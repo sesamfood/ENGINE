@@ -31,7 +31,7 @@ import {
   foodSafetyDateContext,
   planItem,
   requireLocation,
-  resolveLocationId,
+  resolveLocation,
   versionInput,
   versionMedia,
 } from "./lib/foodSafety";
@@ -116,8 +116,9 @@ async function mergedPlan(
   locationId: Id<"locations">,
   dateKey: string,
   timeZone: string,
+  versions: Doc<"foodSafetyTemplateVersions">[],
+  entries: Doc<"foodSafetyEntries">[],
 ) {
-  const versions = await loadTemplateVersions(ctx, organizationId, dateKey, dateKey, timeZone);
   const occurrences = expandFoodSafetyOccurrences({
     versions: versions.map(versionInput),
     locationId,
@@ -125,8 +126,22 @@ async function mergedPlan(
     toDateKey: dateKey,
     timeZone,
   });
-  const entries = await entriesForDate(ctx, organizationId, locationId, dateKey);
   const versionsById = new Map(versions.map((version) => [version._id, version]));
+  const missingVersionIds = [
+    ...new Set(
+      entries
+        .map((entry) => entry.templateVersionId)
+        .filter((versionId) => !versionsById.has(versionId)),
+    ),
+  ];
+  if (missingVersionIds.length) {
+    const fetchedVersions = await Promise.all(
+      missingVersionIds.map((versionId) => ctx.db.get("foodSafetyTemplateVersions", versionId)),
+    );
+    for (const version of fetchedVersions) {
+      if (version) versionsById.set(version._id, version);
+    }
+  }
   const entriesByKey = new Map<string, Doc<"foodSafetyEntries">[]>();
   for (const entry of entries) {
     const key = occurrenceKey(entry.templateId, entry.dueDateKey);
@@ -136,12 +151,8 @@ async function mergedPlan(
   }
   const consumedKeys = new Set<string>();
   const consumedEntryIds = new Set<Id<"foodSafetyEntries">>();
-  const resolveEntryVersion = async (entry: Doc<"foodSafetyEntries">) => {
-    let version = versionsById.get(entry.templateVersionId);
-    if (!version) {
-      version = await ctx.db.get("foodSafetyTemplateVersions", entry.templateVersionId) ?? undefined;
-      if (version) versionsById.set(version._id, version);
-    }
+  const resolveEntryVersion = (entry: Doc<"foodSafetyEntries">) => {
+    const version = versionsById.get(entry.templateVersionId);
     if (!version || version.organizationId !== organizationId || version.templateId !== entry.templateId) {
       throw new ConvexError("Kontrolversionen blev ikke fundet");
     }
@@ -157,14 +168,14 @@ async function mergedPlan(
       items.push(planItem(occurrence, version, null));
       continue;
     }
-    const entryVersion = await resolveEntryVersion(entry);
+    const entryVersion = resolveEntryVersion(entry);
     consumedKeys.add(key);
     consumedEntryIds.add(entry._id);
     items.push(planItem(occurrenceForEntry(entry, entryVersion, timeZone), entryVersion, entry));
   }
   for (const entry of entries) {
     if (consumedEntryIds.has(entry._id)) continue;
-    const version = await resolveEntryVersion(entry);
+    const version = resolveEntryVersion(entry);
     items.push(planItem(occurrenceForEntry(entry, version, timeZone), version, entry));
   }
   return items;
@@ -197,8 +208,8 @@ export const getTodayDateContext = query({
   handler: async (ctx, args) => {
     const auth = await requireFoodSafetyPerformer(ctx, ["foodSafety.today", "foodSafety.overview"]);
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, auth.organizationId, args.locationId);
-    return await foodSafetyDateContext(ctx, auth.organizationId, args.locationId, args.now);
+    const location = await requireLocation(ctx, auth.organizationId, args.locationId);
+    return await foodSafetyDateContext(ctx, auth.organizationId, location, args.now);
   },
 });
 
@@ -212,20 +223,39 @@ export const listToday = query({
     const auth = await requireFoodSafetyPerformer(ctx, ["foodSafety.today", "foodSafety.overview"]);
     dateKeyDifference(args.dateKey, args.dateKey);
     const locationFilter = resolveLocationFilter(auth, args.locationId);
-    const locationId = await resolveLocationId(ctx, auth.organizationId, locationFilter);
+    const [location, configuration] = await Promise.all([
+      resolveLocation(ctx, auth.organizationId, locationFilter),
+      getFoodSafetyConfiguration(ctx, auth.organizationId),
+    ]);
+    const locationId = location._id;
     requireLocationAccess(auth, locationId);
-    const location = await requireLocation(ctx, auth.organizationId, locationId);
-    const timeZone = await resolveTimeZone(ctx, auth.organizationId, locationId);
+    const timeZone = await resolveTimeZone(ctx, auth.organizationId, location);
     const dateKey = args.dateKey;
-    const configuration = await getFoodSafetyConfiguration(ctx, auth.organizationId);
-    const items = await mergedPlan(ctx, auth.organizationId, locationId, dateKey, timeZone);
-    let backlog: typeof items = [];
-    let truncated = false;
     const clearedThrough = location.foodSafetyBacklogClearedThrough;
     let fromDateKey = addDateKey(dateKey, -configuration.lateSubmissionDays);
     if (clearedThrough && clearedThrough >= fromDateKey) fromDateKey = addDateKey(clearedThrough, 1);
-    if (configuration.lateSubmissionDays > 0 && fromDateKey < dateKey) {
-      const versions = await loadTemplateVersions(ctx, auth.organizationId, fromDateKey, addDateKey(dateKey, -1), timeZone);
+    const hasBacklog = configuration.lateSubmissionDays > 0 && fromDateKey < dateKey;
+    const versionsFromDateKey = hasBacklog ? fromDateKey : dateKey;
+    const [versions, todayEntries, oldEntries] = await Promise.all([
+      loadTemplateVersions(ctx, auth.organizationId, versionsFromDateKey, dateKey, timeZone),
+      entriesForDate(ctx, auth.organizationId, locationId, dateKey),
+      hasBacklog
+        ? ctx.db
+            .query("foodSafetyEntries")
+            .withIndex("by_organizationId_and_locationId_and_dueAt", (q) =>
+              q
+                .eq("organizationId", auth.organizationId)
+                .eq("locationId", locationId)
+                .gte("dueAt", zonedTimestamp(fromDateKey, 0, timeZone))
+                .lt("dueAt", zonedTimestamp(dateKey, 0, timeZone)),
+            )
+            .take(MAX_BACKLOG_OCCURRENCES + 1)
+        : Promise.resolve([] as Doc<"foodSafetyEntries">[]),
+    ]);
+    const items = await mergedPlan(ctx, auth.organizationId, locationId, dateKey, timeZone, versions, todayEntries);
+    let backlog: typeof items = [];
+    let truncated = false;
+    if (hasBacklog) {
       const occurrences = expandFoodSafetyOccurrences({
         versions: versions.map(versionInput),
         locationId,
@@ -233,12 +263,6 @@ export const listToday = query({
         toDateKey: addDateKey(dateKey, -1),
         timeZone,
       });
-      const startAt = zonedTimestamp(fromDateKey, 0, timeZone);
-      const endAt = zonedTimestamp(dateKey, 0, timeZone);
-      const oldEntries = await ctx.db
-        .query("foodSafetyEntries")
-        .withIndex("by_organizationId_and_locationId_and_dueAt", (q) => q.eq("organizationId", auth.organizationId).eq("locationId", locationId).gte("dueAt", startAt).lt("dueAt", endAt))
-        .take(MAX_BACKLOG_OCCURRENCES + 1);
       if (oldEntries.length > MAX_BACKLOG_OCCURRENCES || occurrences.length > MAX_BACKLOG_OCCURRENCES) {
         truncated = true;
       } else {
@@ -261,14 +285,18 @@ export const listToday = query({
       if (!media.has(item.templateVersionId)) media.set(item.templateVersionId, versionMedia(ctx, item));
       return { ...item, ...(await media.get(item.templateVersionId)!) };
     }));
+    const [itemsWithMedia, backlogWithMedia] = await Promise.all([
+      withMedia(items),
+      withMedia(backlog),
+    ]);
     return {
       locationId,
       locationName: location.name,
       dateKey,
       timeZone,
       lateSubmissionDays: configuration.lateSubmissionDays,
-      items: await withMedia(items),
-      backlog: await withMedia(backlog),
+      items: itemsWithMedia,
+      backlog: backlogWithMedia,
       truncated,
     };
   },
@@ -282,7 +310,7 @@ export const clearBacklog = mutation({
     if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
     requireLocationAccess(auth, args.locationId);
     const location = await requireLocation(ctx, auth.organizationId, args.locationId);
-    const { todayDateKey } = await foodSafetyDateContext(ctx, auth.organizationId, args.locationId, Date.now());
+    const { todayDateKey } = await foodSafetyDateContext(ctx, auth.organizationId, location, Date.now());
     const clearedThrough = addDateKey(todayDateKey, -1);
     await ctx.db.patch("locations", location._id, { foodSafetyBacklogClearedThrough: clearedThrough });
     await recordAudit(ctx, auth, {
@@ -452,7 +480,7 @@ export const submitFoodSafety = mutation({
       }
     }
     const location = await requireLocation(ctx, auth.organizationId, args.locationId);
-    const timeZone = await resolveTimeZone(ctx, auth.organizationId, args.locationId);
+    const timeZone = await resolveTimeZone(ctx, auth.organizationId, location);
     const now = Date.now();
     const today = dateKeyInZone(now, timeZone);
     const daysBack = dateKeyDifference(args.dueDateKey, today);

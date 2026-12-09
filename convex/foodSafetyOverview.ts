@@ -134,15 +134,17 @@ function overviewEntryKey(locationId: Id<"locations">, templateId: string, dueDa
 }
 
 async function resolveOverviewLocations(ctx: QueryCtx, organizationId: string, filter: OverviewFilter) {
-  const locationIds = isSingleLocationFilter(filter)
-    ? [filter.locationId]
-    : isMultiLocationFilter(filter)
-      ? [...new Set(filter.locationIds)].slice(0, MAX_OVERVIEW_LOCATIONS)
-      : (await ctx.db
-          .query("locations")
-          .withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", organizationId))
-          .take(MAX_OVERVIEW_LOCATIONS)).map((location) => location._id);
-  return await Promise.all(locationIds.map((locationId) => requireLocation(ctx, organizationId, locationId)));
+  if (isSingleLocationFilter(filter)) {
+    return [await requireLocation(ctx, organizationId, filter.locationId)];
+  }
+  if (isMultiLocationFilter(filter)) {
+    const locationIds = [...new Set(filter.locationIds)].slice(0, MAX_OVERVIEW_LOCATIONS);
+    return await Promise.all(locationIds.map((locationId) => requireLocation(ctx, organizationId, locationId)));
+  }
+  return await ctx.db
+    .query("locations")
+    .withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", organizationId))
+    .take(MAX_OVERVIEW_LOCATIONS);
 }
 
 function slimOverviewRow(
@@ -213,6 +215,21 @@ async function locationRows(
   const rows: OverviewRow[] = [];
   let truncated = entriesTruncated;
   const versionsById = new Map(versions.map((version) => [version._id, version]));
+  const missingEntryVersionIds = [
+    ...new Set(
+      entries
+        .map((entry) => entry.templateVersionId)
+        .filter((versionId) => !versionsById.has(versionId)),
+    ),
+  ];
+  if (missingEntryVersionIds.length) {
+    const fetchedVersions = await Promise.all(
+      missingEntryVersionIds.map((versionId) => ctx.db.get("foodSafetyTemplateVersions", versionId)),
+    );
+    for (const version of fetchedVersions) {
+      if (version) versionsById.set(version._id, version);
+    }
+  }
   const locationsById = new Map(locations.map((location) => [location._id, location]));
   const entriesByKey = new Map(entries.map((entry) => [overviewEntryKey(entry.locationId, entry.templateId, entry.dueDateKey), entry]));
   const consumedKeys = new Set<string>();
@@ -283,8 +300,6 @@ async function entryRows(
   organizationId: string,
   filter: OverviewFilter,
   locations: Doc<"locations">[],
-  timeZones: Map<Id<"locations">, string>,
-  versions: Doc<"foodSafetyTemplateVersions">[],
   fromDateKey: string,
   toDateKey: string,
   controlType: Doc<"foodSafetyTemplateVersions">["controlType"] | undefined,
@@ -293,30 +308,48 @@ async function entryRows(
   paginationOpts: PaginationOptions,
 ) {
   if (!locations.length) return { page: [], isDone: true, continueCursor: "", truncated: false };
-  const versionsById = new Map(versions.map((version) => [version._id, version]));
   const locationsById = new Map(locations.map((location) => [location._id, location]));
   const allowedLocationIds = new Set(locations.map((location) => location._id));
   const startDate = fromDateKey;
   const endDate = toDateKey;
-  const page = isSingleLocationFilter(filter)
-    ? status === "deviation"
-      ? await ctx.db.query("foodSafetyEntries")
-        .withIndex("by_org_location_hasDeviation_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).eq("locationId", filter.locationId).eq("hasDeviation", true).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
-        .filter((q) => q.and(...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : [])))
-        .paginate(paginationOpts)
-      : await ctx.db.query("foodSafetyEntries")
-        .withIndex("by_org_location_status_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).eq("locationId", filter.locationId).eq("status", status).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
-        .filter((q) => q.and(...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : []), ...(status === "completed" ? [q.eq(q.field("hasDeviation"), false), q.neq(q.field("followUp"), "open")] : [])))
-        .paginate(paginationOpts)
-    : status === "deviation"
-      ? await ctx.db.query("foodSafetyEntries")
-        .withIndex("by_org_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
-        .filter((q) => q.and(locationFilter(q, allowedLocationIds), q.eq(q.field("hasDeviation"), true), ...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : [])))
-        .paginate(paginationOpts)
-      : await ctx.db.query("foodSafetyEntries")
-        .withIndex("by_org_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
-        .filter((q) => q.and(locationFilter(q, allowedLocationIds), q.eq(q.field("status"), status), ...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : []), ...(status === "completed" ? [q.eq(q.field("hasDeviation"), false), q.neq(q.field("followUp"), "open")] : [])))
-        .paginate(paginationOpts);
+  const [timeZones, page] = await Promise.all([
+    resolveLocationTimeZones(ctx, organizationId, locations),
+    isSingleLocationFilter(filter)
+      ? status === "deviation"
+        ? ctx.db.query("foodSafetyEntries")
+          .withIndex("by_org_location_hasDeviation_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).eq("locationId", filter.locationId).eq("hasDeviation", true).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
+          .filter((q) => q.and(...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : [])))
+          .paginate(paginationOpts)
+        : ctx.db.query("foodSafetyEntries")
+          .withIndex("by_org_location_status_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).eq("locationId", filter.locationId).eq("status", status).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
+          .filter((q) => q.and(...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : []), ...(status === "completed" ? [q.eq(q.field("hasDeviation"), false), q.neq(q.field("followUp"), "open")] : [])))
+          .paginate(paginationOpts)
+      : status === "deviation"
+        ? ctx.db.query("foodSafetyEntries")
+          .withIndex("by_org_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
+          .filter((q) => q.and(locationFilter(q, allowedLocationIds), q.eq(q.field("hasDeviation"), true), ...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : [])))
+          .paginate(paginationOpts)
+        : ctx.db.query("foodSafetyEntries")
+          .withIndex("by_org_dueDateKey_dueAt", (q) => q.eq("organizationId", organizationId).gte("dueDateKey", startDate).lte("dueDateKey", endDate))
+          .filter((q) => q.and(locationFilter(q, allowedLocationIds), q.eq(q.field("status"), status), ...(controlType ? [q.eq(q.field("controlType"), controlType)] : []), ...(performedBy ? [q.eq(q.field("performedBy"), performedBy)] : []), ...(status === "completed" ? [q.eq(q.field("hasDeviation"), false), q.neq(q.field("followUp"), "open")] : [])))
+          .paginate(paginationOpts),
+  ]);
+  const versionsById = new Map<Id<"foodSafetyTemplateVersions">, Doc<"foodSafetyTemplateVersions">>();
+  const distinctVersionIds = [
+    ...new Set(
+      page.page
+        .filter((entry) => locationsById.has(entry.locationId) && timeZones.has(entry.locationId))
+        .map((entry) => entry.templateVersionId),
+    ),
+  ];
+  if (distinctVersionIds.length) {
+    const fetchedVersions = await Promise.all(
+      distinctVersionIds.map((versionId) => ctx.db.get("foodSafetyTemplateVersions", versionId)),
+    );
+    for (const version of fetchedVersions) {
+      if (version) versionsById.set(version._id, version);
+    }
+  }
   const rows: OverviewRow[] = [];
   for (const entry of page.page) {
     const location = locationsById.get(entry.locationId);
@@ -349,22 +382,40 @@ export const listFoodSafetyPlan = query({
     const timeZones = await resolveLocationTimeZones(ctx, auth.organizationId, locations);
     const earliestStartInclusive = Math.min(...locations.map((location) => zonedTimestamp(args.fromDateKey, 0, timeZones.get(location._id)!)));
     const latestEndExclusive = Math.max(...locations.map((location) => zonedTimestamp(addDateKey(args.toDateKey, 1), 0, timeZones.get(location._id)!)));
-    const versions = await loadTemplateVersionsUntil(ctx, auth.organizationId, earliestStartInclusive, latestEndExclusive);
-    const performedRole = args.performedBy
-      ? (await getDatabaseAdapter(ctx).findOne<{ role?: string }>({
-          model: "member",
-          where: [
-            { field: "organizationId", value: auth.organizationId },
-            { field: "userId", value: args.performedBy },
-          ],
-        }))?.role
-      : undefined;
     const allowedLocationIds = new Set(locations.map((location) => location._id));
-    const entries = await ctx.db
-      .query("foodSafetyEntries")
-      .withIndex("by_org_dueDateKey_dueAt", (q) => q.eq("organizationId", auth.organizationId).gte("dueDateKey", args.fromDateKey).lte("dueDateKey", args.toDateKey))
-      .filter((q) => locationFilter(q, allowedLocationIds))
-      .take(MAX_OVERVIEW_ROWS + 1);
+    const [versions, performedRole, entries] = await Promise.all([
+      loadTemplateVersionsUntil(ctx, auth.organizationId, earliestStartInclusive, latestEndExclusive),
+      args.performedBy
+        ? getDatabaseAdapter(ctx).findOne<{ role?: string }>({
+            model: "member",
+            where: [
+              { field: "organizationId", value: auth.organizationId },
+              { field: "userId", value: args.performedBy },
+            ],
+          }).then((member) => member?.role)
+        : Promise.resolve(undefined),
+      isSingleLocationFilter(filter)
+        ? ctx.db
+            .query("foodSafetyEntries")
+            .withIndex("by_organizationId_and_locationId_and_dueDateKey", (q) =>
+              q
+                .eq("organizationId", auth.organizationId)
+                .eq("locationId", filter.locationId)
+                .gte("dueDateKey", args.fromDateKey)
+                .lte("dueDateKey", args.toDateKey),
+            )
+            .take(MAX_OVERVIEW_ROWS + 1)
+        : ctx.db
+            .query("foodSafetyEntries")
+            .withIndex("by_org_dueDateKey_dueAt", (q) =>
+              q
+                .eq("organizationId", auth.organizationId)
+                .gte("dueDateKey", args.fromDateKey)
+                .lte("dueDateKey", args.toDateKey),
+            )
+            .filter((q) => locationFilter(q, allowedLocationIds))
+            .take(MAX_OVERVIEW_ROWS + 1),
+    ]);
     const result = await locationRows(ctx, auth.organizationId, locations, args.fromDateKey, args.toDateKey, versions, timeZones, entries, entries.length > MAX_OVERVIEW_ROWS, args.controlType, args.status, args.performedBy, performedRole);
     const rows = result.rows;
     rows.sort((a, b) => a.dueAt - b.dueAt || Number(Boolean(b.entry?.followUp === "open")) - Number(Boolean(a.entry?.followUp === "open")) || a.name.localeCompare(b.name, "da"));
@@ -391,11 +442,7 @@ export const listFoodSafetyEntries = query({
     const filter = resolveLocationFilter(auth, args.locationId);
     const locations = await resolveOverviewLocations(ctx, auth.organizationId, filter);
     if (!locations.length) return { page: [], isDone: true, continueCursor: "", truncated: false };
-    const timeZones = await resolveLocationTimeZones(ctx, auth.organizationId, locations);
-    const earliestStartInclusive = Math.min(...locations.map((location) => zonedTimestamp(args.fromDateKey, 0, timeZones.get(location._id)!)));
-    const latestEndExclusive = Math.max(...locations.map((location) => zonedTimestamp(addDateKey(args.toDateKey, 1), 0, timeZones.get(location._id)!)));
-    const versions = await loadTemplateVersionsUntil(ctx, auth.organizationId, earliestStartInclusive, latestEndExclusive);
-    return await entryRows(ctx, auth.organizationId, filter, locations, timeZones, versions, args.fromDateKey, args.toDateKey, args.controlType, args.status, args.performedBy, args.paginationOpts);
+    return await entryRows(ctx, auth.organizationId, filter, locations, args.fromDateKey, args.toDateKey, args.controlType, args.status, args.performedBy, args.paginationOpts);
   },
 });
 
@@ -405,8 +452,8 @@ export const getOverviewDateContext = query({
   handler: async (ctx, args) => {
     const auth = await requireFoodSafetyViewer(ctx);
     requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, auth.organizationId, args.locationId);
-    return await foodSafetyDateContext(ctx, auth.organizationId, args.locationId, args.now);
+    const location = await requireLocation(ctx, auth.organizationId, args.locationId);
+    return await foodSafetyDateContext(ctx, auth.organizationId, location, args.now);
   },
 });
 
@@ -418,11 +465,20 @@ export const getFoodSafetyRecord = query({
     const entry = await ctx.db.get("foodSafetyEntries", args.entryId);
     if (!entry || entry.organizationId !== auth.organizationId) return null;
     requireLocationAccess(auth, entry.locationId);
-    const version = await ctx.db.get("foodSafetyTemplateVersions", entry.templateVersionId);
+    const [version, timeZone, history] = await Promise.all([
+      ctx.db.get("foodSafetyTemplateVersions", entry.templateVersionId),
+      resolveTimeZone(ctx, auth.organizationId, entry.locationId),
+      revisionBatch(ctx, auth.organizationId, entry._id, 0, entry.revision),
+    ]);
     if (!version || version.organizationId !== auth.organizationId) throw new ConvexError("Kontrolversionen blev ikke fundet");
-    const timeZone = await resolveTimeZone(ctx, auth.organizationId, entry.locationId);
-    const history = await revisionBatch(ctx, auth.organizationId, entry._id, 0, entry.revision);
-    const attachments = await attachmentsForValues(ctx, auth.organizationId, entry._id, [entry.values, ...history.revisions.map((revision) => revision.values)], entry.revision);
+    const [attachments, media] = await Promise.all([
+      attachmentsForValues(ctx, auth.organizationId, entry._id, [entry.values, ...history.revisions.map((revision) => revision.values)], entry.revision),
+      versionMedia(ctx, {
+        imageStorageId: version.imageStorageId ?? null,
+        videoStorageId: version.videoStorageId ?? null,
+        toolProductIds: version.toolProductIds ?? [],
+      }),
+    ]);
     return {
       entry: {
         ...entrySummary(entry),
@@ -442,11 +498,7 @@ export const getFoodSafetyRecord = query({
       productTemperaturesEnabled: allowsProductTemperatures(version),
       description: version.description,
       instructions: version.instructions ?? "",
-      ...(await versionMedia(ctx, {
-        imageStorageId: version.imageStorageId ?? null,
-        videoStorageId: version.videoStorageId ?? null,
-        toolProductIds: version.toolProductIds ?? [],
-      })),
+      ...media,
       attachments,
       revisions: history.revisions.map(detailRevisionDto),
       historyNextRevision: history.nextRevision,

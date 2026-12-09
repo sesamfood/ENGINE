@@ -145,7 +145,7 @@ export const get = query({
         q.eq("organizationId", organizationId),
       )
       .take(MAX_SUPPLIERS);
-    const suppliers = (
+    const supplierEntries = (
       await Promise.all(
         rows
           .filter(
@@ -158,26 +158,37 @@ export const get = query({
             const location = await ctx.db.get("locations", row.locationId);
             return location?.organizationId === organizationId
               ? {
-                  locationId: row.locationId,
-                  locationName: location.name,
-                  orderWindowWeekdays: row.orderWindowWeekdays ?? [],
-                  deliveryLocationOrder: row.deliveryLocationOrder ?? [],
+                  location,
+                  supplier: {
+                    locationId: row.locationId,
+                    locationName: location.name,
+                    orderWindowWeekdays: row.orderWindowWeekdays ?? [],
+                    deliveryLocationOrder: row.deliveryLocationOrder ?? [],
+                  },
                 }
               : null;
           }),
       )
     )
       .filter((row) => row !== null)
-      .sort((a, b) => a.locationName.localeCompare(b.locationName, "da"));
-    const supplier =
-      suppliers.find((row) => row.locationId === args.locationId) ??
-      suppliers[0];
-    if (!supplier) return { suppliers, plan: null };
+      .sort((a, b) =>
+        a.supplier.locationName.localeCompare(b.supplier.locationName, "da"),
+      );
+    const suppliers = supplierEntries.map((entry) => entry.supplier);
+    const locationsById = new Map<Id<"locations">, Doc<"locations">>(
+      supplierEntries.map((entry) => [entry.location._id, entry.location]),
+    );
+    const selectedEntry =
+      supplierEntries.find(
+        (entry) => entry.supplier.locationId === args.locationId,
+      ) ?? supplierEntries[0];
+    if (!selectedEntry) return { suppliers, plan: null };
+    const { supplier, location: supplierLocation } = selectedEntry;
 
     const timeZone = await resolveTimeZone(
       ctx,
       organizationId,
-      supplier.locationId,
+      supplierLocation,
     );
     const today = dateKey(args.now ?? Date.now(), timeZone);
     let date = args.date ?? nextPlanDate(today, supplier.orderWindowWeekdays);
@@ -186,58 +197,70 @@ export const get = query({
     } catch {
       date = nextPlanDate(today, supplier.orderWindowWeekdays);
     }
-    const { orders, items, unavailableLineCount } = await loadPlan(
-      ctx,
-      organizationId,
-      supplier.locationId,
-      date,
-    );
-    const checks = await ctx.db
-      .query("prepPlanChecks")
-      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", supplier.locationId)
-          .eq("planDate", date),
-      )
-      .take(MAX_CHECKS);
+    const [{ orders, items, unavailableLineCount }, checks, packings] =
+      await Promise.all([
+        loadPlan(ctx, organizationId, supplier.locationId, date),
+        ctx.db
+          .query("prepPlanChecks")
+          .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("locationId", supplier.locationId)
+              .eq("planDate", date),
+          )
+          .take(MAX_CHECKS),
+        ctx.db
+          .query("prepPlanPackings")
+          .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("locationId", supplier.locationId)
+              .eq("planDate", date),
+          )
+          .take(MAX_CHECKS),
+      ]);
     const checked = new Map(
       checks.map((row) => [`${row.productId}:${row.unitId}`, row]),
     );
-    const packings = await ctx.db
-      .query("prepPlanPackings")
-      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", supplier.locationId)
-          .eq("planDate", date),
-      )
-      .take(MAX_CHECKS);
     const packed = new Map(
       packings.map((row) => [
         `${row.deliveryLocationId}:${row.productId}:${row.unitId}`,
         row,
       ]),
     );
+    const missingOrderLocationIds = [
+      ...new Set(
+        orders
+          .map((order) => order.locationId)
+          .filter((locationId) => !locationsById.has(locationId)),
+      ),
+    ];
+    if (missingOrderLocationIds.length) {
+      const fetchedLocations = await Promise.all(
+        missingOrderLocationIds.map((locationId) =>
+          ctx.db.get("locations", locationId),
+        ),
+      );
+      for (const location of fetchedLocations) {
+        if (location) locationsById.set(location._id, location);
+      }
+    }
     return {
       suppliers,
       plan: {
         locationId: supplier.locationId,
         date,
         today,
-        orders: await Promise.all(
-          orders.map(async (order) => ({
-            id: order._id,
-            locationId: order.locationId,
-            locationName:
-              (await ctx.db.get("locations", order.locationId))?.name ??
-              order.locationName,
-            createdByName: order.createdByName,
-            createdAt: order.createdAt,
-            transferred: order.fulfillmentStatus === "transferred",
-            ...(order.comment ? { comment: order.comment } : {}),
-          })),
-        ),
+        orders: orders.map((order) => ({
+          id: order._id,
+          locationId: order.locationId,
+          locationName:
+            locationsById.get(order.locationId)?.name ?? order.locationName,
+          createdByName: order.createdByName,
+          createdAt: order.createdAt,
+          transferred: order.fulfillmentStatus === "transferred",
+          ...(order.comment ? { comment: order.comment } : {}),
+        })),
         items: items.map((item) => {
           const check = checked.get(`${item.productId}:${item.unitId}`);
           return {
@@ -270,13 +293,13 @@ export const get = query({
   },
 });
 
-async function loadPlan(
+async function loadPlanOrders(
   ctx: QueryCtx,
   organizationId: string,
   locationId: Id<"locations">,
   date: string,
 ) {
-  const orders = (
+  return (
     await ctx.db
       .query("orders")
       .withIndex("by_org_fulfillingLocation_planDate", (q) =>
@@ -290,6 +313,226 @@ async function loadPlan(
     .filter((order) => order.fulfillmentStatus !== "cancelled")
     .sort((a, b) => a.createdAt - b.createdAt)
     .slice(0, MAX_ORDERS);
+}
+
+async function fetchOrderLines(
+  ctx: QueryCtx,
+  organizationId: string,
+  orders: Doc<"orders">[],
+) {
+  return Promise.all(
+    orders.map((order) =>
+      ctx.db
+        .query("orderLines")
+        .withIndex("by_organizationId_and_orderId", (q) =>
+          q.eq("organizationId", organizationId).eq("orderId", order._id),
+        )
+        .take(MAX_ORDER_LINES),
+    ),
+  );
+}
+
+// Lightweight target-only loader for setChecked and setPacked: validates one
+// (productId, unitId) without touching unrelated products, displayUnits, or recipes.
+async function loadPlanTargetItem(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  date: string,
+  product: Doc<"products"> | null,
+  targetUnitId: Id<"units">,
+  deliveryLocationId?: Id<"locations">,
+) {
+  if (!product || product.organizationId !== organizationId) {
+    return { total: null, storeQuantity: null };
+  }
+  const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
+  if (!orders.length) {
+    return { total: null, storeQuantity: null };
+  }
+  const linesByOrder = await fetchOrderLines(ctx, organizationId, orders);
+  const nonDefaultUnitIds = new Set<Id<"units">>();
+  for (const lines of linesByOrder) {
+    for (const line of lines) {
+      if (
+        line.productId === product._id &&
+        line.unitId &&
+        line.unitId !== product.defaultUnitId
+      ) {
+        nonDefaultUnitIds.add(line.unitId);
+      }
+    }
+  }
+  const factors = new Map<Id<"units">, number | null>();
+  if (nonDefaultUnitIds.size) {
+    const unitIds = [...nonDefaultUnitIds];
+    const rows = await Promise.all(
+      unitIds.map((unitId) =>
+        ctx.db
+          .query("productUnits")
+          .withIndex("by_organizationId_and_productId_and_unitId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("productId", product._id)
+              .eq("unitId", unitId),
+          )
+          .unique(),
+      ),
+    );
+    unitIds.forEach((unitId, index) => {
+      factors.set(unitId, rows[index]?.factorToDefault ?? null);
+    });
+  }
+  let matched = false;
+  let total = 0;
+  let storeMatched = false;
+  let storeTotal = 0;
+  for (let i = 0; i < orders.length; i += 1) {
+    const order = orders[i];
+    for (const line of linesByOrder[i]) {
+      if (line.productId !== product._id || !line.unitId) continue;
+      const factor =
+        line.unitId === product.defaultUnitId
+          ? 1
+          : (factors.get(line.unitId) ?? null);
+      const unitId = factor === null ? line.unitId : product.defaultUnitId;
+      if (unitId !== targetUnitId) continue;
+      const quantity = factor === null ? line.quantity : line.quantity * factor;
+      matched = true;
+      total += quantity;
+      if (deliveryLocationId && order.locationId === deliveryLocationId) {
+        storeMatched = true;
+        storeTotal += quantity;
+      }
+    }
+  }
+  return {
+    total: matched ? normalizeStock(total) : null,
+    storeQuantity: storeMatched ? normalizeStock(storeTotal) : null,
+  };
+}
+
+// Lightweight plan loader for createTransfers: computes per-store totals without
+// loading displayUnits, recipes, or scaledIngredients, and preserves fetched orderLines.
+async function loadPlanTotals(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  date: string,
+) {
+  const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
+  const linesByOrder = await fetchOrderLines(ctx, organizationId, orders);
+  const orderLinesByOrderId = new Map<Id<"orders">, Doc<"orderLines">[]>();
+  const productIds = new Set<Id<"products">>();
+  for (let i = 0; i < orders.length; i += 1) {
+    orderLinesByOrderId.set(orders[i]._id, linesByOrder[i]);
+    for (const line of linesByOrder[i]) {
+      if (line.productId) productIds.add(line.productId);
+    }
+  }
+  const products = new Map<Id<"products">, Doc<"products"> | null>();
+  if (productIds.size) {
+    const ids = [...productIds];
+    const fetched = await Promise.all(
+      ids.map((id) => ctx.db.get("products", id)),
+    );
+    ids.forEach((id, index) => {
+      const product = fetched[index];
+      products.set(
+        id,
+        product?.organizationId === organizationId ? product : null,
+      );
+    });
+  }
+  const factorPairs = new Map<
+    string,
+    { productId: Id<"products">; unitId: Id<"units"> }
+  >();
+  for (const lines of linesByOrder) {
+    for (const line of lines) {
+      if (!line.productId || !line.unitId) continue;
+      const product = products.get(line.productId);
+      if (!product || line.unitId === product.defaultUnitId) continue;
+      const key = `${product._id}:${line.unitId}`;
+      if (!factorPairs.has(key)) {
+        factorPairs.set(key, { productId: product._id, unitId: line.unitId });
+      }
+    }
+  }
+  const factors = new Map<string, number | null>();
+  if (factorPairs.size) {
+    const entries = [...factorPairs.entries()];
+    const rows = await Promise.all(
+      entries.map(([, { productId, unitId }]) =>
+        ctx.db
+          .query("productUnits")
+          .withIndex("by_organizationId_and_productId_and_unitId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("productId", productId)
+              .eq("unitId", unitId),
+          )
+          .unique(),
+      ),
+    );
+    entries.forEach(([key], index) => {
+      factors.set(key, rows[index]?.factorToDefault ?? null);
+    });
+  }
+  const items = new Map<
+    string,
+    {
+      productId: Id<"products">;
+      unitId: Id<"units">;
+      stores: Map<Id<"locations">, number>;
+    }
+  >();
+  for (let i = 0; i < orders.length; i += 1) {
+    const order = orders[i];
+    for (const line of linesByOrder[i]) {
+      const product = line.productId
+        ? (products.get(line.productId) ?? null)
+        : null;
+      if (!product || !line.unitId) continue;
+      const factor =
+        line.unitId === product.defaultUnitId
+          ? 1
+          : (factors.get(`${product._id}:${line.unitId}`) ?? null);
+      const unitId = factor === null ? line.unitId : product.defaultUnitId;
+      const quantity = factor === null ? line.quantity : line.quantity * factor;
+      const key = `${product._id}:${unitId}`;
+      let item = items.get(key);
+      if (!item) {
+        item = { productId: product._id, unitId, stores: new Map() };
+        items.set(key, item);
+      }
+      item.stores.set(
+        order.locationId,
+        (item.stores.get(order.locationId) ?? 0) + quantity,
+      );
+    }
+  }
+  return {
+    orders,
+    orderLinesByOrderId,
+    items: [...items.values()].map((item) => ({
+      productId: item.productId,
+      unitId: item.unitId,
+      stores: [...item.stores].map(([storeLocationId, quantity]) => ({
+        locationId: storeLocationId,
+        quantity: normalizeStock(quantity),
+      })),
+    })),
+  };
+}
+
+async function loadPlan(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  date: string,
+) {
+  const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
   return { orders, ...(await buildItems(ctx, organizationId, orders)) };
 }
 
@@ -309,6 +552,21 @@ async function buildItems(
     }
     return products.get(id) ?? null;
   };
+  const prefetchProducts = async (ids: Iterable<Id<"products">>) => {
+    const missing = [...new Set(ids)].filter((id) => !products.has(id));
+    if (!missing.length) return;
+    const fetched = await Promise.all(
+      missing.map((id) => ctx.db.get("products", id)),
+    );
+    missing.forEach((id, index) => {
+      const product = fetched[index];
+      products.set(
+        id,
+        product?.organizationId === organizationId ? product : null,
+      );
+    });
+  };
+
   const factors = new Map<string, number | null>();
   const factorToDefault = async (
     product: Doc<"products">,
@@ -330,6 +588,39 @@ async function buildItems(
     }
     return factors.get(key) ?? null;
   };
+  const prefetchFactors = async (
+    pairs: Iterable<{ productId: Id<"products">; unitId: Id<"units"> }>,
+  ) => {
+    const missing = new Map<
+      string,
+      { productId: Id<"products">; unitId: Id<"units"> }
+    >();
+    for (const pair of pairs) {
+      const key = `${pair.productId}:${pair.unitId}`;
+      if (!factors.has(key) && !missing.has(key)) {
+        missing.set(key, pair);
+      }
+    }
+    if (!missing.size) return;
+    const entries = [...missing.entries()];
+    const rows = await Promise.all(
+      entries.map(([, { productId, unitId }]) =>
+        ctx.db
+          .query("productUnits")
+          .withIndex("by_organizationId_and_productId_and_unitId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("productId", productId)
+              .eq("unitId", unitId),
+          )
+          .unique(),
+      ),
+    );
+    entries.forEach(([key], index) => {
+      factors.set(key, rows[index]?.factorToDefault ?? null);
+    });
+  };
+
   const unitDocs = new Map<Id<"units">, Doc<"units"> | null>();
   const getUnit = async (id: Id<"units">) => {
     if (!unitDocs.has(id)) {
@@ -338,18 +629,35 @@ async function buildItems(
     }
     return unitDocs.get(id) ?? null;
   };
+  const prefetchUnits = async (ids: Iterable<Id<"units">>) => {
+    const missing = [...new Set(ids)].filter((id) => !unitDocs.has(id));
+    if (!missing.length) return;
+    const fetched = await Promise.all(
+      missing.map((id) => ctx.db.get("units", id)),
+    );
+    missing.forEach((id, index) => {
+      const unit = fetched[index];
+      unitDocs.set(id, unit?.organizationId === organizationId ? unit : null);
+    });
+  };
   const unitName = async (id: Id<"units">, fallback: string) =>
     (await getUnit(id))?.name ?? fallback;
+
+  const productUnitsByProduct = new Map<Id<"products">, Doc<"productUnits">[]>();
   // Units the total can be shown in, only for totals summed in the default unit.
   const displayUnits = async (item: Item) => {
     const { product } = item;
     if (item.unitId !== product.defaultUnitId) return [];
-    const rows = await ctx.db
-      .query("productUnits")
-      .withIndex("by_organizationId_and_productId", (q) =>
-        q.eq("organizationId", organizationId).eq("productId", product._id),
-      )
-      .take(MAX_PRODUCT_UNITS);
+    let rows = productUnitsByProduct.get(product._id);
+    if (!rows) {
+      rows = await ctx.db
+        .query("productUnits")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", product._id),
+        )
+        .take(MAX_PRODUCT_UNITS);
+      productUnitsByProduct.set(product._id, rows);
+    }
     const units = [];
     for (const row of [
       { unitId: product.defaultUnitId, factorToDefault: 1 },
@@ -374,17 +682,46 @@ async function buildItems(
     total: number;
     stores: Map<Id<"locations">, { locationName: string; quantity: number }>;
   };
+
+  // 1. Batch all orderLines across orders.
+  const linesByOrder = await fetchOrderLines(ctx, organizationId, orders);
+  // 2. Batch all unique products referenced by orderLines.
+  await prefetchProducts(
+    linesByOrder.flatMap((lines) =>
+      lines.flatMap((line) => (line.productId ? [line.productId] : [])),
+    ),
+  );
+  // 3. Batch non-default productUnits factors and item unit docs in parallel.
+  const lineFactorPairs: Array<{
+    productId: Id<"products">;
+    unitId: Id<"units">;
+  }> = [];
+  const lineUnitIds = new Set<Id<"units">>();
+  for (const lines of linesByOrder) {
+    for (const line of lines) {
+      if (!line.productId || !line.unitId) continue;
+      const product = products.get(line.productId);
+      if (!product) continue;
+      lineUnitIds.add(product.defaultUnitId);
+      if (line.unitId !== product.defaultUnitId) {
+        lineFactorPairs.push({ productId: product._id, unitId: line.unitId });
+        lineUnitIds.add(line.unitId);
+      }
+    }
+  }
+  await Promise.all([
+    prefetchFactors(lineFactorPairs),
+    prefetchUnits(lineUnitIds),
+  ]);
+
   const items = new Map<string, Item>();
   let unavailableLineCount = 0;
-  for (const order of orders) {
-    const lines = await ctx.db
-      .query("orderLines")
-      .withIndex("by_organizationId_and_orderId", (q) =>
-        q.eq("organizationId", organizationId).eq("orderId", order._id),
-      )
-      .take(MAX_ORDER_LINES);
-    for (const line of lines) {
-      const product = line.productId ? await getProduct(line.productId) : null;
+  for (let i = 0; i < orders.length; i += 1) {
+    const order = orders[i];
+    for (const line of linesByOrder[i]) {
+      const product = line.productId
+        ? (products.get(line.productId) ?? null)
+        : null;
       // Archived Produkter stay in the plan; deleted ones can't be made.
       if (!product || !line.unitId) {
         unavailableLineCount += 1;
@@ -416,6 +753,7 @@ async function buildItems(
     }
   }
 
+  // 4. Multi-source recipe BFS batched per depth level across all planned products.
   const recipes = new Map<Id<"products">, Doc<"productIngredients">[]>();
   const getRecipe = async (productId: Id<"products">) => {
     let rows = recipes.get(productId);
@@ -432,6 +770,27 @@ async function buildItems(
     }
     return rows;
   };
+
+  let globalFrontier = [
+    ...new Set([...items.values()].map((item) => item.product._id)),
+  ];
+  for (
+    let depth = 0;
+    depth < MAX_RECIPE_DEPTH && globalFrontier.length;
+    depth += 1
+  ) {
+    await Promise.all(globalFrontier.map(getRecipe));
+    const nextFrontier = new Set<Id<"products">>();
+    for (const productId of globalFrontier) {
+      for (const row of recipes.get(productId) ?? []) {
+        if (!recipes.has(row.ingredientProductId)) {
+          nextFrontier.add(row.ingredientProductId);
+        }
+      }
+    }
+    globalFrontier = [...nextFrontier];
+  }
+
   // Every product used, directly or through a component, in each planned product.
   const components = new Map<Id<"products">, Set<Id<"products">>>();
   for (const item of items.values()) {
@@ -441,7 +800,7 @@ async function buildItems(
     for (let depth = 0; depth < MAX_RECIPE_DEPTH && frontier.length; depth += 1) {
       const next: Id<"products">[] = [];
       for (const productId of frontier) {
-        for (const row of await getRecipe(productId)) {
+        for (const row of recipes.get(productId) ?? []) {
           if (seen.has(row.ingredientProductId)) continue;
           seen.add(row.ingredientProductId);
           next.push(row.ingredientProductId);
@@ -456,33 +815,110 @@ async function buildItems(
     Boolean(components.get(other.product._id)?.has(item.product._id)),
   );
 
-  const result = [];
-  for (const item of ordered) {
-    const { product } = item;
-    const units = await displayUnits(item);
-    result.push({
-      productId: product._id,
-      productName: product.name,
-      unitId: item.unitId,
-      unitName: item.unitName,
-      units,
-      displayUnitId:
-        units.find((unit) => unit.unitId === product.prepDisplayUnitId)
-          ?.unitId ?? null,
-      total: normalizeStock(item.total),
-      stores: [...item.stores]
-        .map(([locationId, store]) => ({
-          locationId,
-          locationName: store.locationName,
-          quantity: normalizeStock(store.quantity),
-        }))
-        .sort((a, b) => a.locationName.localeCompare(b.locationName, "da")),
-      leadTimeHours: product.prepLeadTimeHours ?? null,
-      maxTemperatureCelsius: product.maxTemperatureCelsius ?? null,
-      method: product.prepMethod ?? null,
-      ingredients: await scaledIngredients(item),
-    });
+  // 5. Prefetch displayUnits, recipe ingredient products, and recipe units in parallel.
+  const displayUnitProductIds = [
+    ...new Set(
+      ordered
+        .filter((item) => item.unitId === item.product.defaultUnitId)
+        .map((item) => item.product._id),
+    ),
+  ];
+  const recipeIngredientProductIds = new Set<Id<"products">>();
+  const recipeUnitIds = new Set<Id<"units">>();
+  for (const rows of recipes.values()) {
+    for (const row of rows) {
+      recipeIngredientProductIds.add(row.ingredientProductId);
+      recipeUnitIds.add(row.unitId);
+    }
   }
+  await Promise.all([
+    Promise.all(
+      displayUnitProductIds.map(async (productId) => {
+        const rows = await ctx.db
+          .query("productUnits")
+          .withIndex("by_organizationId_and_productId", (q) =>
+            q.eq("organizationId", organizationId).eq("productId", productId),
+          )
+          .take(MAX_PRODUCT_UNITS);
+        productUnitsByProduct.set(productId, rows);
+        for (const row of rows) {
+          factors.set(`${productId}:${row.unitId}`, row.factorToDefault);
+        }
+      }),
+    ),
+    prefetchProducts(recipeIngredientProductIds),
+    prefetchUnits(recipeUnitIds),
+  ]);
+
+  // 6. Prefetch displayUnit unit docs and recipe yield / ingredient conversion factors.
+  const extraUnitIds = new Set<Id<"units">>();
+  for (const rows of productUnitsByProduct.values()) {
+    for (const row of rows) {
+      extraUnitIds.add(row.unitId);
+    }
+  }
+  const extraFactorPairs: Array<{
+    productId: Id<"products">;
+    unitId: Id<"units">;
+  }> = [];
+  for (const product of products.values()) {
+    if (
+      product?.recipeYield &&
+      product.recipeYield.unitId !== product.defaultUnitId
+    ) {
+      extraFactorPairs.push({
+        productId: product._id,
+        unitId: product.recipeYield.unitId,
+      });
+    }
+  }
+  for (const rows of recipes.values()) {
+    for (const row of rows) {
+      const ingredient = products.get(row.ingredientProductId);
+      if (ingredient && row.unitId !== ingredient.defaultUnitId) {
+        extraFactorPairs.push({
+          productId: ingredient._id,
+          unitId: row.unitId,
+        });
+      }
+    }
+  }
+  await Promise.all([
+    prefetchUnits(extraUnitIds),
+    prefetchFactors(extraFactorPairs),
+  ]);
+
+  const result = await Promise.all(
+    ordered.map(async (item) => {
+      const { product } = item;
+      const [units, ingredients] = await Promise.all([
+        displayUnits(item),
+        scaledIngredients(item),
+      ]);
+      return {
+        productId: product._id,
+        productName: product.name,
+        unitId: item.unitId,
+        unitName: item.unitName,
+        units,
+        displayUnitId:
+          units.find((unit) => unit.unitId === product.prepDisplayUnitId)
+            ?.unitId ?? null,
+        total: normalizeStock(item.total),
+        stores: [...item.stores]
+          .map(([locationId, store]) => ({
+            locationId,
+            locationName: store.locationName,
+            quantity: normalizeStock(store.quantity),
+          }))
+          .sort((a, b) => a.locationName.localeCompare(b.locationName, "da")),
+        leadTimeHours: product.prepLeadTimeHours ?? null,
+        maxTemperatureCelsius: product.maxTemperatureCelsius ?? null,
+        method: product.prepMethod ?? null,
+        ingredients,
+      };
+    }),
+  );
   return { items: result, unavailableLineCount };
 
   async function scaledIngredients(item: Item) {
@@ -588,8 +1024,11 @@ export const setChecked = mutation({
       throw new ConvexError("Datoen er ugyldig");
     }
     const { organizationId } = auth;
-    const location = await ctx.db.get("locations", args.locationId);
-    const product = await ctx.db.get("products", args.productId);
+    const [location, product, supplier] = await Promise.all([
+      ctx.db.get("locations", args.locationId),
+      ctx.db.get("products", args.productId),
+      getInternalSupplier(ctx, organizationId, args.locationId),
+    ]);
     if (
       location?.organizationId !== organizationId ||
       product?.organizationId !== organizationId
@@ -597,39 +1036,37 @@ export const setChecked = mutation({
       throw new ConvexError("Prepplanen blev ikke fundet. Opdatér siden.");
     }
     // Reject a toggle made from a stale screen, so it can't replace a newer check.
-    const supplier = await getInternalSupplier(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
     if (supplier?.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
-    const { items } = await loadPlan(
-      ctx,
-      organizationId,
-      args.locationId,
-      args.date,
-    );
-    const item = items.find(
-      (row) => row.productId === args.productId && row.unitId === args.unitId,
-    );
-    if (item?.total !== args.total) {
+    const [target, rows] = await Promise.all([
+      loadPlanTargetItem(
+        ctx,
+        organizationId,
+        args.locationId,
+        args.date,
+        product,
+        args.unitId,
+      ),
+      ctx.db
+        .query("prepPlanChecks")
+        .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", args.locationId)
+            .eq("planDate", args.date),
+        )
+        .take(MAX_CHECKS),
+    ]);
+    if (target.total !== args.total) {
       throw new ConvexError("Prepplanen er ændret. Tjek mængden igen.");
     }
-    const rows = await ctx.db
-      .query("prepPlanChecks")
-      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId)
-          .eq("planDate", args.date),
-      )
-      .take(MAX_CHECKS);
     const existing = rows.filter(
       (row) => row.productId === args.productId && row.unitId === args.unitId,
     );
-    for (const row of existing) await ctx.db.delete("prepPlanChecks", row._id);
+    await Promise.all(
+      existing.map((row) => ctx.db.delete("prepPlanChecks", row._id)),
+    );
     if (!args.checked) return null;
     await ctx.db.insert("prepPlanChecks", {
       organizationId,
@@ -706,8 +1143,10 @@ export const setDeliveryOrder = mutation({
     if (ids.length > MAX_SUPPLIERS) {
       throw new ConvexError("Der er for mange lokationer");
     }
-    for (const id of ids) {
-      const location = await ctx.db.get("locations", id);
+    const locations = await Promise.all(
+      ids.map((id) => ctx.db.get("locations", id)),
+    );
+    for (const location of locations) {
       if (location?.organizationId !== organizationId) {
         throw new ConvexError("Lokationen blev ikke fundet");
       }
@@ -750,53 +1189,53 @@ export const setPacked = mutation({
       );
     }
     const { organizationId } = auth;
-    const supplier = await getInternalSupplier(
-      ctx,
-      organizationId,
-      args.locationId,
-    );
+    const [supplier, product] = await Promise.all([
+      getInternalSupplier(ctx, organizationId, args.locationId),
+      ctx.db.get("products", args.productId),
+    ]);
     if (!supplier || supplier.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
     // Reject a change made from a stale screen.
-    const { items } = await loadPlan(
-      ctx,
-      organizationId,
-      args.locationId,
-      args.date,
-    );
-    const store = items
-      .find(
-        (row) => row.productId === args.productId && row.unitId === args.unitId,
-      )
-      ?.stores.find((row) => row.locationId === args.deliveryLocationId);
-    if (store?.quantity !== args.quantity) {
+    const [target, rows] = await Promise.all([
+      loadPlanTargetItem(
+        ctx,
+        organizationId,
+        args.locationId,
+        args.date,
+        product,
+        args.unitId,
+        args.deliveryLocationId,
+      ),
+      ctx.db
+        .query("prepPlanPackings")
+        .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", args.locationId)
+            .eq("planDate", args.date),
+        )
+        .take(MAX_CHECKS),
+    ]);
+    if (target.storeQuantity !== args.quantity) {
       throw new ConvexError("Prepplanen er ændret. Tjek mængden igen.");
     }
-    if (args.packed && temperature === undefined) {
-      const product = await ctx.db.get("products", args.productId);
-      if (product?.maxTemperatureCelsius !== undefined) {
-        throw new ConvexError(`Indtast temperaturen for ${product.name}`);
-      }
+    if (
+      args.packed &&
+      temperature === undefined &&
+      product?.maxTemperatureCelsius !== undefined
+    ) {
+      throw new ConvexError(`Indtast temperaturen for ${product.name}`);
     }
-    const rows = await ctx.db
-      .query("prepPlanPackings")
-      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId)
-          .eq("planDate", args.date),
-      )
-      .take(MAX_CHECKS);
-    for (const row of rows) {
-      if (
+    const existing = rows.filter(
+      (row) =>
         row.deliveryLocationId === args.deliveryLocationId &&
         row.productId === args.productId &&
-        row.unitId === args.unitId
-      ) {
-        await ctx.db.delete("prepPlanPackings", row._id);
-      }
-    }
+        row.unitId === args.unitId,
+    );
+    await Promise.all(
+      existing.map((row) => ctx.db.delete("prepPlanPackings", row._id)),
+    );
     if (!args.packed) return null;
     await ctx.db.insert("prepPlanPackings", {
       organizationId,
@@ -844,21 +1283,18 @@ export const createTransfers = mutation({
     if (!supplier || supplier.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
-    const { orders, items } = await loadPlan(
-      ctx,
-      organizationId,
-      args.locationId,
-      args.date,
-    );
-    const packings = await ctx.db
-      .query("prepPlanPackings")
-      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("locationId", args.locationId)
-          .eq("planDate", args.date),
-      )
-      .take(MAX_CHECKS);
+    const [{ orders, items, orderLinesByOrderId }, packings] = await Promise.all([
+      loadPlanTotals(ctx, organizationId, args.locationId, args.date),
+      ctx.db
+        .query("prepPlanPackings")
+        .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("locationId", args.locationId)
+            .eq("planDate", args.date),
+        )
+        .take(MAX_CHECKS),
+    ]);
     const packed = new Map(
       packings.map((row) => [
         `${row.deliveryLocationId}:${row.productId}:${row.unitId}`,
@@ -895,12 +1331,7 @@ export const createTransfers = mutation({
     let created = 0;
     for (const order of orders) {
       if (order.fulfillmentStatus !== "open") continue;
-      const lines = await ctx.db
-        .query("orderLines")
-        .withIndex("by_organizationId_and_orderId", (q) =>
-          q.eq("organizationId", organizationId).eq("orderId", order._id),
-        )
-        .take(MAX_ORDER_LINES);
+      const lines = orderLinesByOrderId.get(order._id) ?? [];
       const resolved = await Promise.all(
         lines.flatMap(({ productId, unitId, ...line }) =>
           productId && unitId

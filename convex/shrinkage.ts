@@ -67,22 +67,42 @@ export const getOverview = query({
     type LoadedProduct = { name: string; unitName: string | null; categoryName: string; unitId: Id<"units"> } | null;
     const products = new Map<Id<"products">, Promise<LoadedProduct>>();
     const categories = new Map<Id<"categories">, Promise<string>>();
+    const units = new Map<Id<"units">, Promise<string | null>>();
     const factors = new Map<string, Promise<number | null>>();
+    const loadCategory = (id: Id<"categories">) => {
+      if (!categories.has(id)) {
+        categories.set(
+          id,
+          ctx.db.get("categories", id).then((category) =>
+            category?.organizationId === auth.organizationId ? category.name : "",
+          ),
+        );
+      }
+      return categories.get(id)!;
+    };
+    const loadUnit = (id: Id<"units">) => {
+      if (!units.has(id)) {
+        units.set(
+          id,
+          ctx.db.get("units", id).then((unit) =>
+            unit?.organizationId === auth.organizationId ? unit.name : null,
+          ),
+        );
+      }
+      return units.get(id)!;
+    };
     const loadProduct = (id: Id<"products">) => {
       if (!products.has(id))
         products.set(id, (async () => {
           const product = await ctx.db.get("products", id);
           if (product?.organizationId !== auth.organizationId) return null;
-          if (!categories.has(product.categoryId))
-            categories.set(product.categoryId, ctx.db.get("categories", product.categoryId).then((category) =>
-              category?.organizationId === auth.organizationId ? category.name : ""));
-          const [unit, categoryName] = await Promise.all([
-            ctx.db.get("units", product.defaultUnitId),
-            categories.get(product.categoryId)!,
+          const [unitName, categoryName] = await Promise.all([
+            loadUnit(product.defaultUnitId),
+            loadCategory(product.categoryId),
           ]);
           return {
             name: product.name,
-            unitName: unit?.organizationId === auth.organizationId ? unit.name : null,
+            unitName,
             categoryName,
             unitId: product.defaultUnitId,
           };
@@ -121,79 +141,146 @@ export const getOverview = query({
     };
     const included: Included[] = [];
     let rowCount = 0;
-    for (const count of counts.slice(0, MAX_COUNTS)) {
-      if (count.status !== "submitted" || count.submittedAt === undefined) continue;
-      const balances = (await ctx.db
-        .query("stockMovements")
-        .withIndex("by_organizationId_and_sourceId", (q) =>
-          q.eq("organizationId", auth.organizationId).eq("sourceId", count._id),
-        )
-        .take(MAX_ROWS - rowCount + 1))
-        .filter((row) => row.kind === "count" && row.locationId === args.locationId);
-      const logged = balances.filter((row) => row.previousCountAt !== undefined);
-      const loggedIds = new Set(logged.map((row) => row.productId));
-      const frozen = logged.length === balances.length && balances.length > 0
-        ? []
-        : (await ctx.db
-          .query("countReconciliationItems")
-          .withIndex("by_organizationId_and_countId", (q) =>
-            q.eq("organizationId", auth.organizationId).eq("countId", count._id),
-          )
-          .take(MAX_ROWS - rowCount + 1))
-          .filter((item) => !loggedIds.has(item.productId));
-      // A location's first Count has nothing to compare against.
-      if (logged.length + frozen.length === 0) continue;
-      if (balances.length > MAX_ROWS - rowCount || rowCount + logged.length + frozen.length > MAX_ROWS) {
-        truncated = true;
-        break;
+    const submittedCounts = counts
+      .slice(0, MAX_COUNTS)
+      .filter((count): count is Doc<"counts"> & { submittedAt: number } =>
+        count.status === "submitted" && count.submittedAt !== undefined,
+      );
+    const COUNT_BATCH_SIZE = 5;
+    for (let offset = 0; offset < submittedCounts.length; offset += COUNT_BATCH_SIZE) {
+      const batch = submittedCounts.slice(offset, offset + COUNT_BATCH_SIZE);
+      const remainingLimit = MAX_ROWS - rowCount + 1;
+      const batchBalances = await Promise.all(
+        batch.map((count) =>
+          ctx.db
+            .query("stockMovements")
+            .withIndex("by_organizationId_and_sourceId", (q) =>
+              q.eq("organizationId", auth.organizationId).eq("sourceId", count._id),
+            )
+            .take(remainingLimit)
+            .then((rows) => rows.filter((row) => row.kind === "count" && row.locationId === args.locationId)),
+        ),
+      );
+      const batchLogged = batchBalances.map((balances) =>
+        balances.filter((row) => row.previousCountAt !== undefined),
+      );
+      const batchFrozen = await Promise.all(
+        batch.map((count, index) => {
+          const balances = batchBalances[index];
+          const logged = batchLogged[index];
+          if (logged.length === balances.length && balances.length > 0) {
+            return Promise.resolve([] as Doc<"countReconciliationItems">[]);
+          }
+          const loggedIds = new Set(logged.map((row) => row.productId));
+          return ctx.db
+            .query("countReconciliationItems")
+            .withIndex("by_organizationId_and_countId", (q) =>
+              q.eq("organizationId", auth.organizationId).eq("countId", count._id),
+            )
+            .take(remainingLimit)
+            .then((items) => items.filter((item) => !loggedIds.has(item.productId)));
+        }),
+      );
+      let stop = false;
+      for (let index = 0; index < batch.length; index += 1) {
+        const count = batch[index];
+        const balances = batchBalances[index];
+        const logged = batchLogged[index];
+        const frozen = batchFrozen[index];
+        // A location's first Count has nothing to compare against.
+        if (logged.length + frozen.length === 0) continue;
+        if (balances.length > MAX_ROWS - rowCount || rowCount + logged.length + frozen.length > MAX_ROWS) {
+          truncated = true;
+          stop = true;
+          break;
+        }
+        rowCount += logged.length + frozen.length;
+        included.push({
+          count: {
+            id: count._id,
+            submittedAt: count.submittedAt,
+            submittedByName: count.submittedByName ?? null,
+            adHoc: count.adHoc === true,
+          },
+          logged,
+          frozen,
+        });
       }
-      rowCount += logged.length + frozen.length;
-      included.push({
-        count: {
-          id: count._id,
-          submittedAt: count.submittedAt,
-          submittedByName: count.submittedByName ?? null,
-          adHoc: count.adHoc === true,
-        },
-        logged,
-        frozen,
-      });
+      if (stop) break;
     }
 
-    // Reads each product's movements newest first, only as far back as its oldest
-    // window, so a rarely counted product only costs its own movements.
+    // Merge [minFrom, maxTo) per unique logged productId across included counts so
+    // each product requires at most 1 movement range query instead of 1 per count.
+    const productWindows = new Map<Id<"products">, { from: number; to: number }>();
+    const allProductIds = new Set<Id<"products">>();
+    for (const { logged, frozen } of included) {
+      for (const balance of logged) {
+        allProductIds.add(balance.productId);
+        const existing = productWindows.get(balance.productId);
+        const from = balance.previousCountAt!;
+        const to = balance.occurredAt;
+        if (!existing) {
+          productWindows.set(balance.productId, { from, to });
+        } else {
+          if (from < existing.from) existing.from = from;
+          if (to > existing.to) existing.to = to;
+        }
+      }
+      for (const item of frozen) {
+        allProductIds.add(item.productId);
+      }
+    }
+
+    // Pre-fetch all unique products (with cached units & categories) in parallel with movement batches.
+    const productPrefetch = Promise.all([...allProductIds].map((productId) => loadProduct(productId)));
+
     const movementsByProduct = new Map<Id<"products">, Doc<"stockMovements">[]>();
     const loadedFrom = new Map<Id<"products">, number>();
-    let movementsRead = 0;
-    let movementQueries = 0;
-    const loadMovements = async (productId: Id<"products">, from: number, to: number) => {
-      const upper = Math.min(to, loadedFrom.get(productId) ?? Infinity);
-      if (from >= upper) return true;
-      if (++movementQueries > MAX_MOVEMENT_QUERIES) return false;
-      const page = await ctx.db
+    const windowEntries = [...productWindows.entries()].slice(0, MAX_MOVEMENT_QUERIES);
+    const queryMovements = (productId: Id<"products">, window: { from: number; to: number }, limit: number) =>
+      ctx.db
         .query("stockMovements")
         .withIndex("by_org_location_product_occurredAt", (q) =>
           q
             .eq("organizationId", auth.organizationId)
             .eq("locationId", args.locationId)
             .eq("productId", productId)
-            .gte("occurredAt", from)
-            .lt("occurredAt", upper),
+            .gte("occurredAt", window.from)
+            .lt("occurredAt", window.to),
         )
-        .take(MAX_MOVEMENTS - movementsRead + 1);
+        .take(limit);
+    // Read every product in parallel with a fair share of the budget, then give the
+    // rest of the budget, one at a time, to products that needed more.
+    const share = Math.floor(MAX_MOVEMENTS / Math.max(windowEntries.length, 1)) + 1;
+    const pages = await Promise.all(
+      windowEntries.map(([productId, window]) => queryMovements(productId, window, share)),
+    );
+    let movementsRead = 0;
+    const partial: typeof windowEntries = [];
+    windowEntries.forEach(([productId, window], index) => {
+      const page = pages[index];
+      if (page.length === share) {
+        partial.push([productId, window]);
+        return;
+      }
       movementsRead += page.length;
-      if (movementsRead > MAX_MOVEMENTS) return false;
-      loadedFrom.set(productId, from);
-      movementsByProduct.set(productId, [...(movementsByProduct.get(productId) ?? []), ...page]);
-      return true;
-    };
+      loadedFrom.set(productId, window.from);
+      movementsByProduct.set(productId, page);
+    });
+    for (const [productId, window] of partial) {
+      const page = await queryMovements(productId, window, MAX_MOVEMENTS - movementsRead + 1);
+      movementsRead += page.length;
+      if (movementsRead > MAX_MOVEMENTS) break;
+      loadedFrom.set(productId, window.from);
+      movementsByProduct.set(productId, page);
+    }
 
-    const includedCounts = [];
-    const rows = [];
-    for (const { count, logged, frozen } of included) {
+    const validIncluded: Included[] = [];
+    for (const entry of included) {
       let loaded = true;
-      for (const balance of logged) {
-        if (!(await loadMovements(balance.productId, balance.previousCountAt!, balance.occurredAt))) {
+      for (const balance of entry.logged) {
+        const productLoadedFrom = loadedFrom.get(balance.productId);
+        if (productLoadedFrom === undefined || productLoadedFrom > balance.previousCountAt!) {
           loaded = false;
           break;
         }
@@ -202,6 +289,36 @@ export const getOverview = query({
         truncated = true;
         break;
       }
+      validIncluded.push(entry);
+    }
+
+    await productPrefetch;
+
+    // Prefetch all non-default unit conversion factors needed for included counts in parallel.
+    const factorPairs = new Map<string, [Id<"products">, Id<"units">]>();
+    const queueFactor = (productId: Id<"products">, unitId: Id<"units">) => {
+      const key = `${productId}:${unitId}`;
+      if (!factorPairs.has(key)) factorPairs.set(key, [productId, unitId]);
+    };
+    for (const { logged, frozen } of validIncluded) {
+      for (const balance of logged) {
+        queueFactor(balance.productId, balance.unitId);
+        const since = balance.previousCountAt!;
+        for (const movement of movementsByProduct.get(balance.productId) ?? []) {
+          if (movement.kind === "count" || movement.kind === "correction") continue;
+          if (movement.occurredAt < since || movement.occurredAt >= balance.occurredAt) continue;
+          queueFactor(movement.productId, movement.unitId);
+        }
+      }
+      for (const item of frozen) {
+        if (item.defaultUnitId) queueFactor(item.productId, item.defaultUnitId);
+      }
+    }
+    await Promise.all([...factorPairs.values()].map(([productId, unitId]) => factorFor(productId, unitId)));
+
+    const includedCounts = [];
+    const rows = [];
+    for (const { count, logged, frozen } of validIncluded) {
       includedCounts.push(count);
       for (const balance of logged) {
         const balanceFactor = await factorFor(balance.productId, balance.unitId);

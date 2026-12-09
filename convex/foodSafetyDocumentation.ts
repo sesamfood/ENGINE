@@ -273,7 +273,7 @@ export const getDocumentationDateContext = query({
     requireFiniteNow(args.now);
     requireLocationAccess(auth, args.locationId);
     const location = await requireLocation(ctx, auth.organizationId, args.locationId);
-    const timeZone = await resolveTimeZone(ctx, auth.organizationId, location._id);
+    const timeZone = await resolveTimeZone(ctx, auth.organizationId, location);
     return { timeZone, todayDateKey: dateKeyInZone(args.now, timeZone) };
   },
 });

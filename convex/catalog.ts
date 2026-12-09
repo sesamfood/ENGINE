@@ -1431,6 +1431,22 @@ async function permanentlyDeleteProduct(
   await invalidateSalesStockMappings(ctx, product.organizationId);
 }
 
+// Reads each document once per request; products on a page share units and categories.
+function cachedGet<T extends "units" | "categories" | "products">(
+  ctx: QueryCtx,
+  table: T,
+) {
+  const cache = new Map<Id<T>, Promise<Doc<T> | null>>();
+  return (id: Id<T>) => {
+    let doc = cache.get(id);
+    if (!doc) {
+      doc = ctx.db.get(table, id);
+      cache.set(id, doc);
+    }
+    return doc;
+  };
+}
+
 async function hydrateCatalogProduct(
   ctx: QueryCtx,
   product: Doc<"products">,
@@ -1506,26 +1522,6 @@ export const listProducts = query({
   handler: async (ctx, args) => {
     const { organizationId } = await requireOrganization(ctx);
     requirePageSize(args.paginationOpts.numItems, MAX_PUBLIC_PAGE_SIZE);
-    const { hierarchy: categoryHierarchy } = await loadCategoryHierarchy(
-      ctx,
-      organizationId,
-    );
-    const categoryPaths = new Map(
-      categoryHierarchy.map((category) => [category.id, category.path]),
-    );
-    const categoriesById = new Map(
-      categoryHierarchy.map((category) => [
-        category.id,
-        { id: category.id, name: category.name },
-      ]),
-    );
-    const categoryIds = args.categoryId
-      ? categoryIdsInSubtree(categoryHierarchy, args.categoryId)
-      : null;
-    if (args.categoryId && !categoriesById.has(args.categoryId)) {
-      throw new ConvexError("Kategorien blev ikke fundet");
-    }
-
     const search = args.search.trim();
     if (search.length > 100) throw new ConvexError("Søgningen er for lang");
     const sort = args.sort ?? "name";
@@ -1550,9 +1546,28 @@ export const listProducts = query({
               .order(sort === "nameDesc" ? "desc" : "asc");
     // A search filters after reading, so it scans larger pages to need fewer
     // sequential round trips through the catalog.
-    const candidates = await ordered.paginate(
-      catalogPaginationOptions(args.paginationOpts, search ? 100 : 25),
+    const [{ hierarchy: categoryHierarchy }, candidates] = await Promise.all([
+      loadCategoryHierarchy(ctx, organizationId),
+      ordered.paginate(
+        catalogPaginationOptions(args.paginationOpts, search ? 100 : 25),
+      ),
+    ]);
+    const categoryPaths = new Map(
+      categoryHierarchy.map((category) => [category.id, category.path]),
     );
+    const categoriesById = new Map(
+      categoryHierarchy.map((category) => [
+        category.id,
+        { id: category.id, name: category.name },
+      ]),
+    );
+    const categoryIds = args.categoryId
+      ? categoryIdsInSubtree(categoryHierarchy, args.categoryId)
+      : null;
+    if (args.categoryId && !categoriesById.has(args.categoryId)) {
+      throw new ConvexError("Kategorien blev ikke fundet");
+    }
+
     const categorizedProducts = await Promise.all(
       candidates.page.map(async (product) => ({
         product,
@@ -1647,6 +1662,9 @@ export const exportProducts = query({
         q.eq("organizationId", organizationId),
       )
       .paginate(args.paginationOpts);
+    const getUnit = cachedGet(ctx, "units");
+    const getCategory = cachedGet(ctx, "categories");
+    const getProductDoc = cachedGet(ctx, "products");
 
     return {
       ...results,
@@ -1688,24 +1706,11 @@ export const exportProducts = query({
                 ? ctx.storage.getUrl(product.imageStorageId)
                 : Promise.resolve(null),
             ]);
-          const categories = await Promise.all(
-            categoryIds.map((categoryId) =>
-              ctx.db.get("categories", categoryId),
-            ),
-          );
-          const validCategories = categories.filter(
-            (category): category is Doc<"categories"> =>
-              Boolean(category && category.organizationId === organizationId),
-          );
-          if (validCategories.length !== categories.length) {
-            throw new ConvexError(
-              `En kategori til ${product.name} blev ikke fundet`,
-            );
-          }
-
-          const units = await Promise.all(
+          const [categories, units, ingredients, addableIngredients] = await Promise.all([
+            Promise.all(categoryIds.map(getCategory)),
+            Promise.all(
             unitRows.map(async (row) => {
-              const unit = await ctx.db.get("units", row.unitId);
+              const unit = await getUnit(row.unitId);
               if (!unit || unit.organizationId !== organizationId) {
                 throw new ConvexError(
                   `En enhed til ${product.name} blev ikke fundet`,
@@ -1717,12 +1722,12 @@ export const exportProducts = query({
                 isDefault: row.unitId === product.defaultUnitId,
               };
             }),
-          );
-          const ingredients = await Promise.all(
+            ),
+            Promise.all(
             ingredientRows.map(async (row) => {
               const [ingredientProduct, unit] = await Promise.all([
-                ctx.db.get("products", row.ingredientProductId),
-                ctx.db.get("units", row.unitId),
+                getProductDoc(row.ingredientProductId),
+                getUnit(row.unitId),
               ]);
               if (
                 !ingredientProduct ||
@@ -1742,13 +1747,13 @@ export const exportProducts = query({
                 packaging: row.packaging ?? false,
               };
             }),
-          );
-          const addableIngredients = await Promise.all(
+            ),
+            Promise.all(
             addableIngredientRows.map(async (row) => {
-              const ingredientProduct = await ctx.db.get(
-                "products",
-                row.ingredientProductId,
-              );
+              const [ingredientProduct, unit] = await Promise.all([
+                getProductDoc(row.ingredientProductId),
+                row.unitId ? getUnit(row.unitId) : null,
+              ]);
               if (
                 !ingredientProduct ||
                 ingredientProduct.organizationId !== organizationId
@@ -1757,9 +1762,6 @@ export const exportProducts = query({
                   `En ingrediens, der kan tilføjes til ${product.name}, blev ikke fundet`,
                 );
               }
-              const unit = row.unitId
-                ? await ctx.db.get("units", row.unitId)
-                : null;
               if (row.unitId && unit?.organizationId !== organizationId) {
                 throw new ConvexError(
                   "Enheden for ingrediensen blev ikke fundet",
@@ -1771,7 +1773,17 @@ export const exportProducts = query({
                 unit: unit?.name,
               };
             }),
+            ),
+          ]);
+          const validCategories = categories.filter(
+            (category): category is Doc<"categories"> =>
+              Boolean(category && category.organizationId === organizationId),
           );
+          if (validCategories.length !== categories.length) {
+            throw new ConvexError(
+              `En kategori til ${product.name} blev ikke fundet`,
+            );
+          }
 
           return {
             sourceId: product._id,
@@ -1828,23 +1840,16 @@ export const getProduct = query({
         ? ctx.storage.getUrl(product.imageStorageId)
         : Promise.resolve(null),
     ]);
-    const categoryRows = await Promise.all(
-      categoryIds.map((categoryId) => ctx.db.get("categories", categoryId)),
-    );
-    const categories = categoryRows.flatMap((category) =>
-      category?.organizationId === organizationId
-        ? [{ id: category._id, name: category.name }]
-        : [],
-    );
-    const category = categories.find((item) => item.id === product.categoryId);
-    const ownAllergens = new Set(product.allergens ?? []);
-    const inheritedAllergens = (
-      await createAllergenResolver(ctx, organizationId)(product._id)
-    ).filter((allergen) => !ownAllergens.has(allergen));
-
-    const units = await Promise.all(
+    const getUnit = cachedGet(ctx, "units");
+    const getProductDoc = cachedGet(ctx, "products");
+    const [categoryRows, resolvedAllergens, units, ingredients, addableIngredients] = await Promise.all([
+      Promise.all(
+        categoryIds.map((categoryId) => ctx.db.get("categories", categoryId)),
+      ),
+      createAllergenResolver(ctx, organizationId)(product._id),
+      Promise.all(
       unitRows.map(async (row) => {
-        const unit = await ctx.db.get("units", row.unitId);
+        const unit = await getUnit(row.unitId);
         return unit
           ? {
               id: row.unitId,
@@ -1855,12 +1860,12 @@ export const getProduct = query({
             }
           : null;
       }),
-    );
-    const ingredients = await Promise.all(
+      ),
+      Promise.all(
       ingredientRows.map(async (row) => {
         const [ingredientProduct, unit] = await Promise.all([
-          ctx.db.get("products", row.ingredientProductId),
-          ctx.db.get("units", row.unitId),
+          getProductDoc(row.ingredientProductId),
+          getUnit(row.unitId),
         ]);
         return ingredientProduct && unit
           ? {
@@ -1876,14 +1881,13 @@ export const getProduct = query({
             }
           : null;
       }),
-    );
-    const addableIngredients = await Promise.all(
+      ),
+      Promise.all(
       addableIngredientRows.map(async (row) => {
-        const ingredientProduct = await ctx.db.get(
-          "products",
-          row.ingredientProductId,
-        );
-        const unit = row.unitId ? await ctx.db.get("units", row.unitId) : null;
+        const [ingredientProduct, unit] = await Promise.all([
+          getProductDoc(row.ingredientProductId),
+          row.unitId ? getUnit(row.unitId) : null,
+        ]);
         return ingredientProduct?.organizationId === organizationId
           ? {
               productId: ingredientProduct._id,
@@ -1896,6 +1900,17 @@ export const getProduct = query({
             }
           : null;
       }),
+      ),
+    ]);
+    const categories = categoryRows.flatMap((category) =>
+      category?.organizationId === organizationId
+        ? [{ id: category._id, name: category.name }]
+        : [],
+    );
+    const category = categories.find((item) => item.id === product.categoryId);
+    const ownAllergens = new Set(product.allergens ?? []);
+    const inheritedAllergens = resolvedAllergens.filter(
+      (allergen) => !ownAllergens.has(allergen),
     );
 
     return {
@@ -2089,7 +2104,7 @@ export const listFormOptions = query({
   returns: productFormOptionsValidator,
   handler: async (ctx) => {
     const { organizationId } = await requireOrganization(ctx);
-    const [{ hierarchy: categories }, units] = await Promise.all([
+    const [{ hierarchy: categories }, units, settings] = await Promise.all([
       loadCategoryHierarchy(ctx, organizationId),
       ctx.db
         .query("units")
@@ -2097,9 +2112,9 @@ export const listFormOptions = query({
           q.eq("organizationId", organizationId),
         )
         .take(MAX_CHILD_ROWS),
+      getCatalogSettingsRow(ctx, organizationId),
     ]);
 
-    const settings = await getCatalogSettingsRow(ctx, organizationId);
     const unitSystem = settings?.unitSystem ?? DEFAULT_UNIT_SYSTEM;
     const unitsByNormalizedName = new Map(
       units.map((unit) => [unit.normalizedName, unit._id]),

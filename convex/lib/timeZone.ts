@@ -96,10 +96,18 @@ export function requireTimeZone(value: string | null | undefined) {
 export async function resolveTimeZone(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
-  locationId?: Id<"locations">,
+  locationOrId?:
+    | Id<"locations">
+    | Pick<Doc<"locations">, "_id" | "organizationId" | "timeZone" | "marketId">,
 ) {
-  if (locationId) {
-    const location = await requireOrganizationLocation(ctx, organizationId, locationId);
+  if (locationOrId) {
+    const location =
+      typeof locationOrId === "string"
+        ? await requireOrganizationLocation(ctx, organizationId, locationOrId)
+        : locationOrId;
+    if (location.organizationId !== organizationId) {
+      throw new ConvexError("Lokationen blev ikke fundet");
+    }
     if (location.timeZone) return location.timeZone;
     if (location.marketId) {
       const market = await ctx.db.get("markets", location.marketId);
@@ -122,22 +130,28 @@ export async function resolveLocationTimeZones(
   organizationId: string,
   locations: ReadonlyArray<Pick<Doc<"locations">, "_id" | "timeZone" | "marketId">>,
 ) {
-  const settings = await ctx.db
-    .query("organizationScheduleSettings")
-    .withIndex("by_organizationId", (q) =>
-      q.eq("organizationId", organizationId),
-    )
-    .unique();
+  const unresolved = locations.filter((location) => !location.timeZone);
+  if (unresolved.length === 0) {
+    return new Map(
+      locations.map((location) => [location._id, location.timeZone!]),
+    );
+  }
   const marketIds = [
     ...new Set(
-      locations.flatMap((location) =>
+      unresolved.flatMap((location) =>
         location.marketId ? [location.marketId] : [],
       ),
     ),
   ];
-  const markets = await Promise.all(
-    marketIds.map((marketId) => ctx.db.get("markets", marketId)),
-  );
+  const [settings, markets] = await Promise.all([
+    ctx.db
+      .query("organizationScheduleSettings")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .unique(),
+    Promise.all(marketIds.map((marketId) => ctx.db.get("markets", marketId))),
+  ]);
   const marketTimeZones = new Map(
     markets
       .filter(
