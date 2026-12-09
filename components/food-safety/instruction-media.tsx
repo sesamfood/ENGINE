@@ -14,7 +14,6 @@ export function InstructionMedia({ name, imageUrl, videoUrl, tools }: { name: st
             src={imageUrl}
             alt={`Billede af ${name}`}
             fill
-            unoptimized
             sizes="(max-width: 768px) 100vw, 50vw"
             className="rounded-lg object-contain"
           />

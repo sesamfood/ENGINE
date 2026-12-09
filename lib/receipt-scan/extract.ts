@@ -1,5 +1,6 @@
 // Pairs cash report labels with amounts from OCR boxes. Works on any OCR output with rotated boxes.
 import type { OcrBox } from "./ocr";
+import { parseAmount } from "./parse-amount";
 
 export const receiptFields = {
   total: { label: "Total", words: ["total", "i alt", "sum", "totalt", "summe", "gesamt", "grand total"] },
@@ -30,16 +31,6 @@ function similarity(a: string, b: string) {
     }
   }
   return 1 - d[b.length] / Math.max(a.length, b.length, 1);
-}
-
-// "4.764,00" "4,764.00" "4 764,00" "35" -> number; anything else -> null
-export function parseAmount(raw: string) {
-  const s = raw.replace(/\s/g, "").replace(/(kr|dkk|sek|nok|eur|€|\$)\.?$/i, "");
-  if (!/^-?[\d.,']+$/.test(s) || !/\d/.test(s)) return null;
-  const m = s.match(/^(-?[\d.,']*?)[.,'](\d{1,2})$/);
-  const int = (m ? m[1] : s).replace(/[.,']/g, "");
-  if (!/^-?\d+$/.test(int)) return null;
-  return Number(`${int}.${m ? m[2].padEnd(2, "0") : "0"}`);
 }
 
 const center = (b: OcrBox) => [b.box.reduce((s, p) => s + p[0], 0) / 4, b.box.reduce((s, p) => s + p[1], 0) / 4];

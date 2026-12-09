@@ -202,7 +202,7 @@ export function FoodSafetyAttachments({
                 alt={`Dokumentation ${index + 1}`}
                 width={112}
                 height={56}
-                unoptimized
+                sizes="112px"
                 className="h-14 w-full object-cover"
               />
             ) : (

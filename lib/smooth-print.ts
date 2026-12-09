@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { LabelFormat } from "./date-label-print";
 
 export const smoothPrintDownloadUrl =
@@ -15,13 +14,40 @@ export function smoothPrintPlatform(): "ios" | "android" | null {
   return null;
 }
 
-export const smoothPrintConnectionSchema = z.object({
-  model: z.enum(["QL-820NWB", "QL-820NWBc"]),
-  connection: z.enum(["WiFi", "BT"]),
-  address: z.string().trim(),
-  serial: z.string().trim().max(100),
-});
-export type SmoothPrintConnection = z.infer<typeof smoothPrintConnectionSchema>;
+export type SmoothPrintConnection = {
+  model: "QL-820NWB" | "QL-820NWBc";
+  connection: "WiFi" | "BT";
+  address: string;
+  serial: string;
+};
+
+const IPV4_PATTERN =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)$/;
+
+function parseSmoothPrintConnection(
+  input: SmoothPrintConnection,
+): SmoothPrintConnection {
+  if (input.model !== "QL-820NWB" && input.model !== "QL-820NWBc") {
+    throw new Error("Ugyldig printermodel");
+  }
+  if (input.connection !== "WiFi" && input.connection !== "BT") {
+    throw new Error("Ugyldig forbindelsestype");
+  }
+  if (typeof input.address !== "string" || typeof input.serial !== "string") {
+    throw new Error("Ugyldige printerindstillinger");
+  }
+  const address = input.address.trim();
+  const serial = input.serial.trim();
+  if (serial.length > 100) {
+    throw new Error("Serienummeret må højst være 100 tegn");
+  }
+  return {
+    model: input.model,
+    connection: input.connection,
+    address,
+    serial,
+  };
+}
 
 function appUrl(action: "connect" | "print", params: Record<string, string>) {
   return `brotherwebprint://${action}?${Object.entries(params)
@@ -36,11 +62,8 @@ export function smoothPrintConnectUrl(
   input: SmoothPrintConnection,
   platform: "ios" | "android",
 ) {
-  const settings = smoothPrintConnectionSchema.parse(input);
-  if (
-    settings.connection === "WiFi" &&
-    !z.ipv4().safeParse(settings.address).success
-  )
+  const settings = parseSmoothPrintConnection(input);
+  if (settings.connection === "WiFi" && !IPV4_PATTERN.test(settings.address))
     throw new Error("Angiv printerens IP-adresse, f.eks. 192.168.1.50");
   if (settings.connection === "BT") {
     if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(settings.address))

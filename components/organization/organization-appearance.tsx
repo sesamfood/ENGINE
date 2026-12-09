@@ -198,6 +198,7 @@ function LogoUploadCard({
               src={shownLogo}
               alt={`${organizationName} ${title.toLocaleLowerCase("da")}`}
               fill
+              sizes={wide ? "384px" : "128px"}
               className={wide ? "object-contain" : "object-cover"}
               onLoad={(event) => {
                 if (wide) {
