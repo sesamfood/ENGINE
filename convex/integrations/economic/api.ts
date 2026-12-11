@@ -11,11 +11,15 @@ import { getEconomicSelf, listEconomicJournals, type EconomicCredentials } from 
 
 export const DEFAULT_BANK_ACCOUNT_NUMBER = 5820;
 
-async function requireManager(ctx: QueryCtx | MutationCtx | ActionCtx) {
-  const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+async function requireOptionsManager(ctx: QueryCtx | MutationCtx | ActionCtx) {
+  const auth = await requireIntegrationManager(ctx);
   requireAllLocationAccess(auth);
   await requireIntegrationEnabled(ctx, auth.organizationId, "economic");
   return auth;
+}
+
+async function requireManager(ctx: QueryCtx | MutationCtx | ActionCtx) {
+  return requireHumanPrincipal(await requireOptionsManager(ctx));
 }
 
 export function economicSettingsFor(ctx: QueryCtx | MutationCtx, organizationId: string) {
@@ -37,7 +41,7 @@ export const getSettings = query({
     })),
   }),
   handler: async (ctx) => {
-    const auth = await requireManager(ctx);
+    const auth = await requireOptionsManager(ctx);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
     return {
       organizationId: auth.organizationId,
@@ -108,7 +112,7 @@ export const saveOptions = mutation({
   args: { expectedOrganizationId: v.string(), journalNumber: v.union(v.number(), v.null()), bankAccountNumber: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireManager(ctx);
+    const auth = await requireOptionsManager(ctx);
     requireExpectedOrganization(auth.organizationId, args.expectedOrganizationId);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
     if (!settings) throw new ConvexError("Forbind e-conomic først");
@@ -150,7 +154,7 @@ export const getManagerCredentials = internalMutation({
   args: {},
   returns: v.object({ appSecretToken: v.string(), agreementGrantToken: v.string() }),
   handler: async (ctx) => {
-    const auth = await requireManager(ctx);
+    const auth = await requireOptionsManager(ctx);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
     if (!settings) throw new ConvexError("Forbind e-conomic først");
     return decryptEconomicCredentials(settings, await ensureOrganizationCredentialKey(ctx, auth.organizationId));

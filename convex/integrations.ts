@@ -6,7 +6,7 @@ import { applyAbCateringInstallation } from "./integrations/abcatering/lifecycle
 import { ConvexError, v } from "convex/values";
 import { internalQuery, mutation, query } from "./_generated/server";
 import { recordAudit } from "./lib/audit";
-import { requireAllLocationAccess, requireHumanPrincipal, requireIntegrationManager, requireOrganization } from "./lib/auth";
+import { requireAllLocationAccess, requireIntegrationManager, requireOrganization } from "./lib/auth";
 import { getIntegrationState, integrationIdValidator, isIntegrationEnabled, unavailableIntegrationsForEntitlements, writeInstallationState } from "./integrations/state";
 
 export const isEnabled = internalQuery({
@@ -34,7 +34,7 @@ export const setEnabled = mutation({
   args: { integration: integrationIdValidator, enabled: v.boolean(), expectedOrganizationId: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, { integration, enabled, expectedOrganizationId }): Promise<null> => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = await requireIntegrationManager(ctx);
     requireAllLocationAccess(auth);
     const { organizationId } = auth;
     if (expectedOrganizationId !== undefined && expectedOrganizationId !== organizationId) {

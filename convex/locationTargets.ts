@@ -45,12 +45,13 @@ export const saveSettings = mutation({
   args: { targetMetricIds: v.array(metricIdValidator) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireDashboardManager(ctx));
+    const auth = await requireDashboardManager(ctx);
+    const actorId = auth.userId ?? auth.userIdentifier;
     const targetMetricIds = [...new Set(args.targetMetricIds)];
     if (targetMetricIds.some((id) => !metricRegistry[id].targetable)) {
       throw new ConvexError("Målingen understøtter ikke lokationsmål");
     }
-    const fields = { targetMetricIds, updatedAt: Date.now(), updatedBy: auth.userId };
+    const fields = { targetMetricIds, updatedAt: Date.now(), updatedBy: actorId };
     const existing = await ctx.db.query("managerSettings")
       .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
       .unique();
@@ -62,7 +63,7 @@ export const saveSettings = mutation({
       .withIndex("by_organizationId_and_normalizedName", (q) => q.eq("organizationId", auth.organizationId))
       .take(200);
     for (const location of locations) {
-      await syncTargetDashboard(ctx, auth.organizationId, location._id, auth.userId);
+      await syncTargetDashboard(ctx, auth.organizationId, location._id, actorId);
     }
     await recordAudit(ctx, auth, {
       action: "managerSettings.updated",

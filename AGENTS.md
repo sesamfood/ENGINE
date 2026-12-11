@@ -205,3 +205,14 @@ type MetricResult = {
   truncated?: boolean;
 };
 ```
+
+# Settings MCP
+
+The Settings MCP server at `/api/mcp` exposes every organization, location, and integration setting so assistants can guide users through setup and apply changes safely.
+
+Whenever a setting is added, removed, renamed, or has its schema, defaults, permissions, feature gate, or integration requirement changed, update the Settings MCP in the same change:
+
+1. Update the section definition, fields, constraints, defaults, and user-facing decision guidance in `lib/mcp/settings-catalog.ts`.
+2. Update the live read, partial-update merge, and availability checks in `lib/mcp/settings-service.ts`.
+3. Keep graceful failure behavior intact: unavailable settings (missing entitlement, disabled or disconnected integration, missing API key permission, or missing location scope) must return structured unavailability reasons and actionable hints instead of raw errors.
+4. Keep `lib/mcp/server.test.ts` passing with coverage for every section in `SETTINGS_SECTION_IDS`.
