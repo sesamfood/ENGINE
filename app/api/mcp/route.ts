@@ -11,11 +11,20 @@ import { handleMcpPayload } from "@/lib/mcp/server";
 
 const MAX_BODY_BYTES = 1_048_576;
 
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, Accept, Mcp-Session-Id, Mcp-Protocol-Version",
+  "Access-Control-Expose-Headers": "Mcp-Session-Id, X-Request-Id",
+};
+
 function responseHeaders(
   requestId: string,
   principal?: VerifiedPrincipal,
 ): Headers {
   const headers = new Headers({
+    ...CORS_HEADERS,
     "Cache-Control": "private, no-store",
     "X-Request-Id": requestId,
     "X-Content-Type-Options": "nosniff",
@@ -128,19 +137,34 @@ export async function POST(request: Request) {
       headers,
     });
   } catch (error) {
-    return problemResponse({
+    const response = problemResponse({
       error,
       requestId,
       instance: new URL(request.url).pathname,
     });
+    for (const [key, value] of Object.entries(CORS_HEADERS)) {
+      response.headers.set(key, value);
+    }
+    return response;
   }
+}
+
+export function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...CORS_HEADERS,
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 export function GET() {
   return new Response(null, {
     status: 405,
     headers: {
-      Allow: "POST, DELETE",
+      ...CORS_HEADERS,
+      Allow: "POST, DELETE, OPTIONS",
       "Cache-Control": "private, no-store",
     },
   });
@@ -150,6 +174,7 @@ export function DELETE() {
   return new Response(null, {
     status: 204,
     headers: {
+      ...CORS_HEADERS,
       "Cache-Control": "private, no-store",
     },
   });

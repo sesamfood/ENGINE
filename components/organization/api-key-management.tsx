@@ -218,6 +218,12 @@ function initialDraft(options: AdminOptions): PolicyDraft {
   };
 }
 
+const locationPolicyOptions = [
+  { value: "all", label: "Alle lokationer" },
+  { value: "selected", label: "Valgte lokationer" },
+  { value: "operator", label: "Operatørens lokationer" },
+] as const;
+
 function PermissionFields({
   draft,
   options,
@@ -235,51 +241,96 @@ function PermissionFields({
   const rolePermissions = new Set(
     options.roles.find((role) => role.key === draft.role)?.permissions ?? [],
   );
+  const visiblePermissionIds = options.permissionGroups.flatMap((group) =>
+    group.permissions
+      .filter(
+        (permission) =>
+          permissionVisible(permission) && rolePermissions.has(permission.id),
+      )
+      .map((permission) => permission.id),
+  );
+  const allSelected =
+    visiblePermissionIds.length > 0 &&
+    visiblePermissionIds.every((id) => draft.permissions.includes(id));
+
   return (
     <FieldSet>
-      <div className="flex items-center gap-1">
-        <FieldLegend variant="label">Tilladelser</FieldLegend>
-        <HelpTooltip
-          label="Tilladelser"
-          content="Start med rollens tilladelser, og fjern de handlinger API-nøglen ikke skal kunne udføre."
-        />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <FieldLegend variant="label">Tilladelser</FieldLegend>
+          <HelpTooltip
+            label="Tilladelser"
+            content="Start med rollens tilladelser, og fjern de handlinger API-nøglen ikke skal kunne udføre."
+          />
+        </div>
+        {visiblePermissionIds.length > 1 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() =>
+              onChange({
+                ...draft,
+                permissions: allSelected ? [] : visiblePermissionIds,
+              })
+            }
+          >
+            {allSelected ? "Fravælg alle" : "Vælg alle"}
+          </Button>
+        ) : null}
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         {options.permissionGroups
           .filter((group) =>
-            group.permissions.some((permission) =>
-              permissionVisible(permission) && rolePermissions.has(permission.id),
+            group.permissions.some(
+              (permission) =>
+                permissionVisible(permission) && rolePermissions.has(permission.id),
             ),
           )
           .map((group) => (
-          <FieldSet key={group.group} appearance="panel">
-            <FieldLegend variant="label" appearance="small">
-              {group.group}
-            </FieldLegend>
-            {group.permissions
-              .filter((permission) => permissionVisible(permission) && rolePermissions.has(permission.id))
-              .map((permission) => {
-              const id = `api-key-permission-${permission.id.replace(/[^a-zA-Z0-9]/g, "-")}`;
-              return (
-                <Field key={permission.id} orientation="horizontal">
-                  <Checkbox
-                    id={id}
-                    checked={draft.permissions.includes(permission.id)}
-                    disabled={disabled}
-                    onCheckedChange={(checked) => {
-                      const permissions = new Set(draft.permissions);
-                      if (checked === true) permissions.add(permission.id);
-                      else permissions.delete(permission.id);
-                      onChange({ ...draft, permissions: [...permissions] });
-                    }}
-                  />
-                  <FieldContent>
-                    <FieldLabel htmlFor={id}>{permission.label}</FieldLabel>
-                  </FieldContent>
-                </Field>
-              );
-              })}
-          </FieldSet>
+            <FieldSet
+              key={group.group}
+              appearance="panel"
+              className="min-w-0"
+            >
+              <FieldLegend variant="label" appearance="small">
+                {group.group}
+              </FieldLegend>
+              {group.permissions
+                .filter(
+                  (permission) =>
+                    permissionVisible(permission) &&
+                    rolePermissions.has(permission.id),
+                )
+                .map((permission) => {
+                  const id = `api-key-permission-${permission.id.replace(/[^a-zA-Z0-9]/g, "-")}`;
+                  return (
+                    <Field
+                      key={permission.id}
+                      orientation="horizontal"
+                      className="min-w-0"
+                    >
+                      <Checkbox
+                        id={id}
+                        checked={draft.permissions.includes(permission.id)}
+                        disabled={disabled}
+                        onCheckedChange={(checked) => {
+                          const permissions = new Set(draft.permissions);
+                          if (checked === true) permissions.add(permission.id);
+                          else permissions.delete(permission.id);
+                          onChange({ ...draft, permissions: [...permissions] });
+                        }}
+                      />
+                      <FieldContent className="min-w-0">
+                        <FieldLabel htmlFor={id} className="wrap-break-word">
+                          {permission.label}
+                        </FieldLabel>
+                      </FieldContent>
+                    </Field>
+                  );
+                })}
+            </FieldSet>
           ))}
       </div>
     </FieldSet>
@@ -298,16 +349,30 @@ function PolicyFields({
   onChange: (draft: PolicyDraft) => void;
 }) {
   const role = options.roles.find((item) => item.key === draft.role);
+  const roleItems = options.roles.map((item) => ({
+    value: item.key,
+    label: item.name,
+  }));
+  const operatorItems = options.operators.map((item) => ({
+    value: item.id,
+    label: item.name,
+  }));
   const selectedLocations =
     draft.locationPolicy.kind === "selected"
       ? draft.locationPolicy.locationIds
       : [];
+  const allLocationsSelected =
+    options.locations.length > 0 &&
+    options.locations.every((location) =>
+      selectedLocations.includes(location.id),
+    );
 
   return (
     <FieldGroup>
       <Field>
         <FieldLabel htmlFor="api-key-role">Rolle</FieldLabel>
         <Select
+          items={roleItems}
           value={draft.role}
           onValueChange={(value) => {
             if (!value) return;
@@ -357,12 +422,13 @@ function PolicyFields({
           <FieldLegend variant="label">Lokationsadgang</FieldLegend>
           <HelpTooltip
             label="Lokationsadgang"
-            content="API-nøglen kan kun bruge data fra den valgte lokationspolitik."
+            content="API-nøglen kan kun bruge data fra de valgte lokationer."
           />
         </div>
         <Field>
-          <FieldLabel htmlFor="api-key-location-policy">Politik</FieldLabel>
+          <FieldLabel htmlFor="api-key-location-policy">Lokationsvalg</FieldLabel>
           <Select
+            items={locationPolicyOptions}
             value={draft.locationPolicy.kind}
             onValueChange={(value) => {
               if (value === "all") {
@@ -393,11 +459,11 @@ function PolicyFields({
             disabled={disabled}
           >
             <SelectTrigger id="api-key-location-policy" className="w-full">
-              <SelectValue />
+              <SelectValue placeholder="Vælg lokationsadgang" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectLabel>Lokationspolitik</SelectLabel>
+                <SelectLabel>Lokationsvalg</SelectLabel>
                 <SelectItem
                   value="all"
                   disabled={!options.canGrantAllLocations}
@@ -422,37 +488,68 @@ function PolicyFields({
         </Field>
 
         {draft.locationPolicy.kind === "selected" ? (
-          <FieldSet appearance="panel">
-            <FieldLegend variant="label" appearance="small">
-              Lokationer
-            </FieldLegend>
-            {options.locations.map((location) => {
-              const id = `api-key-location-${location.id}`;
-              return (
-                <Field key={location.id} orientation="horizontal">
-                  <Checkbox
-                    id={id}
-                    checked={selectedLocations.includes(location.id)}
-                    disabled={disabled}
-                    onCheckedChange={(checked) => {
-                      const locations = new Set(selectedLocations);
-                      if (checked === true) locations.add(location.id);
-                      else locations.delete(location.id);
-                      onChange({
-                        ...draft,
-                        locationPolicy: {
-                          kind: "selected",
-                          locationIds: [...locations],
-                        },
-                      });
-                    }}
-                  />
-                  <FieldContent>
-                    <FieldLabel htmlFor={id}>{location.name}</FieldLabel>
-                  </FieldContent>
-                </Field>
-              );
-            })}
+          <FieldSet appearance="panel" className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <FieldLegend variant="label" appearance="small">
+                Lokationer ({selectedLocations.length} valgt)
+              </FieldLegend>
+              {options.locations.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() =>
+                    onChange({
+                      ...draft,
+                      locationPolicy: {
+                        kind: "selected",
+                        locationIds: allLocationsSelected
+                          ? []
+                          : options.locations.map((location) => location.id),
+                      },
+                    })
+                  }
+                >
+                  {allLocationsSelected ? "Fravælg alle" : "Vælg alle"}
+                </Button>
+              ) : null}
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {options.locations.map((location) => {
+                const id = `api-key-location-${location.id}`;
+                return (
+                  <Field
+                    key={location.id}
+                    orientation="horizontal"
+                    className="min-w-0"
+                  >
+                    <Checkbox
+                      id={id}
+                      checked={selectedLocations.includes(location.id)}
+                      disabled={disabled}
+                      onCheckedChange={(checked) => {
+                        const locations = new Set(selectedLocations);
+                        if (checked === true) locations.add(location.id);
+                        else locations.delete(location.id);
+                        onChange({
+                          ...draft,
+                          locationPolicy: {
+                            kind: "selected",
+                            locationIds: [...locations],
+                          },
+                        });
+                      }}
+                    />
+                    <FieldContent className="min-w-0">
+                      <FieldLabel htmlFor={id} className="wrap-break-word">
+                        {location.name}
+                      </FieldLabel>
+                    </FieldContent>
+                  </Field>
+                );
+              })}
+            </div>
           </FieldSet>
         ) : null}
 
@@ -460,6 +557,7 @@ function PolicyFields({
           <Field>
             <FieldLabel htmlFor="api-key-operator">Operatør</FieldLabel>
             <Select
+              items={operatorItems}
               value={draft.locationPolicy.operatorId}
               onValueChange={(value) => {
                 if (!value) return;
@@ -528,7 +626,7 @@ function SecretDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             API-nøgle {secret?.action === "roteret" ? "roteret" : "oprettet"}
@@ -995,7 +1093,7 @@ export function ApiKeyManagement() {
           }
         }}
       >
-        <DialogContent className="max-h-(--spacing-dialog) max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-(--spacing-dialog) overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Opret API-nøgle</DialogTitle>
             <DialogDescription>
@@ -1004,34 +1102,36 @@ export function ApiKeyManagement() {
           </DialogHeader>
           {createDraft ? (
             <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="new-api-key-name">Navn</FieldLabel>
-                <Input
-                  id="new-api-key-name"
-                  value={createName}
-                  onChange={(event) => setCreateName(event.target.value)}
-                  placeholder="F.eks. Lagerintegration"
-                  maxLength={100}
-                  disabled={creating}
-                />
-              </Field>
-              <Field>
-                <div className="flex items-center gap-1">
-                  <FieldLabel htmlFor="new-api-key-expiry">Udløbsdato</FieldLabel>
-                  <HelpTooltip
-                    label="Udløbsdato"
-                    content="Standard er 90 dage. Nøglen kan højst være gyldig i ét år."
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="new-api-key-name">Navn</FieldLabel>
+                  <Input
+                    id="new-api-key-name"
+                    value={createName}
+                    onChange={(event) => setCreateName(event.target.value)}
+                    placeholder="F.eks. Claude MCP eller Lagerintegration"
+                    maxLength={100}
+                    disabled={creating}
                   />
-                </div>
-                <DatePicker
-                  id="new-api-key-expiry"
-                  value={createExpiry}
-                  min={addDays(1)}
-                  max={addDays(364)}
-                  onValueChange={setCreateExpiry}
-                  disabled={creating}
-                />
-              </Field>
+                </Field>
+                <Field>
+                  <div className="flex items-center gap-1">
+                    <FieldLabel htmlFor="new-api-key-expiry">Udløbsdato</FieldLabel>
+                    <HelpTooltip
+                      label="Udløbsdato"
+                      content="Standard er 90 dage. Nøglen kan højst være gyldig i ét år."
+                    />
+                  </div>
+                  <DatePicker
+                    id="new-api-key-expiry"
+                    value={createExpiry}
+                    min={addDays(1)}
+                    max={addDays(364)}
+                    onValueChange={setCreateExpiry}
+                    disabled={creating}
+                  />
+                </Field>
+              </div>
               <PolicyFields
                 draft={createDraft}
                 options={options}
@@ -1066,7 +1166,7 @@ export function ApiKeyManagement() {
           }
         }}
       >
-        <DialogContent className="max-h-(--spacing-dialog) max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-(--spacing-dialog) overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Redigér API-adgang</DialogTitle>
             <DialogDescription>
@@ -1105,7 +1205,7 @@ export function ApiKeyManagement() {
           if (!open && !rotating) setRotationKey(null);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Rotér API-nøgle</DialogTitle>
             <DialogDescription>
