@@ -137,6 +137,7 @@ export default async function proxy(request: NextRequest) {
 
   if (
     pathname.startsWith("/api/auth") ||
+    pathname === "/api/mcp" ||
     pathname === "/.well-known/rest-api-jwks.json"
   ) {
     return NextResponse.next();

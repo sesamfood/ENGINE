@@ -67,7 +67,9 @@ export const getSettings = query({
     ),
   }),
   handler: async (ctx) => {
-    const auth = await requireCatalogManager(ctx, "abcatering");
+    const auth = await requireIntegrationManager(ctx);
+    requireAllLocationAccess(auth);
+    await requireIntegrationEnabled(ctx, auth.organizationId, "abcatering");
     const connection = await getCatalogConnection(
       ctx,
       "abcatering",
@@ -213,7 +215,9 @@ export const disconnect = mutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const auth = await requireCatalogManager(ctx, "abcatering");
+    const auth = await requireIntegrationManager(ctx);
+    requireAllLocationAccess(auth);
+    await requireIntegrationEnabled(ctx, auth.organizationId, "abcatering");
     const connection = await getCatalogConnection(
       ctx,
       "abcatering",
@@ -236,7 +240,9 @@ export const setSendOrders = mutation({
   args: { sendOrders: v.boolean() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireCatalogManager(ctx, "abcatering");
+    const auth = await requireIntegrationManager(ctx);
+    requireAllLocationAccess(auth);
+    await requireIntegrationEnabled(ctx, auth.organizationId, "abcatering");
     const connection = await getCatalogConnection(
       ctx,
       "abcatering",

@@ -28,7 +28,7 @@ async function requireExpenseAccess(ctx: ReadCtx, permission: "expenses.create" 
 }
 
 async function requireSettingsAccess(ctx: ReadCtx) {
-  const auth = requireHumanPrincipal(await requirePermission(ctx, "expenses.settings"));
+  const auth = await requirePermission(ctx, "expenses.settings");
   if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
   requireAllLocationAccess(auth);
   return auth;

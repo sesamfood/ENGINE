@@ -24,7 +24,7 @@ const MAX_BODY_BYTES = 1_048_576;
 const MAX_AUTHORIZATION_BYTES = 512;
 const MAX_IDEMPOTENCY_KEY_BYTES = 255;
 
-type VerifiedPrincipal = {
+export type VerifiedPrincipal = {
   apiKeyId: string;
   organizationId: string;
   name: string;
@@ -106,6 +106,13 @@ function bearerKey(request: Request) {
     });
   }
   return match[1];
+}
+
+export async function authenticateApiKeyRequest(
+  request: Request,
+  currentRequestId: string,
+) {
+  return await authenticate(request, currentRequestId);
 }
 
 async function authenticate(request: Request, currentRequestId: string) {
