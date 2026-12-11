@@ -300,8 +300,9 @@ const categories: AdministrationCategory[] = [
         permissions: ["dashboard.manage"],
       },
       {
-        title: "API",
-        description: "Administrér API-nøgler til organisationens REST API.",
+        title: "MCP og API",
+        description:
+          "Administrér API-nøgler til MCP-opsætning og organisationens REST API.",
         href: "/administration/api",
         icon: KeyRoundIcon,
         permissions: ["apiKeys.manage"],

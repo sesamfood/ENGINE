@@ -78,6 +78,7 @@ import {
 } from "@/components/ui/table";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { McpSetupCard } from "@/components/organization/mcp-setup-card";
 
 type LocationPolicy =
   | { kind: "all" }
@@ -819,7 +820,8 @@ export function ApiKeyManagement() {
           <div className="flex flex-col gap-1.5">
             <CardTitle>API-nøgler</CardTitle>
             <CardDescription>
-              Opret og administrér sikre adgangsnøgler til organisationens REST API.
+              Opret og administrér sikre adgangsnøgler til organisationens
+              MCP-server og REST API.
             </CardDescription>
           </div>
           <Button
@@ -981,6 +983,8 @@ export function ApiKeyManagement() {
           ) : null}
         </CardContent>
       </Card>
+
+      <McpSetupCard />
 
       <Dialog
         open={createOpen}

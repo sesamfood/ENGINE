@@ -80,7 +80,7 @@ const sectionTitles = [
   { value: "sidebar", label: "Sidemenu" },
   { value: "feedback", label: "Feedback" },
   { value: "appearance", label: "Udseende" },
-  { value: "api", label: "API" },
+  { value: "api", label: "MCP og API" },
   { value: "receipt-scan", label: "Scan kasserapport" },
 ];
 
