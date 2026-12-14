@@ -8,7 +8,7 @@ import { internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import type { ActionCtx } from "../../_generated/server";
 import { action, internalMutation, mutation, query } from "../../_generated/server";
-import { requireHumanPrincipal, requireIntegrationManager } from "../../lib/auth";
+import { requireIntegrationManager, requireVerifiedActor } from "../../lib/auth";
 import { recordAudit } from "../../lib/audit";
 import { invalidateSalesStockMappings } from "../../lib/salesStock";
 import {
@@ -248,8 +248,13 @@ export const saveConfiguration = internalMutation({
       v.object({ onlinePosProductId: v.number(), name: v.string() }),
     ),
     groups: v.array(menuGroupInputValidator),
-    actorUserId: v.string(),
+    actorKind: v.optional(
+      v.union(v.literal("user"), v.literal("apiKey"), v.literal("support")),
+    ),
+    actorUserId: v.union(v.string(), v.null()),
+    actorApiKeyId: v.optional(v.union(v.string(), v.null())),
     actorName: v.string(),
+    requestId: v.optional(v.union(v.string(), v.null())),
   },
   returns: v.id("onlinePosMenus"),
   handler: async (ctx, args) => {
@@ -445,8 +450,11 @@ export const saveConfiguration = internalMutation({
       ctx,
       {
         organizationId: args.organizationId,
+        principalKind: args.actorKind ?? "user",
         userId: args.actorUserId,
+        apiKeyId: args.actorApiKeyId ?? null,
         userName: args.actorName,
+        requestId: args.requestId ?? null,
       },
       {
         action: current ? "onlinePos.menuUpdated" : "onlinePos.menuCreated",
@@ -472,7 +480,7 @@ export const save = action({
   },
   returns: v.id("onlinePosMenus"),
   handler: async (ctx, args): Promise<Id<"onlinePosMenus">> => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
     const name = normalizeMenuName(args.name);
     if (
@@ -517,8 +525,11 @@ export const save = action({
         name,
         menuProduct,
         groups,
+        actorKind: auth.principalKind,
         actorUserId: auth.userId,
+        actorApiKeyId: auth.apiKeyId,
         actorName: auth.userName,
+        requestId: auth.requestId,
       },
     );
     return menuId;
@@ -565,7 +576,7 @@ export const remove = mutation({
   args: { menuId: v.id("onlinePosMenus") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
     const menu = await ctx.db.get("onlinePosMenus", args.menuId);
     if (!menu || menu.organizationId !== auth.organizationId) {
@@ -592,7 +603,7 @@ export const linkSoldProduct = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
     const master = await getOnlinePosMaster(
       ctx,
@@ -672,7 +683,7 @@ export const unlinkOnlinePosProduct = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
     const menu = await ctx.db.get("onlinePosMenus", args.menuId);
     if (!menu || menu.organizationId !== auth.organizationId) {

@@ -140,6 +140,7 @@ import type * as lib_locationMutations from "../lib/locationMutations.js";
 import type * as lib_locationProducts from "../lib/locationProducts.js";
 import type * as lib_locations from "../lib/locations.js";
 import type * as lib_masterData from "../lib/masterData.js";
+import type * as lib_memberLifecycle from "../lib/memberLifecycle.js";
 import type * as lib_menuGroups from "../lib/menuGroups.js";
 import type * as lib_monthlyKpiValidators from "../lib/monthlyKpiValidators.js";
 import type * as lib_notion from "../lib/notion.js";
@@ -362,6 +363,7 @@ declare const fullApi: ApiFromModules<{
   "lib/locationProducts": typeof lib_locationProducts;
   "lib/locations": typeof lib_locations;
   "lib/masterData": typeof lib_masterData;
+  "lib/memberLifecycle": typeof lib_memberLifecycle;
   "lib/menuGroups": typeof lib_menuGroups;
   "lib/monthlyKpiValidators": typeof lib_monthlyKpiValidators;
   "lib/notion": typeof lib_notion;

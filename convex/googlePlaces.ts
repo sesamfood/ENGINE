@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
-import { requireHumanPrincipal, requireLocationAccess, requireLocationManager, requireDashboardViewer } from "./lib/auth";
+import { requireHumanPrincipal, requireLocationAccess, requireLocationManager, requireDashboardViewer, requireVerifiedActor } from "./lib/auth";
 import { setForecastProfile } from "./lib/forecastSettings";
 import { updateLocationWithAuth, throwHumanLocationMutationError } from "./lib/locationMutations";
 import { GooglePlacesError, googlePlaceIdSchema, googleSessionTokenSchema, readGoogleDetails, readGooglePoint, searchGooglePlaces, verifyGooglePlace } from "./lib/googlePlaces";
@@ -23,7 +23,7 @@ export const locationContext = internalQuery({
   args: { locationId: v.id("locations") },
   returns: contextValidator,
   handler: async (ctx, { locationId }) => {
-    const auth = requireHumanPrincipal(await requireLocationManager(ctx));
+    const auth = requireVerifiedActor(await requireLocationManager(ctx));
     requireLocationAccess(auth, locationId);
     const location = await ctx.db.get("locations", locationId);
     if (!location || location.organizationId !== auth.organizationId) throw new ConvexError("Lokationen blev ikke fundet");
@@ -132,7 +132,7 @@ export const commitLocation = internalMutation({
   }).fields,
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireLocationManager(ctx));
+    const auth = requireVerifiedActor(await requireLocationManager(ctx));
     requireLocationAccess(auth, args.locationId);
     const location = await ctx.db.get("locations", args.locationId);
     if (!location || location.organizationId !== auth.organizationId || auth.organizationId !== args.organizationId) throw new ConvexError("Lokationen blev ikke fundet");

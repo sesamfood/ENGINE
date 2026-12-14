@@ -2,7 +2,7 @@ import type { FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { hasPermission } from "../auth-permissions";
+import { hasPermission, type PermissionId } from "../auth-permissions";
 import { featureLabels, type FeatureId } from "../features";
 import { integrationRegistry, type IntegrationId } from "../../integrations/registry";
 import {
@@ -29,6 +29,10 @@ export type ConvexClientLike = {
     mutation: Mutation,
     args: Mutation["_args"],
   ) => Promise<FunctionReturnType<Mutation>>;
+  action: <Action extends FunctionReference<"action">>(
+    action: Action,
+    args: Action["_args"],
+  ) => Promise<FunctionReturnType<Action>>;
 };
 
 export type RuntimeAccessSnapshot = {
@@ -156,25 +160,38 @@ export async function loadRuntimeAccess(
   };
 }
 
-export function evaluateSectionAvailability(
+export type AvailabilityRequirements = {
+  title: string;
+  feature?: FeatureId;
+  integration?: IntegrationId;
+  requiredPermissions: readonly PermissionId[];
+  /** When set, the caller must hold at least one of these permissions (in addition to requiredPermissions). */
+  anyPermissions?: readonly PermissionId[];
+  readPermissions?: readonly PermissionId[];
+  requiresAllLocations?: boolean;
+  /** When true, a disabled feature blocks execution (default false for settings sections). */
+  requireEnabledFeature?: boolean;
+};
+
+export function evaluateAvailability(
   runtime: RuntimeAccessSnapshot,
-  section: SettingsSectionDefinition,
+  req: AvailabilityRequirements,
 ): SectionAvailability {
-  if (section.feature && runtime.nonEntitledFeatures.has(section.feature)) {
+  if (req.feature && runtime.nonEntitledFeatures.has(req.feature)) {
     return {
       available: false,
       canRead: false,
       canWrite: false,
       status: "not_entitled",
-      reason: `Funktionen ${featureLabels[section.feature]} er ikke en del af organisationens abonnement.`,
+      reason: `Funktionen ${featureLabels[req.feature]} er ikke en del af organisationens abonnement.`,
       actionHint:
         "Kontakt platformadministrator for at opgradere abonnementet, hvis funktionen skal bruges.",
     };
   }
 
-  if (section.integration) {
-    const name = integrationNames[section.integration];
-    if (runtime.integrations.unavailable.has(section.integration)) {
+  if (req.integration) {
+    const name = integrationNames[req.integration];
+    if (runtime.integrations.unavailable.has(req.integration)) {
       return {
         available: false,
         canRead: false,
@@ -185,61 +202,82 @@ export function evaluateSectionAvailability(
           "Kontakt platformadministrator for at tilkøbe integrationen.",
       };
     }
-    if (!runtime.integrations[section.integration]) {
+    if (!runtime.integrations[req.integration]) {
       return {
         available: false,
         canRead: false,
         canWrite: false,
         status: "integration_disabled",
         reason: `Integrationen ${name} er ikke aktiveret i organisationen.`,
-        actionHint: `Aktivér '${section.integration}' via sektionen 'integrations' først, og forbind derefter legitimationsoplysninger i Administration → Integrationer.`,
+        actionHint: `Aktivér '${req.integration}' via sektionen 'integrations' først, og forbind derefter legitimationsoplysninger i Administration → Integrationer.`,
       };
     }
   }
 
-  const canWrite = section.requiredPermissions.every((permission) =>
+  const hasAllRequired = req.requiredPermissions.every((permission) =>
     hasPermission(runtime.role, runtime.permissions, permission),
   );
-  const readPerms = section.readPermissions ?? section.requiredPermissions;
-  const canRead =
-    canWrite ||
-    readPerms.some((permission) =>
+  const hasAnyRequired =
+    !req.anyPermissions ||
+    req.anyPermissions.length === 0 ||
+    req.anyPermissions.some((permission) =>
       hasPermission(runtime.role, runtime.permissions, permission),
     );
+  const canWrite = hasAllRequired && hasAnyRequired;
+  const canRead =
+    canWrite ||
+    (req.readPermissions !== undefined &&
+      req.readPermissions.some((permission) =>
+        hasPermission(runtime.role, runtime.permissions, permission),
+      ));
 
   if (!canRead && !canWrite) {
+    const reason = !hasAllRequired
+      ? `API-nøglen mangler påkrævet rettighed: ${req.requiredPermissions.join(", ")}.`
+      : `API-nøglen mangler mindst én påkrævet rettighed: ${(req.anyPermissions ?? []).join(" eller ")}.`;
     return {
       available: false,
       canRead: false,
       canWrite: false,
       status: "missing_permission",
-      reason: `API-nøglen mangler påkrævet rettighed: ${section.requiredPermissions.join(", ")}.`,
+      reason,
       actionHint:
         "En Administrator kan opdatere API-nøglens rettigheder under Administration → API.",
     };
   }
 
-  if (section.requiresAllLocations && !runtime.locationScope.all) {
+  if (req.requiresAllLocations && !runtime.locationScope.all) {
     return {
       available: false,
       canRead: false,
       canWrite: false,
       status: "requires_all_locations",
-      reason: `Sektionen ${section.title} kræver adgang til alle lokationer i organisationen.`,
+      reason: `${req.title} kræver adgang til alle lokationer i organisationen.`,
       actionHint:
         "Opret eller opdatér API-nøglen med adgang til alle lokationer under Administration → API.",
     };
   }
 
-  if (section.feature && runtime.disabledFeatures.has(section.feature)) {
+  if (req.feature && runtime.disabledFeatures.has(req.feature)) {
+    if (req.requireEnabledFeature) {
+      return {
+        available: false,
+        canRead: false,
+        canWrite: false,
+        status: "feature_disabled",
+        featureCurrentlyDisabled: true,
+        reason: `Modulet ${featureLabels[req.feature]} er slået fra i organisationen.`,
+        actionHint: `Slå '${req.feature}' til i sektionen 'features' først.`,
+      };
+    }
     return {
       available: true,
       canRead,
       canWrite,
       status: "feature_disabled",
       featureCurrentlyDisabled: true,
-      reason: `Modulet ${featureLabels[section.feature]} er slået fra i organisationen, men indstillingerne kan stadig konfigureres på forhånd.`,
-      actionHint: `Slå '${section.feature}' til i sektionen 'features', når modulet skal tages i brug.`,
+      reason: `Modulet ${featureLabels[req.feature]} er slået fra i organisationen, men indstillingerne kan stadig konfigureres på forhånd.`,
+      actionHint: `Slå '${req.feature}' til i sektionen 'features', når modulet skal tages i brug.`,
     };
   }
 
@@ -249,6 +287,20 @@ export function evaluateSectionAvailability(
     canWrite,
     status: "available",
   };
+}
+
+export function evaluateSectionAvailability(
+  runtime: RuntimeAccessSnapshot,
+  section: SettingsSectionDefinition,
+): SectionAvailability {
+  return evaluateAvailability(runtime, {
+    title: `Sektionen ${section.title}`,
+    feature: section.feature,
+    integration: section.integration,
+    requiredPermissions: section.requiredPermissions,
+    readPermissions: section.readPermissions,
+    requiresAllLocations: section.requiresAllLocations,
+  });
 }
 
 export function extractErrorMessage(error: unknown): string {
@@ -361,6 +413,8 @@ export async function listSettingsOverview(
     hasAllLocationsAccess: runtime.locationScope.all,
     locations: runtime.locations,
     sections,
+    operationsHint:
+      "Brug `list_operations`, `read_data` og `run_operation` til at administrere produkter, kategorier, enheder, beholdere, lokationer, Count-områder, leverandører, Food safety-kontroller, brugere, roller og integrationer.",
   };
 }
 
@@ -816,7 +870,7 @@ async function readSettingsSectionWithRuntime(
             notionProject: settings.notionProject,
           },
           notes: [
-            "Hemmelige nøgler (linearApiKey, notionToken) returneres aldrig ved læsning, men bevares hvis de udelades ved opdatering.",
+            "Hemmelige nøgler (Linear API-nøgle og Notion-token) håndteres aldrig via MCP. Indtast dem under Administration → Feedback (/administration/feedback).",
           ],
         };
       }
@@ -1762,17 +1816,11 @@ async function updateSettingsSectionWithRuntime(
           enabled: proposedSafe.enabled,
           destination: proposedSafe.destination,
           ...(typeof merged.email === "string" ? { email: merged.email } : {}),
-          ...(typeof changes.linearApiKey === "string"
-            ? { linearApiKey: changes.linearApiKey }
-            : {}),
           ...(typeof merged.linearTeamId === "string"
             ? { linearTeamId: merged.linearTeamId }
             : {}),
           ...(typeof merged.linearTeamName === "string"
             ? { linearTeamName: merged.linearTeamName }
-            : {}),
-          ...(typeof changes.notionToken === "string"
-            ? { notionToken: changes.notionToken }
             : {}),
           ...(typeof merged.notionDatabaseId === "string"
             ? { notionDatabaseId: merged.notionDatabaseId }

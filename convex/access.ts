@@ -1,14 +1,19 @@
-import { organizationRoleCatalog } from "./lib/roles";
+import {
+  assertApiKeyRoleWithinCeiling,
+  organizationRoleCatalog,
+} from "./lib/roles";
 import { kioskDashboardValidator } from "./lib/dashboardValidators";
 import { ConvexError, v } from "convex/values";
 import {
   dataGranularities,
+  hasPermission,
   isPermissionId,
   permissionsForRole,
   systemRoleKeys,
   systemRoleNames,
 } from "../lib/auth-permissions";
 import {
+  action,
   internalMutation,
   internalQuery,
   mutation,
@@ -18,7 +23,16 @@ import {
 } from "./_generated/server";
 import { getDatabaseAdapter } from "./auth";
 import { internal } from "./_generated/api";
+import { deleteKioskAccountRecords } from "./kiosk";
 import { listScopedLocationOptions } from "./locations";
+import {
+  ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS,
+  ORGANIZATION_MEMBERSHIP_LIMIT,
+  hasAnotherAdminMember,
+  sendOrganizationInvitationEmail,
+} from "./lib/memberLifecycle";
+import { rateLimiter } from "./lib/rateLimits";
+import { getTestOrganization } from "./lib/testOrganizations";
 import {
   getKioskSettings,
   kioskPinOpen,
@@ -544,7 +558,7 @@ export const createRole = mutation({
       key,
       name,
       isSystem: false,
-      granularity: "detail",
+      granularity: auth.principalKind === "apiKey" ? auth.granularity : "detail",
       updatedAt: Date.now(),
     });
     await ctx.db.insert("rolePermissions", {
@@ -562,6 +576,9 @@ export const renameRole = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requirePermission(ctx, "roles.manage");
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role, {
+      forbidOwnRole: true,
+    });
     const role = await ctx.db
       .query("roles")
       .withIndex("by_organizationId_and_key", (q) =>
@@ -584,6 +601,9 @@ export const deleteRole = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requirePermission(ctx, "roles.manage");
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role, {
+      forbidOwnRole: true,
+    });
     const role = await ctx.db
       .query("roles")
       .withIndex("by_organizationId_and_key", (q) =>
@@ -672,6 +692,11 @@ export const saveRolePermissions = mutation({
     ) {
       throw new ConvexError("Datavisningen findes ikke");
     }
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role, {
+      forbidOwnRole: true,
+      nextPermissions: permissions,
+      nextGranularity: args.granularity,
+    });
     await assertManagementRoleRemains(ctx, auth.organizationId, {
       role: args.role,
       permissions,
@@ -787,6 +812,7 @@ export const setMemberLocationAccess = mutation({
     });
     if (!member)
       throw new ConvexError("Brugeren er ikke tilknyttet organisationen");
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
     const locationIds = [...new Set(args.locationIds)];
     if (args.scope === "selected" && locationIds.length === 0) {
       throw new ConvexError("Vælg mindst én lokation");
@@ -864,6 +890,623 @@ export const setMemberLocationAccess = mutation({
             ? `Brugeren har fået adgang til operatøren ${operatorName}`
             : `Brugeren har fået adgang til ${locationIds.length} lokationer`,
       reason,
+    });
+    return null;
+  },
+});
+
+// The app manages members through Better Auth, which also guards the admin role.
+// These functions are the API key equivalent and must not bypass it for people.
+async function requireApiKeyMemberManager(ctx: QueryCtx | MutationCtx) {
+  const auth = await requireMemberManager(ctx);
+  if (auth.principalKind !== "apiKey") {
+    throw new ConvexError("Handlingen kræver en API-nøgle");
+  }
+  return auth;
+}
+
+type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  image?: string | null;
+};
+
+type AuthInvitation = {
+  id: string;
+  organizationId: string;
+  email: string;
+  role?: string | null;
+  status: string;
+  expiresAt: Date | number;
+  createdAt: Date | number;
+  inviterId: string;
+};
+
+type AuthOrganization = {
+  id: string;
+  name: string;
+};
+
+function toTimestampMs(value: Date | number) {
+  return value instanceof Date ? value.getTime() : value;
+}
+
+function normalizeEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ConvexError("Indtast en gyldig e-mailadresse");
+  }
+  return email;
+}
+
+async function isOrganizationRoleRegistered(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  role: string,
+) {
+  if (systemRoleKeys.includes(role as never)) return true;
+  return Boolean(
+    await ctx.db
+      .query("roles")
+      .withIndex("by_organizationId_and_key", (q) =>
+        q.eq("organizationId", organizationId).eq("key", role),
+      )
+      .unique(),
+  );
+}
+
+async function assertAnotherManagementMemberRemains(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  member: AuthMember,
+  nextRole?: string,
+) {
+  const { roles, permissionRows, configured } = await organizationRoleCatalog(
+    ctx,
+    organizationId,
+  );
+  const isManagementRole = (roleKey: string) => {
+    const perms = permissionsForRole(roleKey, configured.get(roleKey));
+    return perms.includes("roles.manage") && perms.includes("members.manage");
+  };
+  if (!isManagementRole(member.role)) return;
+  if (nextRole && isManagementRole(nextRole)) return;
+
+  const roleKeys = new Set<string>([
+    ...systemRoleKeys,
+    ...roles.map((role) => role.key),
+    ...permissionRows.map((row) => row.role),
+  ]);
+  const managementRoleKeys = [...roleKeys].filter(isManagementRole);
+  const adapter = getDatabaseAdapter(ctx);
+  const memberGroups = await Promise.all(
+    managementRoleKeys.map((roleKey) =>
+      adapter.findMany<AuthMember>({
+        model: "member",
+        where: [
+          { field: "organizationId", value: organizationId },
+          { field: "role", value: roleKey },
+        ],
+        limit: 2,
+      }),
+    ),
+  );
+  const hasOtherManager = memberGroups
+    .flat()
+    .some((candidate) => candidate.id !== member.id);
+  if (!hasOtherManager) {
+    throw new ConvexError(
+      "Den sidste bruger med adgang til at administrere roller og brugere kan ikke fjernes eller skifte rolle",
+    );
+  }
+}
+
+export const listMembers = query({
+  args: {
+    search: v.optional(v.string()),
+    role: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
+  returns: v.object({
+    members: v.array(
+      v.object({
+        id: v.string(),
+        userId: v.string(),
+        role: v.string(),
+        isKioskAccount: v.boolean(),
+        kioskLocationId: v.union(v.string(), v.null()),
+        user: v.object({
+          id: v.string(),
+          name: v.string(),
+          email: v.string(),
+          image: v.union(v.string(), v.null()),
+        }),
+        locationAccess: v.object({
+          scope: v.union(
+            v.literal("all"),
+            v.literal("selected"),
+            v.literal("operator"),
+          ),
+          locationIds: v.array(v.id("locations")),
+          operatorId: v.union(v.id("operators"), v.null()),
+        }),
+      }),
+    ),
+    total: v.number(),
+    truncated: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    const limit = Math.max(1, Math.min(200, Math.floor(args.limit ?? 100)));
+    const adapter = getDatabaseAdapter(ctx);
+    const [members, accessRows] = await Promise.all([
+      adapter.findMany<AuthMember>({
+        model: "member",
+        where: [
+          { field: "organizationId", value: auth.organizationId },
+          ...(args.role ? [{ field: "role", value: args.role }] : []),
+        ],
+        limit: 201,
+      }),
+      ctx.db
+        .query("memberLocationAccess")
+        .withIndex("by_organizationId", (q) =>
+          q.eq("organizationId", auth.organizationId),
+        )
+        .take(500),
+    ]);
+    const accessByUserId = new Map(accessRows.map((row) => [row.userId, row]));
+    const users = await Promise.all(
+      members.map((member) =>
+        adapter.findOne<AuthUser>({
+          model: "user",
+          where: [{ field: "id", value: member.userId }],
+        }),
+      ),
+    );
+    const search = args.search?.trim().toLocaleLowerCase("da") ?? "";
+    const mapped = members.flatMap((member, index) => {
+      const user = users[index];
+      if (!user) return [];
+      if (
+        search &&
+        !`${user.name} ${user.email}`.toLocaleLowerCase("da").includes(search)
+      ) {
+        return [];
+      }
+      const access = accessByUserId.get(member.userId);
+      return [
+        {
+          id: member.id,
+          userId: member.userId,
+          role: member.role,
+          isKioskAccount: Boolean(member.kioskLocationId),
+          kioskLocationId: member.kioskLocationId ?? null,
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            image: user.image ?? null,
+          },
+          locationAccess: access
+            ? {
+                scope: access.scope,
+                locationIds: access.locationIds,
+                operatorId: access.operatorId ?? null,
+              }
+            : {
+                scope: "all" as const,
+                locationIds: [],
+                operatorId: null,
+              },
+        },
+      ];
+    });
+    return {
+      members: mapped.slice(0, limit),
+      total: mapped.length,
+      truncated: mapped.length > limit || members.length > 200,
+    };
+  },
+});
+
+export const listInvitations = query({
+  args: {
+    status: v.optional(
+      v.union(
+        v.literal("pending"),
+        v.literal("accepted"),
+        v.literal("rejected"),
+        v.literal("canceled"),
+        v.literal("all"),
+      ),
+    ),
+    limit: v.optional(v.number()),
+  },
+  returns: v.object({
+    invitations: v.array(
+      v.object({
+        id: v.string(),
+        email: v.string(),
+        role: v.string(),
+        status: v.string(),
+        expiresAt: v.number(),
+        createdAt: v.number(),
+        inviterId: v.string(),
+      }),
+    ),
+    total: v.number(),
+    truncated: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    const status = args.status ?? "pending";
+    const limit = Math.max(1, Math.min(200, Math.floor(args.limit ?? 100)));
+    const rows = await getDatabaseAdapter(ctx).findMany<AuthInvitation>({
+      model: "invitation",
+      where: [
+        { field: "organizationId", value: auth.organizationId },
+        ...(status === "all" ? [] : [{ field: "status", value: status }]),
+      ],
+      limit: limit + 1,
+    });
+    const truncated = rows.length > limit;
+    const invitations = rows.slice(0, limit).map((row) => ({
+      id: row.id,
+      email: row.email,
+      role: row.role ?? "member",
+      status: row.status,
+      expiresAt: toTimestampMs(row.expiresAt),
+      createdAt: toTimestampMs(row.createdAt),
+      inviterId: row.inviterId,
+    }));
+    return { invitations, total: invitations.length, truncated };
+  },
+});
+
+export const prepareMemberInvitation = internalMutation({
+  args: {
+    email: v.string(),
+    role: v.string(),
+    resend: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    invitationId: v.string(),
+    email: v.string(),
+    role: v.string(),
+    organizationId: v.string(),
+    organizationName: v.string(),
+    inviterName: v.string(),
+    expiresAt: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    requireAllLocationAccess(auth);
+    if (!hasPermission(auth.role, auth.permissions, "roles.manage")) {
+      throw new ConvexError("Du har ikke adgang til at administrere roller");
+    }
+    const rate = await rateLimiter.limit(ctx, "memberInvitation", {
+      key: auth.organizationId,
+    });
+    if (!rate.ok) {
+      throw new ConvexError(
+        "Der er sendt for mange invitationer på kort tid. Prøv igen om lidt.",
+      );
+    }
+    if (await getTestOrganization(ctx, auth.organizationId)) {
+      throw new ConvexError(
+        "Brugere får adgang til testorganisationen via kildeorganisationen",
+      );
+    }
+    const email = normalizeEmail(args.email);
+    if (!(await isOrganizationRoleRegistered(ctx, auth.organizationId, args.role))) {
+      throw new ConvexError("Ugyldig organisationsrolle");
+    }
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
+
+    const adapter = getDatabaseAdapter(ctx);
+    const [organization, existingMembers, existingUser, existingInvitations] =
+      await Promise.all([
+        adapter.findOne<AuthOrganization>({
+          model: "organization",
+          where: [{ field: "id", value: auth.organizationId }],
+        }),
+        adapter.findMany<AuthMember>({
+          model: "member",
+          where: [{ field: "organizationId", value: auth.organizationId }],
+          limit: ORGANIZATION_MEMBERSHIP_LIMIT,
+        }),
+        adapter.findOne<AuthUser>({
+          model: "user",
+          where: [{ field: "email", value: email }],
+        }),
+        adapter.findMany<AuthInvitation>({
+          model: "invitation",
+          where: [
+            { field: "organizationId", value: auth.organizationId },
+            { field: "email", value: email },
+            { field: "status", value: "pending" },
+          ],
+          limit: 20,
+        }),
+      ]);
+    if (!organization) {
+      throw new ConvexError("Organisationen blev ikke fundet");
+    }
+    if (existingMembers.length >= ORGANIZATION_MEMBERSHIP_LIMIT) {
+      throw new ConvexError(
+        `Organisationen kan højst have ${ORGANIZATION_MEMBERSHIP_LIMIT} brugere`,
+      );
+    }
+    if (
+      existingUser &&
+      existingMembers.some((member) => member.userId === existingUser.id)
+    ) {
+      throw new ConvexError("Brugeren er allerede tilknyttet organisationen");
+    }
+    const now = Date.now();
+    const activePending = existingInvitations.filter(
+      (inv) => toTimestampMs(inv.expiresAt) > now,
+    );
+    if (activePending.length > 0 && args.resend === false) {
+      throw new ConvexError(
+        "Der findes allerede en afventende invitation til denne e-mailadresse",
+      );
+    }
+    for (const pending of existingInvitations) {
+      if (pending.role) {
+        await assertApiKeyRoleWithinCeiling(ctx, auth, pending.role);
+      }
+      await adapter.update({
+        model: "invitation",
+        where: [{ field: "id", value: pending.id }],
+        update: { status: "canceled" },
+      });
+    }
+
+    const { apiKeyId } = auth;
+    if (!apiKeyId) {
+      throw new ConvexError("API-nøglen er ugyldig");
+    }
+    const policy = await ctx.db
+      .query("apiKeyPolicies")
+      .withIndex("by_apiKeyId", (q) => q.eq("apiKeyId", apiKeyId))
+      .unique();
+    if (!policy || policy.organizationId !== auth.organizationId) {
+      throw new ConvexError("API-nøglen blev ikke fundet");
+    }
+    const creatorMember = await adapter.findOne<AuthMember>({
+      model: "member",
+      where: [
+        { field: "organizationId", value: auth.organizationId },
+        { field: "userId", value: policy.createdByUserId },
+      ],
+    });
+    if (!creatorMember) {
+      throw new ConvexError(
+        "API-nøglens opretter er ikke længere medlem af organisationen og kan ikke sende invitationer",
+      );
+    }
+    const creatorUser = await adapter.findOne<AuthUser>({
+      model: "user",
+      where: [{ field: "id", value: policy.createdByUserId }],
+    });
+    if (!creatorUser) {
+      throw new ConvexError(
+        "API-nøglens opretter blev ikke fundet og kan ikke sende invitationer",
+      );
+    }
+    const inviterId = creatorUser.id;
+    const inviterName = creatorUser.name || policy.createdByName;
+
+    const expiresAt = now + ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS * 1_000;
+    const created = await adapter.create<AuthInvitation>({
+      model: "invitation",
+      data: {
+        organizationId: auth.organizationId,
+        email,
+        role: args.role,
+        status: "pending",
+        expiresAt: new Date(expiresAt),
+        createdAt: new Date(now),
+        inviterId,
+      },
+    });
+
+    await recordAudit(ctx, auth, {
+      action: "members.invited",
+      entityTable: "invitation",
+      entityId: created.id,
+      summary: `Inviterede ${email} med rollen ${args.role}`,
+    });
+
+    return {
+      invitationId: created.id,
+      email,
+      role: args.role,
+      organizationId: auth.organizationId,
+      organizationName: organization.name,
+      inviterName,
+      expiresAt,
+    };
+  },
+});
+
+export const inviteMember = action({
+  args: {
+    email: v.string(),
+    role: v.string(),
+    resend: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    invitationId: v.string(),
+    email: v.string(),
+    role: v.string(),
+    expiresAt: v.number(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    invitationId: string;
+    email: string;
+    role: string;
+    expiresAt: number;
+  }> => {
+    const prepared = await ctx.runMutation(
+      internal.access.prepareMemberInvitation,
+      args,
+    );
+    await sendOrganizationInvitationEmail(ctx, {
+      invitationId: prepared.invitationId,
+      email: prepared.email,
+      organizationId: prepared.organizationId,
+      organizationName: prepared.organizationName,
+      inviterName: prepared.inviterName,
+    });
+    return {
+      invitationId: prepared.invitationId,
+      email: prepared.email,
+      role: prepared.role,
+      expiresAt: prepared.expiresAt,
+    };
+  },
+});
+
+export const cancelInvitation = mutation({
+  args: { invitationId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    requireAllLocationAccess(auth);
+    const adapter = getDatabaseAdapter(ctx);
+    const invitation = await adapter.findOne<AuthInvitation>({
+      model: "invitation",
+      where: [{ field: "id", value: args.invitationId }],
+    });
+    if (!invitation || invitation.organizationId !== auth.organizationId) {
+      throw new ConvexError("Invitationen blev ikke fundet");
+    }
+    if (invitation.status !== "pending") {
+      throw new ConvexError("Invitationen er ikke længere aktiv");
+    }
+    if (invitation.role) {
+      await assertApiKeyRoleWithinCeiling(ctx, auth, invitation.role);
+    }
+    await adapter.update({
+      model: "invitation",
+      where: [{ field: "id", value: invitation.id }],
+      update: { status: "canceled" },
+    });
+    await recordAudit(ctx, auth, {
+      action: "members.invitationCanceled",
+      entityTable: "invitation",
+      entityId: invitation.id,
+      summary: `Annullerede invitationen til ${invitation.email}`,
+    });
+    return null;
+  },
+});
+
+export const updateMemberRole = mutation({
+  args: { memberId: v.string(), role: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    requireAllLocationAccess(auth);
+    if (!hasPermission(auth.role, auth.permissions, "roles.manage")) {
+      throw new ConvexError("Du har ikke adgang til at administrere roller");
+    }
+    const adapter = getDatabaseAdapter(ctx);
+    const member = await adapter.findOne<AuthMember>({
+      model: "member",
+      where: [{ field: "id", value: args.memberId }],
+    });
+    if (!member || member.organizationId !== auth.organizationId) {
+      throw new ConvexError("Brugeren er ikke tilknyttet organisationen");
+    }
+    if (!(await isOrganizationRoleRegistered(ctx, auth.organizationId, args.role))) {
+      throw new ConvexError("Ugyldig organisationsrolle");
+    }
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
+    if (
+      member.role === "admin" &&
+      args.role !== "admin" &&
+      !(await hasAnotherAdminMember(adapter, auth.organizationId, member.id))
+    ) {
+      throw new ConvexError(
+        "Den sidste bruger med rollen Administrator kan ikke skifte rolle",
+      );
+    }
+    await assertAnotherManagementMemberRemains(
+      ctx,
+      auth.organizationId,
+      member,
+      args.role,
+    );
+    await adapter.update({
+      model: "member",
+      where: [{ field: "id", value: member.id }],
+      update: { role: args.role },
+    });
+    await recordAudit(ctx, auth, {
+      action: "members.roleChanged",
+      entityTable: "member",
+      entityId: member.id,
+      summary: `Ændrede rolle fra ${member.role} til ${args.role}`,
+    });
+    return null;
+  },
+});
+
+export const removeMember = mutation({
+  args: { memberId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireApiKeyMemberManager(ctx);
+    requireAllLocationAccess(auth);
+    const adapter = getDatabaseAdapter(ctx);
+    const member = await adapter.findOne<AuthMember>({
+      model: "member",
+      where: [{ field: "id", value: args.memberId }],
+    });
+    if (!member || member.organizationId !== auth.organizationId) {
+      throw new ConvexError("Brugeren er ikke tilknyttet organisationen");
+    }
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
+    if (
+      member.role === "admin" &&
+      !(await hasAnotherAdminMember(adapter, auth.organizationId, member.id))
+    ) {
+      throw new ConvexError(
+        "Den sidste bruger med rollen Administrator kan ikke fjernes",
+      );
+    }
+    await assertAnotherManagementMemberRemains(
+      ctx,
+      auth.organizationId,
+      member,
+    );
+    if (member.kioskLocationId) {
+      requireAllLocationAccess(auth);
+      if (!hasPermission(auth.role, auth.permissions, "roles.manage")) {
+        throw new ConvexError("Du har ikke adgang til at administrere roller");
+      }
+      await deleteKioskAccountRecords(ctx, auth.organizationId, member);
+    } else {
+      await adapter.delete({
+        model: "member",
+        where: [{ field: "id", value: member.id }],
+      });
+      await deleteMemberLocationAccess(ctx, auth.organizationId, member.userId);
+    }
+    await recordAudit(ctx, auth, {
+      action: "members.removed",
+      entityTable: "member",
+      entityId: member.id,
+      summary: `Fjernede brugeren ${member.userId} fra organisationen`,
     });
     return null;
   },

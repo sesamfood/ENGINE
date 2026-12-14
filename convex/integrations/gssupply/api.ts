@@ -80,7 +80,7 @@ export const saveConnection = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireCatalogManager(ctx, "gssupply");
+    const auth = requireHumanPrincipal(await requireCatalogManager(ctx, "gssupply"));
     if (auth.organizationId !== args.organizationId) {
       throw new ConvexError("Organisationen er ændret. Prøv igen");
     }

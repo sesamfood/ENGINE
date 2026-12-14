@@ -13,6 +13,7 @@ import {
   requireOrganization,
   requireOrganizationAdmin,
 } from "./lib/auth";
+import { assertApiKeyRoleWithinCeiling } from "./lib/roles";
 
 const pageIds = new Set<string>(kioskDestinations.map((page) => page.id));
 const roleValidator = v.union(
@@ -315,6 +316,7 @@ export const createAccount = mutation({
   returns: v.object({ memberId: v.string(), userId: v.string() }),
   handler: async (ctx, args) => {
     const auth = await requireKioskAccountManager(ctx);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
     const { organizationId } = auth;
     const settings = await ctx.db
       .query("kioskSettings")
@@ -394,6 +396,8 @@ export const updateAccount = mutation({
     const auth = await requireKioskAccountManager(ctx);
     const { organizationId } = auth;
     const member = await requireKioskMember(ctx, organizationId, args.memberId);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
     await requireLocation(ctx, organizationId, args.locationId);
     const name = args.name.trim();
     if (!name) throw new ConvexError("Navn er påkrævet");
@@ -431,8 +435,10 @@ export const setPassword = mutation({
   args: { memberId: v.string(), password: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { organizationId } = await requireKioskAccountManager(ctx);
+    const auth = await requireKioskAccountManager(ctx);
+    const { organizationId } = auth;
     const member = await requireKioskMember(ctx, organizationId, args.memberId);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
     validatePassword(args.password);
     const password = await (await createAuth(ctx).$context).password.hash(
       args.password,
@@ -453,8 +459,10 @@ export const revokeAccountSessions = mutation({
   args: { memberId: v.string() },
   returns: v.object({ revokedSessions: v.number() }),
   handler: async (ctx, args) => {
-    const { organizationId } = await requireKioskAccountManager(ctx);
+    const auth = await requireKioskAccountManager(ctx);
+    const { organizationId } = auth;
     const member = await requireKioskMember(ctx, organizationId, args.memberId);
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
     const adapter = getDatabaseAdapter(ctx);
     const revokedSessions = await adapter.count({
       model: "session",
@@ -471,40 +479,50 @@ export const revokeAccountSessions = mutation({
   },
 });
 
+export async function deleteKioskAccountRecords(
+  ctx: MutationCtx,
+  organizationId: string,
+  member: { id: string; userId: string },
+) {
+  const adapter = getDatabaseAdapter(ctx);
+  await adapter.deleteMany({
+    model: "session",
+    where: [{ field: "userId", value: member.userId }],
+  });
+  await adapter.deleteMany({
+    model: "account",
+    where: [{ field: "userId", value: member.userId }],
+  });
+  await adapter.delete({
+    model: "member",
+    where: [{ field: "id", value: member.id }],
+  });
+  const locationAccess = await ctx.db
+    .query("memberLocationAccess")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", organizationId).eq("userId", member.userId),
+    )
+    .unique();
+  if (locationAccess) {
+    await ctx.db.delete("memberLocationAccess", locationAccess._id);
+  }
+  const pages = await getAccountPages(ctx, organizationId, member.userId);
+  if (pages) await ctx.db.delete("kioskAccountPages", pages._id);
+  await adapter.delete({
+    model: "user",
+    where: [{ field: "id", value: member.userId }],
+  });
+}
+
 export const deleteAccount = mutation({
   args: { memberId: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { organizationId } = await requireKioskAccountManager(ctx);
+    const auth = await requireKioskAccountManager(ctx);
+    const { organizationId } = auth;
     const member = await requireKioskMember(ctx, organizationId, args.memberId);
-    const adapter = getDatabaseAdapter(ctx);
-    await adapter.deleteMany({
-      model: "session",
-      where: [{ field: "userId", value: member.userId }],
-    });
-    await adapter.deleteMany({
-      model: "account",
-      where: [{ field: "userId", value: member.userId }],
-    });
-    await adapter.delete({
-      model: "member",
-      where: [{ field: "id", value: member.id }],
-    });
-    const locationAccess = await ctx.db
-      .query("memberLocationAccess")
-      .withIndex("by_organizationId_and_userId", (q) =>
-        q.eq("organizationId", organizationId).eq("userId", member.userId),
-      )
-      .unique();
-    if (locationAccess) {
-      await ctx.db.delete("memberLocationAccess", locationAccess._id);
-    }
-    const pages = await getAccountPages(ctx, organizationId, member.userId);
-    if (pages) await ctx.db.delete("kioskAccountPages", pages._id);
-    await adapter.delete({
-      model: "user",
-      where: [{ field: "id", value: member.userId }],
-    });
+    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
+    await deleteKioskAccountRecords(ctx, organizationId, member);
     return null;
   },
 });

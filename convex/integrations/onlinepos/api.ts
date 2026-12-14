@@ -25,6 +25,7 @@ import {
 import {
   requireAllLocationAccess,
   requireHumanPrincipal,
+  requireVerifiedActor,
   requireIntegrationManager,
   requireLocationAccess,
 } from "../../lib/auth";
@@ -239,7 +240,7 @@ export const renameConnection = mutation({
     const auth = await requireIntegrationManager(ctx);
     await requireIntegrationEnabled(ctx, auth.organizationId, "onlinepos");
     requireAllLocationAccess(auth);
-    requireHumanPrincipal(auth);
+    requireVerifiedActor(auth);
     const master = await getOnlinePosMaster(
       ctx,
       auth.organizationId,

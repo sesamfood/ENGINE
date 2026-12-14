@@ -31,11 +31,7 @@ const MAX_API_KEYS = 50;
 const MAX_NAME_LENGTH = 100;
 const MAX_EXPIRY_MS = 365 * 24 * 60 * 60 * 1_000;
 const MIN_EXPIRY_MS = 24 * 60 * 60 * 1_000;
-const humanOnlyPermissions = new Set([
-  "apiKeys.manage",
-  "members.manage",
-  "roles.manage",
-]);
+const humanOnlyPermissions = new Set(["apiKeys.manage"]);
 
 const locationPolicyValidator = v.union(
   v.object({ kind: v.literal("all") }),

@@ -43,4 +43,9 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: MINUTE,
     rate: 30,
   },
+  memberInvitation: {
+    kind: "fixed window",
+    period: 10 * MINUTE,
+    rate: 20,
+  },
 });

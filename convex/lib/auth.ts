@@ -556,6 +556,25 @@ export function requireHumanPrincipal(auth: OrganizationAuth) {
   };
 }
 
+export function requireVerifiedActor(auth: OrganizationAuth) {
+  if (auth.principalKind === "apiKey") {
+    if (!auth.apiKeyId) {
+      throw new ConvexError("API-nøglen er ugyldig");
+    }
+    return {
+      ...auth,
+      actorId: `apiKey:${auth.apiKeyId}`,
+      anonymousSeed: `apiKey:${auth.apiKeyId}`,
+    };
+  }
+  const human = requireHumanPrincipal(auth);
+  return {
+    ...human,
+    actorId: human.userId,
+    anonymousSeed: human.sessionId,
+  };
+}
+
 export async function requireOrganization(
   ctx: AuthContext,
 ): Promise<OrganizationAuth> {

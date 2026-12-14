@@ -107,7 +107,7 @@ export const saveConnection = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { organizationId, ...fields }) => {
-    const auth = await requireCatalogManager(ctx, "abcatering");
+    const auth = requireHumanPrincipal(await requireCatalogManager(ctx, "abcatering"));
     if (auth.organizationId !== organizationId) {
       throw new ConvexError("Organisationen er ændret. Prøv igen");
     }

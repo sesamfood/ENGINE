@@ -5,7 +5,7 @@ import { action, internalMutation, mutation, query, type ActionCtx, type Mutatio
 import { decryptCredential, encryptCredential, ensureOrganizationCredentialKey } from "../credentials";
 import { requireIntegrationEnabled } from "../state";
 import { recordAudit } from "../../lib/audit";
-import { requireAllLocationAccess, requireHumanPrincipal, requireIntegrationManager } from "../../lib/auth";
+import { requireAllLocationAccess, requireHumanPrincipal, requireIntegrationManager, requireVerifiedActor } from "../../lib/auth";
 import { DEFAULT_CURRENCY } from "../../../lib/dashboard/types";
 import { getEconomicSelf, listEconomicJournals, type EconomicCredentials } from "./lib/api";
 
@@ -132,7 +132,7 @@ export const disconnect = mutation({
   args: { expectedOrganizationId: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireManager(ctx);
+    const auth = requireVerifiedActor(await requireOptionsManager(ctx));
     requireExpectedOrganization(auth.organizationId, args.expectedOrganizationId);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
     if (!settings) return null;
