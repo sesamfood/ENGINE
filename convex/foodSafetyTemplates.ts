@@ -15,7 +15,7 @@ import {
   foodSafetyScheduleValidator,
 } from "./lib/foodSafetyValidators";
 import {
-  requireHumanPrincipal,
+  requireVerifiedActor,
   requireLocationAccess,
   requireOrganization,
   requireFoodSafetyManager,
@@ -460,7 +460,7 @@ export const createTemplate = mutation({
   returns: v.id("foodSafetyTemplates"),
   handler: async (ctx, args) => {
     const auth = await requireFoodSafetyManager(ctx);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     const activeCount = await ctx.db
       .query("foodSafetyTemplates")
       .withIndex("by_organizationId_and_status_and_normalizedName", (q) => q.eq("organizationId", auth.organizationId).eq("status", "active"))
@@ -475,7 +475,7 @@ export const createTemplate = mutation({
       normalizedName: validated.normalizedName,
       currentVersion: 1,
       status: "active",
-      createdBy: human.userId,
+      createdBy: actor.actorId,
       updatedAt: now,
     });
     await ctx.db.insert("foodSafetyTemplateVersions", {
@@ -499,8 +499,8 @@ export const createTemplate = mutation({
       ...(validated.responsibleRole === undefined ? {} : { responsibleRole: validated.responsibleRole }),
       validFrom: now,
       createdAt: now,
-      createdBy: human.userId,
-      createdByName: human.userName,
+      createdBy: actor.actorId,
+      createdByName: actor.userName,
     });
     await recordAudit(ctx, auth, {
       action: "foodSafety.templateCreated",
@@ -517,7 +517,7 @@ export const updateTemplate = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireFoodSafetyManager(ctx);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     const template = await ctx.db.get("foodSafetyTemplates", args.templateId);
     if (!template || template.organizationId !== auth.organizationId || template.status !== "active") throw new ConvexError("Kontrollen blev ikke fundet");
     const current = await currentVersion(ctx, auth.organizationId, template._id, template.currentVersion);
@@ -568,8 +568,8 @@ export const updateTemplate = mutation({
       ...(validated.responsibleRole === undefined ? {} : { responsibleRole: validated.responsibleRole }),
       validFrom: now,
       createdAt: now,
-      createdBy: human.userId,
-      createdByName: human.userName,
+      createdBy: actor.actorId,
+      createdByName: actor.userName,
     });
     await ctx.db.patch(template._id, {
       name: validated.name,
@@ -616,7 +616,7 @@ export const restoreTemplate = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireFoodSafetyManager(ctx);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     const template = await ctx.db.get("foodSafetyTemplates", args.templateId);
     if (!template || template.organizationId !== auth.organizationId || template.status !== "archived") throw new ConvexError("Kontrollen blev ikke fundet");
     await ensureUniqueName(ctx, auth.organizationId, template.normalizedName, template._id);
@@ -646,8 +646,8 @@ export const restoreTemplate = mutation({
       ...(current.responsibleRole === undefined ? {} : { responsibleRole: current.responsibleRole }),
       validFrom: now,
       createdAt: now,
-      createdBy: human.userId,
-      createdByName: human.userName,
+      createdBy: actor.actorId,
+      createdByName: actor.userName,
     });
     await ctx.db.patch("foodSafetyTemplates", template._id, { status: "active", archivedAt: undefined, currentVersion: current.version + 1, updatedAt: now });
     await recordAudit(ctx, auth, {

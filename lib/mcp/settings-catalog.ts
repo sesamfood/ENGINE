@@ -143,7 +143,7 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         "Brug mode='automatic' med en tydelig primary-farve, mørk foreground (#18181B) og lys background (#FFFFFF). Det sikrer god kontrast uden manuel farvejustering.",
       caveats: [
         "Alle farver skal være 6-cifrede hex-koder (#RRGGBB) og opfylde kontrastkravene.",
-        "Logo og bredt logo uploades som billedfiler i Administration → Udseende i browseren og kan ikke uploades via MCP.",
+        "Logo og bredt logo kan uploades via operationerne organization.generateLogoUploadUrl + organization.setLogo / organization.setWideLogo.",
       ],
     },
     fields: [
@@ -940,8 +940,8 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
       recommendedDefaults:
         "destination: 'email' er hurtigst at opsætte. Brug 'linear' eller 'notion' hvis driftsteamet allerede arbejder der.",
       caveats: [
-        "Eksisterende API-nøgler/tokens returneres aldrig ved læsning, men bevares automatisk ved opdatering hvis de ikke overskrives.",
-        "Når enabled=true skal den valgte destination have udfyldt sine påkrævede felter (email, eller linearApiKey+linearTeamId, eller notionToken+notionDatabaseId).",
+        "Hemmelige nøgler (Linear API-nøgle og Notion-token) kan aldrig læses eller skrives via MCP. Indtast dem i Administration → Feedback (/administration/feedback) i browseren.",
+        "Når enabled=true skal den valgte destination have udfyldt sine påkrævede felter (email, eller gemt Linear-nøgle + linearTeamId, eller gemt Notion-token + notionDatabaseId).",
       ],
     },
     fields: [
@@ -967,12 +967,6 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         guidance: "Brug en fælles support- eller driftsmail.",
       },
       {
-        name: "linearApiKey",
-        type: "string (secret, write-only)",
-        description: "Linear API-nøgle når destination='linear'.",
-        guidance: "Udelad ved opdatering hvis en nøgle allerede er gemt.",
-      },
-      {
         name: "linearTeamId",
         type: "string",
         description: "Linear team-ID.",
@@ -983,12 +977,6 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         type: "string",
         description: "Visningsnavn for Linear-teamet.",
         guidance: "Hjælper administratorer med at se hvilket team der er forbundet.",
-      },
-      {
-        name: "notionToken",
-        type: "string (secret, write-only)",
-        description: "Notion integration token når destination='notion'.",
-        guidance: "Udelad ved opdatering hvis et token allerede er gemt.",
       },
       {
         name: "notionDatabaseId",
@@ -1270,6 +1258,21 @@ export function buildSettingsGuideMarkdown(): string {
     }
     lines.push("");
   }
+
+  lines.push("## Administrationsoperationer (`list_operations`, `read_data`, `run_operation`)");
+  lines.push(
+    "Ud over indstillingssektionerne ovenfor kan du administrere produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer via `list_operations`, `read_data` og `run_operation`.",
+  );
+  lines.push(
+    "- Kald `list_operations` (evt. filtreret på `group` eller `operation`) for at se tilgængelighed og fulde JSON-inputskemaer.",
+  );
+  lines.push(
+    "- Brug `dryRun: true` på `run_operation` for at validere uden at skrive, og send `confirm: true` ved destruktive handlinger efter brugerens bekræftelse.",
+  );
+  lines.push(
+    "- Hemmeligheder (tokens, adgangskoder, PIN-koder) og API-nøgler går aldrig gennem MCP; brug `includeExcluded: true` på `list_operations` for at få den præcise side i browseren.",
+  );
+  lines.push("");
 
   return lines.join("\n");
 }

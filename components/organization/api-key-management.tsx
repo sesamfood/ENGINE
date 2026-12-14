@@ -202,13 +202,24 @@ function draftFromKey(key: ApiKey): PolicyDraft {
   };
 }
 
+const optInSensitivePermissionWarnings: Readonly<Record<string, string>> = {
+  "members.manage":
+    "Følsom rettighed: giver API-nøglen adgang til at administrere brugere inden for nøglens egne tilladelser.",
+  "roles.manage":
+    "Følsom rettighed: giver API-nøglen adgang til at ændre andre roller inden for nøglens egne tilladelser.",
+};
+
+function defaultRolePermissionsForDraft(permissions: readonly string[]) {
+  return permissions.filter((id) => !(id in optInSensitivePermissionWarnings));
+}
+
 function initialDraft(options: AdminOptions): PolicyDraft {
   const role =
     options.roles.find((item) => item.key === options.defaultRole) ??
     options.roles[0];
   return {
     role: role?.key ?? "",
-    permissions: role?.permissions ?? [],
+    permissions: defaultRolePermissionsForDraft(role?.permissions ?? []),
     locationPolicy: options.canGrantAllLocations
       ? { kind: "all" }
       : {
@@ -249,9 +260,12 @@ function PermissionFields({
       )
       .map((permission) => permission.id),
   );
+  const selectableAllPermissionIds = defaultRolePermissionsForDraft(
+    visiblePermissionIds,
+  );
   const allSelected =
-    visiblePermissionIds.length > 0 &&
-    visiblePermissionIds.every((id) => draft.permissions.includes(id));
+    selectableAllPermissionIds.length > 0 &&
+    selectableAllPermissionIds.every((id) => draft.permissions.includes(id));
 
   return (
     <FieldSet>
@@ -263,7 +277,7 @@ function PermissionFields({
             content="Start med rollens tilladelser, og fjern de handlinger API-nøglen ikke skal kunne udføre."
           />
         </div>
-        {visiblePermissionIds.length > 1 ? (
+        {selectableAllPermissionIds.length > 1 ? (
           <Button
             type="button"
             variant="ghost"
@@ -272,7 +286,7 @@ function PermissionFields({
             onClick={() =>
               onChange({
                 ...draft,
-                permissions: allSelected ? [] : visiblePermissionIds,
+                permissions: allSelected ? [] : selectableAllPermissionIds,
               })
             }
           >
@@ -326,6 +340,11 @@ function PermissionFields({
                         <FieldLabel htmlFor={id} className="wrap-break-word">
                           {permission.label}
                         </FieldLabel>
+                        {optInSensitivePermissionWarnings[permission.id] ? (
+                          <FieldDescription>
+                            {optInSensitivePermissionWarnings[permission.id]}
+                          </FieldDescription>
+                        ) : null}
                       </FieldContent>
                     </Field>
                   );
@@ -380,7 +399,9 @@ function PolicyFields({
             onChange({
               ...draft,
               role: value,
-              permissions: nextRole?.permissions ?? [],
+              permissions: defaultRolePermissionsForDraft(
+                nextRole?.permissions ?? [],
+              ),
             });
           }}
           disabled={disabled}

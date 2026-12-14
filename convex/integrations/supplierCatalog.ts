@@ -5,7 +5,7 @@ import { hasPermission } from "../../lib/auth-permissions";
 import { recordAudit, type AuditActor } from "../lib/audit";
 import {
   requireAllLocationAccess,
-  requireHumanPrincipal,
+  requireVerifiedActor,
   requireIntegrationManager,
   requireOrganization,
 } from "../lib/auth";
@@ -302,7 +302,7 @@ export async function requireCatalogManager(
   ctx: QueryCtx | MutationCtx,
   provider: CatalogProvider,
 ) {
-  const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+  const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
   requireAllLocationAccess(auth);
   await requireIntegrationEnabled(ctx, auth.organizationId, provider);
   return auth;

@@ -16,10 +16,15 @@ import authConfig from "./auth.config";
 import authSchema from "./betterAuth/schema";
 import {
   type AuthEmailBranding,
-  createInvitationEmail,
   createPasswordResetEmail,
   createVerificationEmail,
 } from "./lib/authEmail";
+import {
+  ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS,
+  ORGANIZATION_MEMBERSHIP_LIMIT,
+  hasAnotherAdminMember,
+  sendOrganizationInvitationEmail,
+} from "./lib/memberLifecycle";
 import { sendResendEmail } from "./lib/resend";
 
 const siteUrl = process.env.SITE_URL!;
@@ -73,15 +78,13 @@ async function requireAnotherAdmin(
   newRole: string,
 ) {
   if (member.role !== "admin" || newRole === "admin") return;
-  const admins = await getDatabaseAdapter(ctx).findMany<OrganizationMember>({
-    model: "member",
-    where: [
-      { field: "organizationId", value: member.organizationId },
-      { field: "role", value: "admin" },
-    ],
-    limit: 2,
-  });
-  if (!admins.some((admin) => admin.id !== member.id)) {
+  if (
+    !(await hasAnotherAdminMember(
+      getDatabaseAdapter(ctx),
+      member.organizationId,
+      member.id,
+    ))
+  ) {
     throw new APIError("BAD_REQUEST", {
       message: "Den sidste bruger med rollen Administrator kan ikke skifte rolle",
     });
@@ -507,8 +510,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         dynamicAccessControl: { enabled: true },
         creatorRole: "admin",
         organizationLimit: 1,
-        membershipLimit: 100,
-        invitationExpiresIn: 60 * 60 * 24 * 7,
+        membershipLimit: ORGANIZATION_MEMBERSHIP_LIMIT,
+        invitationExpiresIn: ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS,
         cancelPendingInvitationsOnReInvite: true,
         requireEmailVerificationOnInvitation: true,
         schema: {
@@ -571,21 +574,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           },
         },
         sendInvitationEmail: async (data) => {
-          const invitationUrl = `${siteUrl}/invitation/${data.id}`;
-          const branding = await getOrganizationEmailBranding(
-            ctx,
-            data.organization.id,
-          );
-          const email = createInvitationEmail(
-            data.inviter.user.name,
-            data.organization.name,
-            data.id,
-            invitationUrl,
-            branding,
-          );
-          await sendEmail(ctx, {
-            to: data.email,
-            ...email,
+          await sendOrganizationInvitationEmail(ctx, {
+            invitationId: data.id,
+            email: data.email,
+            organizationId: data.organization.id,
+            organizationName: data.organization.name,
+            inviterName: data.inviter.user.name,
           });
         },
       }),

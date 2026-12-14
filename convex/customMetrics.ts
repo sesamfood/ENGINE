@@ -9,7 +9,7 @@ import { mutation, query } from "./_generated/server";
 import {
   requireDashboardManager,
   requireDashboardViewer,
-  requireHumanPrincipal,
+  requireVerifiedActor,
 } from "./lib/auth";
 import {
   customMetricSpecValidator,
@@ -317,7 +317,7 @@ export const listProductOptions = query({
     }
     validateCustomMetricSpec(args.spec, auth.granularity);
     requireDatasetPermissions(auth, args.spec, integrations);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     const params = await resolveMetricParams(
       ctx,
       auth.organizationId,
@@ -327,7 +327,7 @@ export const listProductOptions = query({
       auth.locationScope,
       {
         granularity: auth.granularity,
-        anonymousSeed: human.sessionId,
+        anonymousSeed: actor.anonymousSeed,
         salesDetailAllowed:
           hasPermission(auth.role, auth.permissions, "dashboard.viewSales") ||
           hasPermission(auth.role, auth.permissions, "sales.viewDetail"),
@@ -362,7 +362,7 @@ export const listFilterValues = query({
     }
     validateCustomMetricSpec(args.spec, auth.granularity);
     requireDatasetPermissions(auth, args.spec, integrations);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     const params = await resolveMetricParams(
       ctx,
       auth.organizationId,
@@ -372,7 +372,7 @@ export const listFilterValues = query({
       auth.locationScope,
       {
         granularity: auth.granularity,
-        anonymousSeed: human.sessionId,
+        anonymousSeed: actor.anonymousSeed,
         salesDetailAllowed:
           hasPermission(auth.role, auth.permissions, "dashboard.viewSales") ||
           hasPermission(auth.role, auth.permissions, "sales.viewDetail"),
@@ -394,7 +394,7 @@ export const preview = query({
   handler: async (ctx, args) => {
     const auth = await requireDashboardManager(ctx);
     const integrations = await getIntegrationState(ctx, auth.organizationId);
-    const human = requireHumanPrincipal(auth);
+    const actor = requireVerifiedActor(auth);
     validateCustomMetricSpec(args.spec, auth.granularity);
     requireDatasetPermissions(auth, args.spec, integrations);
     if (
@@ -418,7 +418,7 @@ export const preview = query({
       auth.locationScope,
       {
         granularity: auth.granularity,
-        anonymousSeed: human.sessionId,
+        anonymousSeed: actor.anonymousSeed,
         salesDetailAllowed:
           hasPermission(auth.role, auth.permissions, "dashboard.viewSales") ||
           hasPermission(auth.role, auth.permissions, "sales.viewDetail"),

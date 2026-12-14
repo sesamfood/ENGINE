@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
+import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { expect, test } from "vitest";
-import { api, components } from "./_generated/api";
+import { api, components, internal } from "./_generated/api";
 import schema from "./schema";
 import betterAuthSchema from "./betterAuth/schema";
 import type { Id } from "./_generated/dataModel";
@@ -1646,4 +1647,359 @@ test("locationProducts BFS håndterer flerniveau-opskrifter og diamantgrafer ude
       requireLocationProduct(ctx, org._id, foreignLocationId, salt),
     ).resolves.toBeUndefined();
   });
+});
+
+async function createApiKeyPrincipal(
+  t: ReturnType<typeof convexTest>,
+  options: {
+    apiKeyId: string;
+    organizationId: string;
+    createdByUserId: string;
+    role: string;
+    permissions: string[];
+    locationPolicy?:
+      | { kind: "all" }
+      | { kind: "selected"; locationIds: Id<"locations">[] };
+  },
+) {
+  const now = Date.now();
+  await t.run(async (ctx) => {
+    await ctx.db.insert("apiKeyPolicies", {
+      apiKeyId: options.apiKeyId,
+      organizationId: options.organizationId,
+      name: `Key ${options.apiKeyId}`,
+      prefix: "eng_",
+      start: "eng_test1234",
+      role: options.role,
+      permissions: options.permissions,
+      locationPolicy: options.locationPolicy ?? { kind: "all" },
+      status: "active",
+      createdByUserId: options.createdByUserId,
+      createdByName: "Ada Lovelace",
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 60 * 60 * 1_000,
+      revision: 1,
+    });
+  });
+  return t.withIdentity({
+    subject: `apiKey:${options.apiKeyId}`,
+    issuer: "http://localhost:3000/api/v1",
+    tokenIdentifier: `http://localhost:3000/api/v1|${options.apiKeyId}`,
+    principalKind: "apiKey",
+    apiKeyId: options.apiKeyId,
+    organizationId: options.organizationId,
+  } as never);
+}
+
+test("API-nøgler håndhæver rettighedsloft for roller, brugere, kioskkonti og lokationsadgang mens mennesker er upåvirkede", async () => {
+  const t = convexTest(schema, modules);
+  rateLimiterTest.register(t);
+  const { user: adminUser, org, member: adminMember, asUser: asHumanAdmin } =
+    await setupAuthOrg(t);
+  const { allowedLocationId } = await seedLocations(t, org._id);
+
+  // Second admin so human tests can demote/remove an admin without hitting last-admin rule
+  const secondAdmin = await createUser(t, org._id, "admin", 2);
+  const regularMember = await createUser(t, org._id, "member", 3);
+  const kioskAdmin = await createUser(t, org._id, "admin", 4, {
+    kioskLocationId: allowedLocationId,
+    isKioskAccount: true,
+  });
+
+  // Second organization for cross-org isolation tests
+  const now = Date.now();
+  const otherOrg = await baCreate(t, "organization", {
+    name: "Other Chain",
+    slug: `other-${now}`,
+    createdAt: now,
+  });
+  const otherUser = await createUser(t, otherOrg._id, "member", 99);
+
+  // Give the API key a broad set of permissions (all admin permissions EXCEPT apiKeys.manage and waste.settings)
+  const adminPermsWithoutSecretsOrWasteSettings = defaultRolePermissions.admin.filter(
+    (p) => p !== "apiKeys.manage" && p !== "waste.settings",
+  );
+  const asBroadKey = await createApiKeyPrincipal(t, {
+    apiKeyId: "key_broad",
+    organizationId: org._id,
+    createdByUserId: adminUser._id,
+    role: "admin",
+    permissions: adminPermsWithoutSecretsOrWasteSettings,
+  });
+
+  // 1. Escalation through role edit: cannot grant permission the key lacks (waste.settings)
+  await expect(
+    asBroadKey.mutation(api.access.saveRolePermissions, {
+      role: "member",
+      permissions: ["waste.settings"],
+      reason: "Forsøg på eskalering",
+    }),
+  ).rejects.toThrowError("API-nøglen kan ikke tildele tilladelser");
+
+  // 2. Own-role edit / rename / delete: key with role "admin" cannot edit its own role
+  await expect(
+    asBroadKey.mutation(api.access.saveRolePermissions, {
+      role: "admin",
+      permissions: ["members.manage", "roles.manage"],
+      reason: "Egen rolle",
+    }),
+  ).rejects.toThrowError("kan ikke ændre eller slette sin egen rolle");
+
+  // Also test own-role rename/delete on a custom role
+  const customRoleKey = await asHumanAdmin.mutation(api.access.createRole, {
+    name: "Drift",
+  });
+  await asHumanAdmin.mutation(api.access.saveRolePermissions, {
+    role: customRoleKey,
+    permissions: ["members.manage", "roles.manage", "waste.register"],
+    reason: "Opsætning",
+  });
+  const asCustomRoleKey = await createApiKeyPrincipal(t, {
+    apiKeyId: "key_custom_role",
+    organizationId: org._id,
+    createdByUserId: adminUser._id,
+    role: customRoleKey,
+    permissions: ["members.manage", "roles.manage", "waste.register"],
+  });
+  await expect(
+    asCustomRoleKey.mutation(api.access.renameRole, {
+      role: customRoleKey,
+      name: "Drift 2",
+    }),
+  ).rejects.toThrowError("kan ikke ændre eller slette sin egen rolle");
+  await expect(
+    asCustomRoleKey.mutation(api.access.deleteRole, {
+      role: customRoleKey,
+    }),
+  ).rejects.toThrowError("kan ikke ændre eller slette sin egen rolle");
+
+  // 3. Inviting or promoting to admin: rejected because key cannot hold apiKeys.manage
+  await expect(
+    asBroadKey.mutation(internal.access.prepareMemberInvitation, {
+      email: "new-admin@example.com",
+      role: "admin",
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  await expect(
+    asBroadKey.mutation(api.access.updateMemberRole, {
+      memberId: regularMember.member._id,
+      role: "admin",
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  // 4. Removing or demoting an admin: rejected
+  await expect(
+    asBroadKey.mutation(api.access.updateMemberRole, {
+      memberId: secondAdmin.member._id,
+      role: "member",
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  await expect(
+    asBroadKey.mutation(api.access.removeMember, {
+      memberId: secondAdmin.member._id,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  // Kiosk account with admin role also protected by ceiling
+  await expect(
+    asBroadKey.mutation(api.kiosk.updateAccount, {
+      memberId: kioskAdmin.member._id,
+      name: "Kiosk",
+      locationId: allowedLocationId,
+      role: "member",
+      pages: null,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+  await expect(
+    asBroadKey.mutation(api.kiosk.revokeAccountSessions, {
+      memberId: kioskAdmin.member._id,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+  await expect(
+    asBroadKey.mutation(api.kiosk.deleteAccount, {
+      memberId: kioskAdmin.member._id,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  // 5. Partial-policy key (role is admin, policy only has members.manage + roles.manage)
+  // Cannot act on "member" because "member" has operational permissions outside the key's policy
+  const asNarrowKey = await createApiKeyPrincipal(t, {
+    apiKeyId: "key_narrow",
+    organizationId: org._id,
+    createdByUserId: adminUser._id,
+    role: "admin",
+    permissions: ["members.manage", "roles.manage"],
+  });
+  await expect(
+    asNarrowKey.mutation(api.access.saveRolePermissions, {
+      role: "member",
+      permissions: [],
+      reason: "Forsøg med smal politik",
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+  await expect(
+    asNarrowKey.mutation(api.access.updateMemberRole, {
+      memberId: regularMember.member._id,
+      role: customRoleKey,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+
+  // 6. Cross-organization target: rejected
+  await expect(
+    asBroadKey.mutation(api.access.updateMemberRole, {
+      memberId: otherUser.member._id,
+      role: "member",
+    }),
+  ).rejects.toThrowError("Brugeren er ikke tilknyttet organisationen");
+  await expect(
+    asBroadKey.mutation(api.access.removeMember, {
+      memberId: otherUser.member._id,
+    }),
+  ).rejects.toThrowError("Brugeren er ikke tilknyttet organisationen");
+  await expect(
+    asBroadKey.mutation(api.access.setMemberLocationAccess, {
+      userId: otherUser.user._id,
+      scope: "all",
+      locationIds: [],
+      reason: "Kryds-org",
+    }),
+  ).rejects.toThrowError("Brugeren er ikke tilknyttet organisationen");
+
+  // 7. Location-limited key cannot change member location access
+  const asLocationLimitedKey = await createApiKeyPrincipal(t, {
+    apiKeyId: "key_loc_limited",
+    organizationId: org._id,
+    createdByUserId: adminUser._id,
+    role: "admin",
+    permissions: adminPermsWithoutSecretsOrWasteSettings,
+    locationPolicy: { kind: "selected", locationIds: [allowedLocationId] },
+  });
+  await expect(
+    asLocationLimitedKey.mutation(api.access.setMemberLocationAccess, {
+      userId: regularMember.user._id,
+      scope: "selected",
+      locationIds: [allowedLocationId],
+      reason: "Begrænset nøgle",
+    }),
+  ).rejects.toThrowError("does not have access to all locations");
+
+  // Invited users start with every location, so a limited key may not invite or manage them
+  await expect(
+    asLocationLimitedKey.mutation(internal.access.prepareMemberInvitation, {
+      email: "limited@example.com",
+      role: "member",
+    }),
+  ).rejects.toThrowError("does not have access to all locations");
+  await expect(
+    asLocationLimitedKey.mutation(api.access.removeMember, {
+      memberId: regularMember.member._id,
+    }),
+  ).rejects.toThrowError("does not have access to all locations");
+
+  // 8. Allowed operations within ceiling succeed and record apiKey audit entries
+  const newRoleKey = await asBroadKey.mutation(api.access.createRole, {
+    name: "Assistent",
+  });
+  await asBroadKey.mutation(api.access.saveRolePermissions, {
+    role: newRoleKey,
+    permissions: ["waste.register"],
+    reason: "Standard adgang",
+  });
+  await asBroadKey.mutation(api.access.renameRole, {
+    role: newRoleKey,
+    name: "Køkkenassistent",
+  });
+  const preparedInvite = await asBroadKey.mutation(
+    internal.access.prepareMemberInvitation,
+    { email: "assistant@example.com", role: newRoleKey },
+  );
+  expect(preparedInvite.email).toBe("assistant@example.com");
+  // Re-inviting must not replace a pending invitation above the ceiling
+  await t.mutation(components.betterAuth.adapter.updateOne, {
+    input: {
+      model: "invitation",
+      where: [{ field: "_id", value: preparedInvite.invitationId }],
+      update: { role: "admin" },
+    },
+  });
+  await expect(
+    asBroadKey.mutation(internal.access.prepareMemberInvitation, {
+      email: "assistant@example.com",
+      role: newRoleKey,
+    }),
+  ).rejects.toThrowError("flere tilladelser end nøglen selv");
+  await t.mutation(components.betterAuth.adapter.updateOne, {
+    input: {
+      model: "invitation",
+      where: [{ field: "_id", value: preparedInvite.invitationId }],
+      update: { role: newRoleKey },
+    },
+  });
+  await asBroadKey.mutation(api.access.cancelInvitation, {
+    invitationId: preparedInvite.invitationId,
+  });
+  await asBroadKey.mutation(api.access.updateMemberRole, {
+    memberId: regularMember.member._id,
+    role: newRoleKey,
+  });
+  await asBroadKey.mutation(api.access.setMemberLocationAccess, {
+    userId: regularMember.user._id,
+    scope: "selected",
+    locationIds: [allowedLocationId],
+    reason: "Tildel lokation",
+  });
+  await asBroadKey.mutation(api.access.removeMember, {
+    memberId: regularMember.member._id,
+  });
+  await asBroadKey.mutation(api.access.deleteRole, { role: newRoleKey });
+
+  const auditRows = await t.run(async (ctx) =>
+    ctx.db
+      .query("auditLog")
+      .withIndex("by_organizationId_and_at", (q) =>
+        q.eq("organizationId", org._id),
+      )
+      .collect(),
+  );
+  const apiKeyAudits = auditRows.filter((row) => row.actorKind === "apiKey");
+  expect(apiKeyAudits.map((row) => row.action)).toEqual(
+    expect.arrayContaining([
+      "roles.permissionsChanged",
+      "members.invited",
+      "members.invitationCanceled",
+      "members.roleChanged",
+      "members.locationAccessChanged",
+      "members.removed",
+    ]),
+  );
+  expect(apiKeyAudits.every((row) => row.actorApiKeyId === "key_broad")).toBe(
+    true,
+  );
+
+  // 9. People keep managing members through Better Auth and cannot use the key-only functions
+  await expect(
+    asHumanAdmin.mutation(api.access.saveRolePermissions, {
+      role: "admin",
+      permissions: [...defaultRolePermissions.admin],
+      reason: "Menneskelig admin",
+    }),
+  ).resolves.toBeNull();
+  await expect(
+    asHumanAdmin.mutation(api.access.updateMemberRole, {
+      memberId: secondAdmin.member._id,
+      role: "manager",
+    }),
+  ).rejects.toThrowError("kræver en API-nøgle");
+  await expect(
+    asHumanAdmin.mutation(api.access.setMemberLocationAccess, {
+      userId: adminUser._id,
+      scope: "all",
+      locationIds: [],
+      reason: "Egen adgang",
+    }),
+  ).resolves.toBeNull();
+  expect(adminMember._id).toBeTruthy();
 });

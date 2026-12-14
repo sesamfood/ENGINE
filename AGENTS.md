@@ -215,4 +215,5 @@ Whenever a setting is added, removed, renamed, or has its schema, defaults, perm
 1. Update the section definition, fields, constraints, defaults, and user-facing decision guidance in `lib/mcp/settings-catalog.ts`.
 2. Update the live read, partial-update merge, and availability checks in `lib/mcp/settings-service.ts`.
 3. Keep graceful failure behavior intact: unavailable settings (missing entitlement, disabled or disconnected integration, missing API key permission, or missing location scope) must return structured unavailability reasons and actionable hints instead of raw errors.
-4. Keep `lib/mcp/server.test.ts` passing with coverage for every section in `SETTINGS_SECTION_IDS`.
+4. Add every new Administration operation (queries, mutations, or actions used under `app/administration`, `components/catalog`, `components/organization`, or `integrations/*/components`) to `lib/mcp/operations.ts` (or `EXCLUDED_OPERATIONS` with a page path and Danish instruction if it involves secrets or is human-only).
+5. Keep `lib/mcp/server.test.ts` passing with coverage for every section in `SETTINGS_SECTION_IDS` and Administration operation parity.

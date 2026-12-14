@@ -8,14 +8,11 @@ import {
   type SettingsCategoryId,
 } from "./settings-catalog";
 import {
-  batchSetupSettings,
-  getSettingsGuidance,
-  listReferenceOptions,
-  listSettingsOverview,
-  readSettingsSection,
-  updateSettingsSection,
-  type ConvexClientLike,
-} from "./settings-service";
+  listOperationsOverview,
+  readOperationData,
+  runOperation,
+} from "./operations-service";
+import { OPERATION_GROUPS, type OperationGroupId } from "./operations";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2024-11-05"]);
@@ -25,12 +22,24 @@ export const MCP_SERVER_INFO = {
   version: "1.0.0",
 } as const;
 
+import {
+  batchSetupSettings,
+  getSettingsGuidance,
+  listReferenceOptions,
+  listSettingsOverview,
+  readSettingsSection,
+  updateSettingsSection,
+  type ConvexClientLike,
+} from "./settings-service";
+
 const SERVER_INSTRUCTIONS = [
-  "Denne MCP-server opsætter og ændrer alle organisations- og lokationsindstillinger.",
-  "1. Kald altid `list_settings` først for at se, hvilke indstillingssektioner der er tilgængelige for organisationens abonnement, integrationer og API-nøglens rettigheder.",
-  "2. Brug `guide_settings` for at få spørgsmål til brugeren, anbefalede standardværdier, begrænsninger og faldgruber, så du guider brugeren til de rigtige valg i stedet for at gætte.",
-  "3. Hvis en indstilling ikke er tilgængelig (fx ikke i abonnement, manglende rettighed eller ikke-forbundet integration), skal du håndtere det pænt, forklare årsagen og handlingsforslaget (`actionHint`), og fortsætte med det der er tilgængeligt.",
-  "4. Brug `dryRun: true` på `update_settings` eller `batch_setup_settings` for at validere og bekræfte større ændringer med brugeren, før du gemmer dem.",
+  "Denne MCP-server dækker hele Administration: både indstillingssektioner og administration af produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer.",
+  "1. Kald `list_settings` for indstillingssektioner og `list_operations` for administrationsoperationer (filtrér med `group` eller `operation` for at få det fulde JSON-inputskema).",
+  "2. Brug `guide_settings` for at få spørgsmål til brugeren, anbefalede standardværdier, begrænsninger og faldgruber for indstillingssektioner.",
+  "3. Brug `read_data` til læseoperationer og `run_operation` til skriveoperationer. Kør `dryRun: true` på `update_settings`, `batch_setup_settings` eller `run_operation` for at validere større ændringer før de gemmes.",
+  "4. Destruktive operationer i `run_operation` kræver `confirm: true` efter brugerens bekræftelse. Ved erstat-alle-operationer (fx products.update, foodSafety.updateTemplate, count.saveSetup, kiosk.saveDayTasks, users.saveRolePermissions) skal du altid læse nuværende værdier først.",
+  "5. Hemmeligheder (tokens, API-nøgler, adgangskoder, PIN-koder) og API-nøgleadministration går aldrig gennem MCP. Henvis brugeren til den præcise side under Administration fra `list_operations` (med `includeExcluded: true`).",
+  "6. Hvis en sektion eller operation ikke er tilgængelig (fx ikke i abonnement, manglende rettighed eller inaktiv integration), forklar årsagen og handlingsforslaget (`actionHint`) pænt og fortsæt med resten.",
 ].join("\n");
 
 export type JsonRpcId = string | number | null;
@@ -154,6 +163,59 @@ const listReferenceOptionsInputSchema = z.object({
     .describe("Valgfri opslagstype. Udelad for at hente alle."),
 });
 
+const listOperationsInputSchema = z.object({
+  group: z
+    .enum(OPERATION_GROUPS)
+    .optional()
+    .describe(
+      `Valgfri filtrering på gruppe (${OPERATION_GROUPS.join(", ")}). Returnerer fuldt JSON-inputskema når sat.`,
+    ),
+  operation: z
+    .string()
+    .optional()
+    .describe(
+      "Valgfrit operations-ID (fx 'products.create') for at hente fuld beskrivelse, tilgængelighed og JSON-inputskema for én operation.",
+    ),
+  onlyAvailable: z
+    .boolean()
+    .optional()
+    .describe("Sæt til true for kun at vise tilgængelige operationer."),
+  includeExcluded: z
+    .boolean()
+    .optional()
+    .describe(
+      "Sæt til true for også at inkludere handlinger, der kun kan udføres i browseren (API-nøgler og hemmeligheder) med sti og vejledning.",
+    ),
+});
+
+const readDataInputSchema = z.object({
+  operation: z
+    .string()
+    .describe("ID på en læseoperation fra list_operations (effect='read')."),
+  input: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Valgfri inputparametre til operationen (se skema via list_operations)."),
+});
+
+const runOperationInputSchema = z.object({
+  operation: z
+    .string()
+    .describe("ID på en skriveoperation fra list_operations (effect='write')."),
+  input: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Inputparametre til operationen (se skema via list_operations)."),
+  dryRun: z
+    .boolean()
+    .optional()
+    .describe("Sæt til true for kun at validere input og tilgængelighed uden at skrive."),
+  confirm: z
+    .boolean()
+    .optional()
+    .describe("Påkrævet (true) for destruktive operationer efter brugerens bekræftelse."),
+});
+
 type ToolDefinition = {
   name: string;
   description: string;
@@ -167,7 +229,10 @@ type ToolDefinition = {
 };
 
 function toToolInputSchema(schema: z.ZodType): Record<string, unknown> {
-  const json = z.toJSONSchema(schema) as Record<string, unknown>;
+  const json = z.toJSONSchema(schema, { io: "input" }) as Record<
+    string,
+    unknown
+  >;
   delete json.$schema;
   return json;
 }
@@ -224,6 +289,32 @@ export const MCP_TOOLS: readonly ToolDefinition[] = [
       "Slår gyldige referenceværdier op (lokationer, funktioner, integrationer, sidemenupunkter, kiosksider, målinger, Food safety-sider, produkttyper m.m.).",
     inputSchema: toToolInputSchema(listReferenceOptionsInputSchema),
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "list_operations",
+    description:
+      "Viser administrationsoperationer (produkter, kategorier, enheder, beholdere, lokationer, Count-områder, leverandører, Food safety-kontroller, brugere, roller, integrationer m.m.) med live tilgængelighed. Filtrér med group eller operation for at få JSON-inputskema.",
+    inputSchema: toToolInputSchema(listOperationsInputSchema),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "read_data",
+    description:
+      "Kører en læseoperation (effect='read') fra list_operations for at hente data fra Administration.",
+    inputSchema: toToolInputSchema(readDataInputSchema),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "run_operation",
+    description:
+      "Kører en skriveoperation (effect='write') fra list_operations. Understøtter dryRun (validerer uden at skrive) og kræver confirm: true for destruktive handlinger.",
+    inputSchema: toToolInputSchema(runOperationInputSchema),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
 ];
 
@@ -428,6 +519,62 @@ async function callTool(
       return toolResult(data, !data.ok);
     }
 
+    case "list_operations": {
+      const parsed = listOperationsInputSchema.safeParse(args);
+      if (!parsed.success) {
+        return toolResult(
+          {
+            ok: false,
+            errorCode: "invalid_arguments",
+            message: "Ugyldige parametre til list_operations.",
+            issues: parsed.error.issues,
+          },
+          true,
+        );
+      }
+      const data = await listOperationsOverview(client, {
+        group: parsed.data.group as OperationGroupId | undefined,
+        operation: parsed.data.operation,
+        onlyAvailable: parsed.data.onlyAvailable,
+        includeExcluded: parsed.data.includeExcluded,
+      });
+      return toolResult(data, !data.ok);
+    }
+
+    case "read_data": {
+      const parsed = readDataInputSchema.safeParse(args);
+      if (!parsed.success) {
+        return toolResult(
+          {
+            ok: false,
+            errorCode: "invalid_arguments",
+            message: "Ugyldige parametre til read_data.",
+            issues: parsed.error.issues,
+          },
+          true,
+        );
+      }
+      const data = await readOperationData(client, parsed.data);
+      return toolResult(data, !data.ok);
+    }
+
+    case "run_operation": {
+      const parsed = runOperationInputSchema.safeParse(args);
+      if (!parsed.success) {
+        return toolResult(
+          {
+            ok: false,
+            errorCode: "invalid_arguments",
+            message: "Ugyldige parametre til run_operation.",
+            issues: parsed.error.issues,
+          },
+          true,
+        );
+      }
+      const data = await runOperation(client, parsed.data);
+      return toolResult(data, !data.ok);
+    }
+
     default:
       return null;
   }
@@ -478,7 +625,7 @@ function getPrompt(name: string, rawArgs: unknown) {
             text: [
               "Hjælp mig med at opsætte organisationens indstillinger.",
               focus ? `Fokusområde: ${focus}.` : "",
-              "Start med at kalde `list_settings` for at se hvilke indstillinger der er tilgængelige.",
+              "Start med at kalde `list_settings` for indstillinger og `list_operations` for administrationsoperationer (produkter, lokationer, brugere, roller, integrationer m.m.).",
               "Brug derefter `guide_settings` til at stille mig konkrete spørgsmål om de relevante områder, forklar anbefalede standardvalg og eventuelle begrænsninger, og spring utilgængelige sektioner over med en kort forklaring.",
               "Før du gemmer ændringer, kør `dryRun: true` og vis mig en oversigt til godkendelse.",
             ]

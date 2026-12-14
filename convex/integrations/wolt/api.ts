@@ -20,6 +20,7 @@ import {
   requireAllLocationAccess,
   requireFeatureEnabled,
   requireHumanPrincipal,
+  requireVerifiedActor,
   requireIntegrationManager,
   requireLocationAccess,
   requireOrganization,
@@ -397,7 +398,7 @@ export const setPartnerVenueMapping = mutation({
   args: { locationId: v.id("locations"), partnerVenueId: v.string() },
   returns: v.object({ adoptedOnboardingEvents: v.number() }),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     requireAllLocationAccess(auth);
     requireLocation(await ctx.db.get("locations", args.locationId), auth.organizationId);
@@ -474,7 +475,7 @@ export const removePartnerVenueMapping = mutation({
   args: { locationId: v.id("locations") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     requireAllLocationAccess(auth);
     requireLocation(await ctx.db.get("locations", args.locationId), auth.organizationId);
@@ -500,7 +501,7 @@ export const disconnectLocation = mutation({
   args: { locationId: v.id("locations") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     requireLocationAccess(auth, args.locationId);
     requireLocation(await ctx.db.get("locations", args.locationId), auth.organizationId);
@@ -538,7 +539,7 @@ export const retryDeadLetters = mutation({
   args: { locationId: v.id("locations") },
   returns: v.number(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     requireLocationAccess(auth, args.locationId);
     requireLocation(await ctx.db.get("locations", args.locationId), auth.organizationId);
@@ -592,7 +593,7 @@ export const saveProductMapping = mutation({
   },
   returns: v.id("woltProductMappings"),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     if (args.locationId === null) requireAllLocationAccess(auth);
     else {
@@ -625,13 +626,13 @@ export const saveProductMapping = mutation({
         matchType: args.matchType,
         matchValue,
         productId: args.productId,
-        updatedBy: auth.userId,
+        updatedBy: auth.actorId,
         updatedAt: now,
       }));
     if (existing) {
       await ctx.db.patch(existing._id, {
         productId: args.productId,
-        updatedBy: auth.userId,
+        updatedBy: auth.actorId,
         updatedAt: now,
       });
     }
@@ -650,7 +651,7 @@ export const deleteProductMapping = mutation({
   args: { mappingId: v.id("woltProductMappings") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = requireHumanPrincipal(await requireIntegrationManager(ctx));
+    const auth = requireVerifiedActor(await requireIntegrationManager(ctx));
     await requireIntegrationEnabled(ctx, auth.organizationId, "wolt");
     const mapping = await ctx.db.get("woltProductMappings", args.mappingId);
     if (!mapping || mapping.organizationId !== auth.organizationId) {
