@@ -31,11 +31,13 @@ import {
   TriangleAlertIcon,
   TruckIcon,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { useKiosk, usePermission } from "@/components/app-shell";
 import { RowsSkeleton } from "@/components/page-skeletons";
+import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,6 +108,7 @@ import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import type { Id } from "@/convex/_generated/dataModel";
 import { addDays, dateTimeFormatter, parseDateKey } from "@/lib/date";
+import { stepWeekday } from "@/lib/prep-days";
 import { useLastDefined } from "@/lib/use-last-defined";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { formatStockQuantity, unitNameFor } from "@/lib/unit-system";
@@ -146,17 +149,6 @@ function quantity(value: number, unitName: string) {
   return `${quantityFormatter.format(value)} ${unitName}`.trim();
 }
 
-// The nearest prep day before or after `date`. A prep day follows an order window.
-function stepPlanDate(date: string, orderWindows: number[], step: 1 | -1) {
-  for (let offset = 1; offset <= 7; offset += 1) {
-    const next = addDays(date, offset * step);
-    if (orderWindows.includes(parseDateKey(addDays(next, -1)).getUTCDay())) {
-      return next;
-    }
-  }
-  return date;
-}
-
 const HOUR_MS = 60 * 60 * 1_000;
 
 function currentHour() {
@@ -175,7 +167,8 @@ function itemKey(item: Item) {
   return `${item.productId}:${item.unitId}`;
 }
 
-type Mode = "overview" | "steps" | "delivery";
+type View = "prep" | "delivery";
+type Mode = "overview" | "steps";
 type LastVisit = {
   locationId?: Id<"locations">;
   date?: string;
@@ -183,13 +176,16 @@ type LastVisit = {
   step?: number;
 };
 // Per device, so a tablet reopens where the prep or packing left off.
-const LAST_VISIT_KEY = "prepplan:last-visit";
+const LAST_VISIT_KEYS = {
+  prep: "prepplan:last-visit",
+  delivery: "prepplan:last-delivery-visit",
+} satisfies Record<View, string>;
 
-function readLastVisit(): LastVisit {
+function readLastVisit(view: View): LastVisit {
   try {
     if (typeof window === "undefined") return {};
     const value: unknown = JSON.parse(
-      window.localStorage.getItem(LAST_VISIT_KEY) ?? "{}",
+      window.localStorage.getItem(LAST_VISIT_KEYS[view]) ?? "{}",
     );
     return value && typeof value === "object" ? value : {};
   } catch {
@@ -197,22 +193,31 @@ function readLastVisit(): LastVisit {
   }
 }
 
-export function PrepPlan() {
-  const [lastVisit] = useState(readLastVisit);
+function writeLastVisit(view: View, visit: LastVisit) {
+  try {
+    window.localStorage.setItem(LAST_VISIT_KEYS[view], JSON.stringify(visit));
+  } catch {
+    // Storage can be unavailable, e.g. in a private window.
+  }
+}
+
+// The Prepplan page shows what to make on a prep day; the Levering page what to pack on a delivery day.
+export function PrepPlan({ view }: { view: View }) {
+  const router = useRouter();
+  const delivery = view === "delivery";
+  const [lastVisit] = useState(() => readLastVisit(view));
   const [locationId, setLocationId] = useState<Id<"locations"> | null>(
     lastVisit.locationId ?? null,
   );
   const [date, setDate] = useState<string | null>(lastVisit.date ?? null);
   const [mode, setMode] = useState<Mode>(
-    lastVisit.mode === "steps" || lastVisit.mode === "delivery"
-      ? lastVisit.mode
-      : "overview",
+    lastVisit.mode === "steps" ? "steps" : "overview",
   );
   const [step, setStep] = useState(
     Number.isInteger(lastVisit.step) ? lastVisit.step! : 0,
   );
   const [restoring, setRestoring] = useState(date !== null);
-  // Refreshed hourly (and on tab wake) so a kiosk left open moves to the next prep day after midnight.
+  // Refreshed hourly (and on tab wake) so a kiosk left open moves to the next day after midnight.
   const [now, setNow] = useState(currentHour);
   useEffect(() => {
     let timeout: number | undefined;
@@ -239,6 +244,7 @@ export function PrepPlan() {
     };
   }, []);
   const live = useQuery(api.prepPlans.get, {
+    view,
     ...(locationId ? { locationId } : {}),
     ...(date ? { date } : {}),
     now,
@@ -255,12 +261,12 @@ export function PrepPlan() {
     ? Boolean(kiosk.settings?.enabledPages.includes("transfers.new"))
     : canManageTransfers;
   const visited = data?.plan;
-  // A restored past day with every Transfer created is done; open the default day.
+  // A restored past prep day is over, and so is a delivery with every Transfer created.
   if (restoring && visited) {
     setRestoring(false);
     if (
       visited.date < visited.today &&
-      visited.orders.every((order) => order.transferred)
+      (!delivery || visited.orders.every((order) => order.transferred))
     ) {
       setDate(null);
       setMode("overview");
@@ -269,30 +275,39 @@ export function PrepPlan() {
   }
   useEffect(() => {
     if (!visited) return;
-    try {
-      window.localStorage.setItem(
-        LAST_VISIT_KEY,
-        JSON.stringify({
-          locationId: visited.locationId,
-          date: visited.date,
-          mode,
-          step,
-        } satisfies LastVisit),
-      );
-    } catch {
-      // Storage can be unavailable, e.g. in a private window.
-    }
-  }, [visited, mode, step]);
+    writeLastVisit(view, {
+      locationId: visited.locationId,
+      date: visited.date,
+      mode,
+      step,
+    });
+  }, [view, visited, mode, step]);
 
   if (data === undefined) return <RowsSkeleton />;
-  const bottomBar = (children?: ReactNode) =>
-    children ? (
-      <AppBottomBar>
-        <div className="mx-auto flex w-full max-w-(--container-page) flex-col gap-3">
-          {children}
-        </div>
-      </AppBottomBar>
-    ) : null;
+  const bottomBar = (children?: ReactNode) => (
+    <AppBottomBar>
+      <div className="mx-auto flex w-full max-w-(--container-page) flex-col gap-3">
+        {children}
+        <SectionNav
+          label="Prepplan-sektioner"
+          items={[
+            {
+              href: "/prepplan",
+              label: "Prepplan",
+              icon: ChefHatIcon,
+              active: !delivery,
+            },
+            {
+              href: "/prepplan/delivery",
+              label: "Levering",
+              icon: TruckIcon,
+              active: delivery,
+            },
+          ]}
+        />
+      </div>
+    </AppBottomBar>
+  );
 
   if (!data?.plan) {
     return (
@@ -323,9 +338,15 @@ export function PrepPlan() {
     items.length > 0 &&
     items.every((item) => item.stores.every((store) => store.packed));
   const hasOpenOrders = plan.orders.some((order) => !order.transferred);
-  const showDelivery = allDone && mode !== "delivery";
+  const showDelivery = !delivery && allDone;
   const showCreate =
-    mode === "delivery" && allPacked && hasOpenOrders && canTransfer;
+    delivery && allPacked && hasOpenOrders && canTransfer;
+  const stores = items.flatMap((item) => item.stores);
+  const progressDone = delivery
+    ? stores.filter((store) => store.packed).length
+    : doneCount;
+  const progressTotal = delivery ? stores.length : items.length;
+  const weekdays = delivery ? supplier.deliveryWeekdays : supplier.prepWeekdays;
   const storeCount = new Set(plan.orders.map((order) => order.locationName))
     .size;
   const currentStep = Math.min(step, Math.max(items.length - 1, 0));
@@ -342,7 +363,7 @@ export function PrepPlan() {
     try {
       await setChecked({
         locationId: plan.locationId,
-        date: plan.date,
+        date: plan.deliveryDate,
         productId: item.productId,
         unitId: item.unitId,
         total: item.total,
@@ -400,10 +421,8 @@ export function PrepPlan() {
             <Button
               variant="outline"
               size="icon-lg"
-              aria-label="Forrige prepdag"
-              onClick={() =>
-                go(stepPlanDate(plan.date, supplier.orderWindowWeekdays, -1))
-              }
+              aria-label={delivery ? "Forrige leveringsdag" : "Forrige prepdag"}
+              onClick={() => go(stepWeekday(plan.date, weekdays, -1))}
             >
               <ChevronLeftIcon />
             </Button>
@@ -416,34 +435,31 @@ export function PrepPlan() {
                   ? "I dag"
                   : plan.date === addDays(plan.today, 1)
                     ? "I morgen"
-                    : "Prepdag"}
+                    : delivery
+                      ? "Leveringsdag"
+                      : "Prepdag"}
+                {delivery
+                  ? null
+                  : ` · til levering ${dayFormatter.format(parseDateKey(plan.deliveryDate))}`}
               </span>
             </div>
             <Button
               variant="outline"
               size="icon-lg"
-              aria-label="Næste prepdag"
-              onClick={() =>
-                go(stepPlanDate(plan.date, supplier.orderWindowWeekdays, 1))
-              }
+              aria-label={delivery ? "Næste leveringsdag" : "Næste prepdag"}
+              onClick={() => go(stepWeekday(plan.date, weekdays, 1))}
             >
               <ChevronRightIcon />
             </Button>
           </div>
         </div>
-        {items.length ? (
+        {items.length && !delivery ? (
           <ToggleGroup
             aria-label="Visning"
             value={[mode]}
             onValueChange={(values) => {
               const next = values[0];
-              if (
-                next === "overview" ||
-                next === "steps" ||
-                next === "delivery"
-              ) {
-                setMode(next);
-              }
+              if (next === "overview" || next === "steps") setMode(next);
             }}
             variant="outline"
             size="lg"
@@ -455,22 +471,20 @@ export function PrepPlan() {
             <ToggleGroupItem value="steps" className="min-h-11 flex-1">
               Trin for trin
             </ToggleGroupItem>
-            <ToggleGroupItem value="delivery" className="min-h-11 flex-1">
-              Levering
-            </ToggleGroupItem>
           </ToggleGroup>
         ) : null}
       </div>
 
       {items.length ? (
         <Progress
-          value={(doneCount / items.length) * 100}
-          aria-label="Færdige Produkter"
+          value={(progressDone / progressTotal) * 100}
+          aria-label={delivery ? "Pakkede produkter" : "Færdige Produkter"}
           size="lg"
-          tone={doneCount === items.length ? "success" : "default"}
+          tone={progressDone === progressTotal ? "success" : "default"}
         >
           <span className="text-sm text-muted-foreground">
-            {doneCount} af {items.length} færdige · {plan.orders.length}{" "}
+            {progressDone} af {progressTotal} {delivery ? "pakket" : "færdige"} ·{" "}
+            {plan.orders.length}{" "}
             {plan.orders.length === 1 ? "bestilling" : "bestillinger"} fra{" "}
             {storeCount} {storeCount === 1 ? "lokation" : "lokationer"}
           </span>
@@ -516,19 +530,19 @@ export function PrepPlan() {
             </EmptyMedia>
             <EmptyTitle>Ingen bestillinger</EmptyTitle>
             <EmptyDescription>
-              Der er ingen interne bestillinger til {supplier.locationName} for
-              denne prepdag.
+              Der er ingen interne bestillinger til {supplier.locationName} for{" "}
+              {delivery ? "denne leveringsdag" : "den næste levering"}.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : mode === "delivery" ? (
+      ) : delivery ? (
         <>
           {plan.orders.length && !hasOpenOrders ? (
             <Alert>
               <CheckIcon />
               <AlertTitle>Transfers er oprettet</AlertTitle>
               <AlertDescription>
-                Alle bestillinger for prepdagen er sendt som transfers.
+                Alle bestillinger for leveringsdagen er sendt som transfers.
               </AlertDescription>
             </Alert>
           ) : null}
@@ -573,13 +587,19 @@ export function PrepPlan() {
       )}
 
       {bottomBar(
-        items.length && (mode === "steps" || showDelivery || showCreate) ? (
+        items.length ? (
           <>
             {showDelivery ? (
               <Button
                 size="lg"
                 className="min-h-14"
-                onClick={() => setMode("delivery")}
+                onClick={() => {
+                  writeLastVisit("delivery", {
+                    locationId: plan.locationId,
+                    date: plan.deliveryDate,
+                  });
+                  router.push("/prepplan/delivery");
+                }}
               >
                 <TruckIcon data-icon="inline-start" />
                 Gå til levering
@@ -595,7 +615,7 @@ export function PrepPlan() {
                 Opret transfers
               </Button>
             ) : null}
-            {mode === "steps" ? (
+            {!delivery && mode === "steps" ? (
               <div className="flex gap-2">
                 <Button
                   variant="outline"
@@ -917,7 +937,7 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
 
   async function move(from: number, to: number) {
     const next = arrayMove(ids, from, to);
-    // Keep the slots of locations without orders on this prep day.
+    // Keep the slots of locations without orders on this delivery day.
     const visible = new Set(ids);
     const full = [...saved, ...ids.filter((id) => !rank.has(id))];
     let index = 0;
@@ -1110,7 +1130,7 @@ function PackLine({
     try {
       await setPacked({
         locationId: plan.locationId,
-        date: plan.date,
+        date: plan.deliveryDate,
         deliveryLocationId: store.locationId,
         productId: item.productId,
         unitId: item.unitId,
@@ -1261,7 +1281,7 @@ function CreateTransfersDialog({
     try {
       const count = await createTransfers({
         locationId: plan.locationId,
-        date: plan.date,
+        date: plan.deliveryDate,
         responsibleUserId: responsibleId,
         deviationComments: deviations.map((row) => ({
           deliveryLocationId: row.locationId,

@@ -132,8 +132,19 @@ import {
   shiftOrderDate,
   type DemandObservation,
 } from "@/lib/ordering-forecast";
-import { prepDaysAfter, windowCoverageDays } from "@/lib/prep-days";
-import { dateTimeFormatter, parseDateKey } from "@/lib/date";
+import {
+  DEFAULT_DELIVERY_WEEKDAYS,
+  DEFAULT_ORDER_DEADLINE_MINUTE,
+  openOrderDays,
+  weekdayOnOrAfter,
+  windowCoverageDays,
+} from "@/lib/prep-days";
+import {
+  dateTimeFormatter,
+  parseDateKey,
+  timeValue,
+  zonedTimestamp,
+} from "@/lib/date";
 import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
@@ -159,10 +170,6 @@ const planDayFormatter = dateTimeFormatter("da-DK", {
   timeZone: "UTC",
 });
 
-function formatPlanDay(date: string) {
-  const label = planDayFormatter.format(parseDateKey(date));
-  return label.charAt(0).toLocaleUpperCase("da") + label.slice(1);
-}
 const HOUR_MS = 60 * 60 * 1_000;
 const DRAFT_DEBOUNCE_MS = 300;
 const CATALOG_PAGE_SIZE = 50;
@@ -284,6 +291,8 @@ function Planner({
         isLocked,
       });
   const [asOf, setAsOf] = useState(currentHour);
+  // Only moves on when an order deadline passes.
+  const [deadlineNow, setDeadlineNow] = useState(() => Date.now());
   const [search, setSearch] = useState("");
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   // Internal orders can list a product in several units.
@@ -293,7 +302,8 @@ function Planner({
   const [exporting, setExporting] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [placed, setPlaced] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  // The order day being confirmed. The dialog closes if the order moves to another day.
+  const [confirmingFor, setConfirmingFor] = useState<string | null>(null);
   const [dismissedExistingKey, setDismissedExistingKey] = useState<
     string | null
   >(null);
@@ -312,7 +322,7 @@ function Planner({
   // null until the user has typed, so editing starts from the saved comment.
   const [commentInput, setCommentInput] = useState<string | null>(null);
   const comment = commentInput ?? editOrder?.comment ?? "";
-  // null until the user has chosen, so it starts from the next or saved prep day.
+  // null until the user has chosen, so it starts from the next or saved order day.
   const [planDateChoice, setPlanDateChoice] = useState<string | null>(null);
   const [catalogInputs, setCatalogInputs] = useState<Record<string, string>>(
     {},
@@ -661,15 +671,31 @@ function Planner({
 
   // Internal orders to a supplier with order windows are for a Prepplan day.
   const orderWindows = internalSupplier?.orderWindowWeekdays ?? [];
+  const deadlineMinute =
+    internalSupplier?.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE;
+  const deliveryWeekdays =
+    internalSupplier?.deliveryWeekdays ?? DEFAULT_DELIVERY_WEEKDAYS;
+  // An order day is shown as the day its order is delivered.
+  const formatDelivery = (planDate: string) =>
+    planDayFormatter.format(
+      parseDateKey(weekdayOnOrAfter(planDate, deliveryWeekdays)),
+    );
+  const formatPlanDay = (planDate: string) => {
+    const label = formatDelivery(planDate);
+    return label.charAt(0).toLocaleUpperCase("da") + label.slice(1);
+  };
   const upcomingPlanDays =
     context && orderWindows.length
-      ? prepDaysAfter(
-          context.today,
+      ? openOrderDays({
+          now: deadlineNow,
+          today: context.today,
+          timeZone: context.timeZone,
           orderWindows,
-          internalSupplier?.planDayChoices,
-        )
+          deadlineMinute,
+          count: internalSupplier?.planDayChoices,
+        })
       : [];
-  // Editing keeps a saved prep day that is no longer upcoming.
+  // Editing keeps a saved order day that is no longer upcoming.
   const planDays =
     editOrder?.planDate && !upcomingPlanDays.includes(editOrder.planDate)
       ? [editOrder.planDate, ...upcomingPlanDays]
@@ -702,6 +728,28 @@ function Planner({
       : editing && (editOrder?.planDate || allowExtraOrders)
         ? (editOrder?.planDate ?? NO_PLAN_DATE)
         : (planDays[0] ?? NO_PLAN_DATE);
+  const keepsSavedDay = editing && planDate === editOrder?.planDate;
+  const deadlineAt =
+    context && orderWindows.length
+      ? zonedTimestamp(context.today, deadlineMinute, context.timeZone)
+      : null;
+  // The delivery that closes at today's deadline, when it is the chosen one.
+  const closingDelivery =
+    context && !keepsSavedDay && planDate === addDays(context.today, 1)
+      ? formatDelivery(planDate)
+      : null;
+  useEffect(() => {
+    if (deadlineAt === null || deadlineNow >= deadlineAt) return;
+    const delay = Math.max(deadlineAt - Date.now() + 100, 0);
+    const timeout = window.setTimeout(() => {
+      setDeadlineNow(Date.now());
+      if (!delay || !closingDelivery) return;
+      toast.info(
+        `Bestillingsfristen for levering ${closingDelivery} er overskredet. Kontrollér den nye leveringsdag.`,
+      );
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [closingDelivery, deadlineAt, deadlineNow]);
   const existingWindowOrder =
     !placing && !placed && internalSupplier && planDate !== NO_PLAN_DATE
       ? (windowOrderByDate.get(planDate) ?? null)
@@ -721,8 +769,11 @@ function Planner({
     (context && orderWindows.length
       ? windowCoverageDays(
           context.today,
-          planDate === NO_PLAN_DATE ? context.today : planDate,
+          planDate === NO_PLAN_DATE
+            ? context.today
+            : weekdayOnOrAfter(planDate, deliveryWeekdays),
           orderWindows,
+          deliveryWeekdays,
         )
       : null) ??
     supplier?.coverageDays ??
@@ -1129,33 +1180,42 @@ function Planner({
           ) : null}
           <div className={cn("grid gap-4", planDays.length && "lg:grid-cols-2")}>
             {planDays.length ? (
-              <Select
-                items={planDayItems}
-                value={planDate}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setDismissedExistingKey(null);
-                  setPlanDateChoice(value);
-                }}
-                disabled={busy}
-              >
-                <SelectTrigger
-                  aria-label="Intern levering"
-                  className="h-11 w-full"
+              <div className="flex flex-col gap-1">
+                <Select
+                  items={planDayItems}
+                  value={planDate}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    setDismissedExistingKey(null);
+                    setPlanDateChoice(value);
+                  }}
+                  disabled={busy}
                 >
-                  <span className="text-muted-foreground">Intern levering</span>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {planDayItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                  <SelectTrigger
+                    aria-label="Intern levering"
+                    className="h-11 w-full"
+                  >
+                    <span className="text-muted-foreground">Intern levering</span>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {planDayItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {planDate !== NO_PLAN_DATE && !keepsSavedDay ? (
+                  <p className="text-sm text-muted-foreground">
+                    Bestil senest{" "}
+                    {planDayFormatter.format(parseDateKey(addDays(planDate, -1)))}{" "}
+                    kl. {timeValue(deadlineMinute).replace(":", ".")}
+                  </p>
+                ) : null}
+              </div>
             ) : null}
             <Field>
               <FieldLabel htmlFor="ordering-location" className="sr-only">Lokation</FieldLabel>
@@ -1251,7 +1311,7 @@ function Planner({
         });
         if (!mounted.current) return;
         setPlaced(true);
-        setConfirming(false);
+        setConfirmingFor(null);
         toast.success("Bestillingen er opdateret");
         router.push("/ordering/history");
       } catch (error) {
@@ -1311,7 +1371,7 @@ function Planner({
       if (!mounted.current) return;
       setPlaced(true);
       setOrderingLocation(organizationId, locationId);
-      setConfirming(false);
+      setConfirmingFor(null);
       toast.success(
         emailed
           ? `Bestillingen er gemt og sendes til ${supplier?.email}`
@@ -1497,8 +1557,8 @@ function Planner({
             <Alert>
               <AlertTitle>
                 {existingWindowOrder.fulfillmentStatus === "open"
-                  ? "Der findes allerede en bestilling til denne prepdag"
-                  : "Der er allerede oprettet en transfer til denne prepdag"}
+                  ? "Der findes allerede en bestilling til denne levering"
+                  : "Der er allerede oprettet en transfer til denne levering"}
               </AlertTitle>
               <AlertDescription>
                 <div className="flex flex-col items-start gap-3">
@@ -1818,7 +1878,7 @@ function Planner({
                       existingWindowOrder !== null ||
                       busy
                     }
-                    onClick={() => setConfirming(true)}
+                    onClick={() => setConfirmingFor(planDate)}
                   >
                     {editing ? "Gem ændringer" : "Afgiv bestilling"}
                   </Button>
@@ -1827,10 +1887,10 @@ function Planner({
             </div>
           </AppBottomBar>
           <AlertDialog
-            open={confirming}
+            open={confirmingFor === planDate}
             onOpenChange={(open) => {
               if (submitting.current) return;
-              setConfirming(open);
+              setConfirmingFor(open ? planDate : null);
               setCheckedOrder(null);
             }}
           >
@@ -1845,7 +1905,7 @@ function Planner({
                   {internalSupplier && planDays.length
                     ? planDate === NO_PLAN_DATE
                       ? " Ekstra bestilling uden for Prepplanen."
-                      : ` Til Prepplanen ${planDayFormatter.format(parseDateKey(planDate))}.`
+                      : ` Til intern levering ${formatDelivery(planDate)}.`
                     : ""}
                   {sendsToApi
                     ? ` Bestillingen sendes direkte til ${supplierCatalog?.name}.`

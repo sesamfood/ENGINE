@@ -1877,6 +1877,7 @@ export function AppShell({
     pathname === "/profile" ||
     pathname === "/date-labels" ||
     pathname === "/prepplan" ||
+    pathname.startsWith("/prepplan/") ||
     showOrderingHeader ||
     showCountHeader ||
     showWasteHeader ||

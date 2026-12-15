@@ -1530,11 +1530,17 @@ export default defineSchema({
     // Forecast settings under Bestilling. Missing means the defaults.
     coverageDays: v.optional(v.number()),
     bufferPercent: v.optional(v.number()),
-    // Weekdays (0 = Sunday) whose orders become the next day's Prepplan.
+    // Weekdays (0 = Sunday) whose orders are for the next day.
     orderWindowWeekdays: v.optional(v.array(v.number())),
+    // Minute of the order window's day when its orders close. Missing means DEFAULT_ORDER_DEADLINE_MINUTE.
+    orderDeadlineMinute: v.optional(v.number()),
+    // Weekdays (0 = Sunday) of the Prepplan and its Levering page. Orders go out on the
+    // first delivery day on or after their planDate. Missing means the defaults in lib/prep-days.ts.
+    prepWeekdays: v.optional(v.array(v.number())),
+    deliveryWeekdays: v.optional(v.array(v.number())),
     // Missing means true. Extra orders stay out of the Prepplan.
     allowExtraOrders: v.optional(v.boolean()),
-    // How many upcoming prep days an order can be for. Missing means PREP_DAY_CHOICES.
+    // How many upcoming order days an order can be for. Missing means PREP_DAY_CHOICES.
     planDayChoices: v.optional(v.number()),
     // Prepplan delivery order of the ordering locations. Missing ones go last by name.
     deliveryLocationOrder: v.optional(v.array(v.id("locations"))),
@@ -1544,7 +1550,7 @@ export default defineSchema({
   // One packed product for one ordering location on the Prepplan Levering page.
   prepPlanPackings: defineTable({
     organizationId: v.string(),
-    // The supplier location and prep day, as on prepPlanChecks.
+    // The supplier location and delivery day, as on prepPlanChecks.
     locationId: v.id("locations"),
     planDate: v.string(),
     deliveryLocationId: v.id("locations"),
@@ -1562,7 +1568,7 @@ export default defineSchema({
     "planDate",
   ]),
 
-  // One checked item in a Prepplan, keyed by the supplier location and prep day.
+  // One checked item in a Prepplan, keyed by the supplier location and the day it is delivered.
   prepPlanChecks: defineTable({
     organizationId: v.string(),
     locationId: v.id("locations"),

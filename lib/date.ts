@@ -101,6 +101,15 @@ export function zonedTimestamp(
   return candidate;
 }
 
+export function timeValue(minuteOfDay: number) {
+  return `${String(Math.floor(minuteOfDay / 60)).padStart(2, "0")}:${String(minuteOfDay % 60).padStart(2, "0")}`;
+}
+
+export function minuteValue(value: string) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
 export function zonedStart(value: string, timeZone: string) {
   return zonedTimestamp(value, 0, timeZone);
 }
