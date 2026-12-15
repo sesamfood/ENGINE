@@ -1,4 +1,4 @@
-import { addDays, parseDateKey } from "./date";
+import { addDays, parseDateKey, zonedTimestamp } from "./date";
 
 // Weekdays (0 = Sunday) a supplier preps and delivers on, unless it sets them.
 const DEFAULT_PREP_WEEKDAYS = [1, 4];
@@ -57,6 +57,29 @@ export function orderDaysAfter(
     if (isOrderDay(date, orderWindows)) days.push(date);
   }
   return days;
+}
+
+// When orders close on the day of an order window, the night before the order day, unless the supplier sets it.
+export const DEFAULT_ORDER_DEADLINE_MINUTE = 21 * 60 + 30;
+
+// The order days that can still be ordered for at `now`.
+export function openOrderDays({
+  now,
+  today,
+  timeZone,
+  orderWindows,
+  deadlineMinute,
+  count,
+}: {
+  now: number;
+  today: string;
+  timeZone: string;
+  orderWindows: readonly number[];
+  deadlineMinute: number;
+  count?: number;
+}) {
+  const closed = now >= zonedTimestamp(today, deadlineMinute, timeZone);
+  return orderDaysAfter(closed ? addDays(today, 1) : today, orderWindows, count);
 }
 
 // Days from today until the delivery of the first order day after `after`, so the order lasts until then.

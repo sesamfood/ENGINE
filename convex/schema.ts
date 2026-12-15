@@ -1532,6 +1532,8 @@ export default defineSchema({
     bufferPercent: v.optional(v.number()),
     // Weekdays (0 = Sunday) whose orders are for the next day.
     orderWindowWeekdays: v.optional(v.array(v.number())),
+    // Minute of the order window's day when its orders close. Missing means DEFAULT_ORDER_DEADLINE_MINUTE.
+    orderDeadlineMinute: v.optional(v.number()),
     // Weekdays (0 = Sunday) of the Prepplan and its Levering page. Orders go out on the
     // first delivery day on or after their planDate. Missing means the defaults in lib/prep-days.ts.
     prepWeekdays: v.optional(v.array(v.number())),

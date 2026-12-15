@@ -1,5 +1,6 @@
 "use client";
 
+import { minuteValue, timeValue } from "@/lib/date";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
@@ -74,15 +75,6 @@ function draftFrom(
   settings: OpeningHoursDraft | undefined,
 ) {
   return current ?? (settings ? copySettings(settings) : null);
-}
-
-function timeValue(minuteOfDay: number) {
-  return `${String(Math.floor(minuteOfDay / 60)).padStart(2, "0")}:${String(minuteOfDay % 60).padStart(2, "0")}`;
-}
-
-function minuteValue(value: string) {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 
 function HoursFields({

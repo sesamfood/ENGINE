@@ -111,9 +111,11 @@ import {
 import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
+  DEFAULT_ORDER_DEADLINE_MINUTE,
   planWeekdays,
   validPrepDayChoices,
 } from "@/lib/prep-days";
+import { minuteValue, timeValue } from "@/lib/date";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
 const weekdays = [
@@ -354,6 +356,7 @@ function SupplierCard({
     boolean
   > | null>(null);
   const [windowDraft, setWindowDraft] = useState<number[] | null>(null);
+  const [deadlineDraft, setDeadlineDraft] = useState<string | null>(null);
   const [prepDraft, setPrepDraft] = useState<number[] | null>(null);
   const [deliveryDraft, setDeliveryDraft] = useState<number[] | null>(null);
   const [extraDraft, setExtraDraft] = useState<boolean | null>(null);
@@ -377,6 +380,10 @@ function SupplierCard({
       ]),
     );
   const orderWindows = windowDraft ?? saved?.orderWindowWeekdays ?? [];
+  const deadlineInput =
+    deadlineDraft ??
+    timeValue(saved?.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE);
+  const orderDeadlineMinute = minuteValue(deadlineInput);
   const defaults = planWeekdays();
   const prepWeekdays =
     prepDraft ?? saved?.prepWeekdays ?? defaults.prepWeekdays;
@@ -407,6 +414,7 @@ function SupplierCard({
     unitDraft !== null ||
     overrideDraft !== null ||
     windowDraft !== null ||
+    deadlineDraft !== null ||
     prepDraft !== null ||
     deliveryDraft !== null ||
     extraDraft !== null ||
@@ -420,7 +428,12 @@ function SupplierCard({
   );
 
   async function save() {
-    if (!forecast || !validChoices || !validPlanDays) return;
+    if (
+      !forecast ||
+      !validChoices ||
+      !validPlanDays ||
+      orderDeadlineMinute === null
+    ) return;
     setBusy(true);
     try {
       await saveSupplier({
@@ -452,6 +465,7 @@ function SupplierCard({
             : [];
         }),
         orderWindowWeekdays: orderWindows,
+        orderDeadlineMinute,
         prepWeekdays,
         deliveryWeekdays,
         allowExtraOrders,
@@ -459,6 +473,7 @@ function SupplierCard({
       });
       setActiveDraft(null);
       setWindowDraft(null);
+      setDeadlineDraft(null);
       setPrepDraft(null);
       setDeliveryDraft(null);
       setExtraDraft(null);
@@ -628,6 +643,34 @@ function SupplierCard({
             onChange={setWindowDraft}
             disabled={busy}
           />
+          {orderWindows.length || orderDeadlineMinute === null ? (
+            <Field
+              data-invalid={orderDeadlineMinute === null}
+              data-disabled={busy}
+            >
+              <div className="flex items-center gap-1">
+                <FieldLabel htmlFor={`internal-${locationId}-deadline`}>
+                  Bestillingsfrist
+                </FieldLabel>
+                <HelpTooltip
+                  label="Bestillingsfrist"
+                  content="Klokkeslættet på vinduets dag, altså aftenen før prepdagen. Derefter kan lokationerne kun bestille til en senere levering. Afgivne bestillinger kan stadig redigeres."
+                />
+              </div>
+              <Input
+                id={`internal-${locationId}-deadline`}
+                type="time"
+                className="h-11 sm:max-w-40"
+                value={deadlineInput}
+                disabled={busy}
+                aria-invalid={orderDeadlineMinute === null}
+                onChange={(event) => setDeadlineDraft(event.target.value)}
+              />
+              {orderDeadlineMinute === null ? (
+                <FieldError>Vælg et klokkeslæt.</FieldError>
+              ) : null}
+            </Field>
+          ) : null}
           {orderWindows.length || !validPlanDays ? (
             <>
               <WeekdayField
@@ -733,7 +776,14 @@ function SupplierCard({
         </AlertDialog>
         <Button
           size="lg"
-          disabled={!changed || !forecast || !validChoices || !validPlanDays || busy}
+          disabled={
+            !changed ||
+            !forecast ||
+            !validChoices ||
+            !validPlanDays ||
+            orderDeadlineMinute === null ||
+            busy
+          }
           onClick={() => void save()}
         >
           {busy ? <Spinner data-icon="inline-start" /> : null}

@@ -56,9 +56,10 @@ import { resolveTimeZone } from "./lib/timeZone";
 import { getForecastOpeningHours } from "./lib/forecastOpeningHours";
 import { canOrderFrom, getInternalSupplier } from "./internalOrders";
 import {
+  DEFAULT_ORDER_DEADLINE_MINUTE,
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
-  orderDaysAfter,
+  openOrderDays,
   planWeekdays,
 } from "../lib/prep-days";
 import {
@@ -617,6 +618,8 @@ async function requireInternalSupplier(
     productIds: new Set(supplier.productIds),
     unitEnabled: orderUnitRule(supplier),
     orderWindows: supplier.orderWindowWeekdays ?? [],
+    deadlineMinute:
+      supplier.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE,
     allowExtraOrders: supplier.allowExtraOrders !== false,
     planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
   };
@@ -632,23 +635,33 @@ function requireExtraOrderAllowed(supplier: {
   }
 }
 
-// An internal order's Prepplan day must be one of the next order days. A saved day can be kept.
+// An internal order's Prepplan day must be one of the next order days
+// before its deadline. A saved day can be kept.
 async function requirePlanDate(
   ctx: MutationCtx,
   organizationId: string,
   locationId: Id<"locations">,
   orderWindows: number[],
+  deadlineMinute: number,
   planDayChoices: number,
   planDate: string,
   saved?: string,
 ) {
   if (planDate === saved) return planDate;
-  const today = dateKey(
-    Date.now(),
-    await resolveTimeZone(ctx, organizationId, locationId),
-  );
-  if (!orderDaysAfter(today, orderWindows, planDayChoices).includes(planDate)) {
-    throw new ConvexError("Dagen kan ikke vælges. Vælg en anden intern levering.");
+  const timeZone = await resolveTimeZone(ctx, organizationId, locationId);
+  const now = Date.now();
+  const openDays = openOrderDays({
+    now,
+    today: dateKey(now, timeZone),
+    timeZone,
+    orderWindows,
+    deadlineMinute,
+    count: planDayChoices,
+  });
+  if (!openDays.includes(planDate)) {
+    throw new ConvexError(
+      "Bestillingsfristen er overskredet, eller dagen kan ikke vælges. Vælg en anden intern levering.",
+    );
   }
   return planDate;
 }
@@ -768,6 +781,7 @@ export const listInternalSuppliers = query({
         }),
       ),
       orderWindowWeekdays: v.array(v.number()),
+      orderDeadlineMinute: v.number(),
       deliveryWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
       planDayChoices: v.number(),
@@ -799,6 +813,8 @@ export const listInternalSuppliers = query({
               disabledUnitIds: supplier.disabledUnitIds ?? [],
               unitOverrides: supplier.unitOverrides ?? [],
               orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
+              orderDeadlineMinute:
+                supplier.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE,
               deliveryWeekdays: planWeekdays(supplier).deliveryWeekdays,
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -998,6 +1014,8 @@ async function prepareOrder(
     supplierName: supplier?.name ?? internalSupplier?.location.name,
     fulfillingLocationId: internalSupplier?.location._id,
     orderWindows: internalSupplier?.orderWindows ?? [],
+    deadlineMinute:
+      internalSupplier?.deadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE,
     allowExtraOrders: internalSupplier?.allowExtraOrders ?? true,
     planDayChoices: internalSupplier?.planDayChoices ?? PREP_DAY_CHOICES,
     catalogProvider,
@@ -1125,6 +1143,7 @@ export const placeOrder = mutation({
         supplierName,
         fulfillingLocationId,
         orderWindows,
+        deadlineMinute,
         allowExtraOrders,
         planDayChoices,
         catalogProvider,
@@ -1141,6 +1160,7 @@ export const placeOrder = mutation({
             auth.organizationId,
             args.locationId,
             orderWindows,
+            deadlineMinute,
             planDayChoices,
             args.planDate,
           )
@@ -1422,7 +1442,7 @@ export const updateInternalOrder = mutation({
       );
     }
     // Checks location access and that the supplier still offers each Produkt.
-    const { rows, orderWindows, allowExtraOrders, planDayChoices } =
+    const { rows, orderWindows, deadlineMinute, allowExtraOrders, planDayChoices } =
       await prepareOrder(ctx, {
         locationId: order.locationId,
         fulfillingLocationId: order.fulfillingLocationId,
@@ -1435,6 +1455,7 @@ export const updateInternalOrder = mutation({
             auth.organizationId,
             order.locationId,
             orderWindows,
+            deadlineMinute,
             planDayChoices,
             args.planDate,
             order.planDate,

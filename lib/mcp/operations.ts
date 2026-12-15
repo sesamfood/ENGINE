@@ -1978,6 +1978,13 @@ export const OPERATIONS: readonly OperationDefinition[] = [
           .array(z.number().int().min(0).max(6))
           .optional()
           .describe("Bestillingsdage: 0 = søndag, 1 = mandag, ..., 6 = lørdag."),
+        orderDeadlineMinute: z
+          .number()
+          .int()
+          .min(0)
+          .max(1439)
+          .optional()
+          .describe("Bestillingsfrist på bestillingsvinduets dag (aftenen før prepdagen) som minutter efter midnat. Standard er 1290 (kl. 21.30)."),
         prepWeekdays: z
           .array(z.number().int().min(0).max(6))
           .min(1)

@@ -1,6 +1,7 @@
 import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
+  DEFAULT_ORDER_DEADLINE_MINUTE,
   planWeekdays,
   validPrepDayChoices,
 } from "../lib/prep-days";
@@ -86,6 +87,7 @@ export const getSettings = query({
         disabledUnitIds: v.array(v.id("units")),
         unitOverrides: v.array(unitOverrideValidator),
         orderWindowWeekdays: v.array(v.number()),
+        orderDeadlineMinute: v.number(),
         prepWeekdays: v.array(v.number()),
         deliveryWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
@@ -126,6 +128,8 @@ export const getSettings = query({
                 disabledUnitIds: supplier.disabledUnitIds ?? [],
                 unitOverrides: supplier.unitOverrides ?? [],
                 orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
+                orderDeadlineMinute:
+                  supplier.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE,
                 ...planWeekdays(supplier),
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
@@ -147,6 +151,7 @@ export const saveSupplier = mutation({
     productIds: v.array(v.id("products")),
     // Optional so older clients keep the stored windows.
     orderWindowWeekdays: v.optional(v.array(v.number())),
+    orderDeadlineMinute: v.optional(v.number()),
     prepWeekdays: v.optional(v.array(v.number())),
     deliveryWeekdays: v.optional(v.array(v.number())),
     allowExtraOrders: v.optional(v.boolean()),
@@ -226,6 +231,14 @@ export const saveSupplier = mutation({
     ) {
       throw new ConvexError("Bestillingsvinduerne er ugyldige");
     }
+    if (
+      args.orderDeadlineMinute !== undefined &&
+      (!Number.isInteger(args.orderDeadlineMinute) ||
+        args.orderDeadlineMinute < 0 ||
+        args.orderDeadlineMinute > 1_439)
+    ) {
+      throw new ConvexError("Bestillingsfristen er ugyldig");
+    }
     for (const days of [args.prepWeekdays, args.deliveryWeekdays]) {
       if (!days) continue;
       if (days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
@@ -254,6 +267,9 @@ export const saveSupplier = mutation({
             orderWindowWeekdays: [...new Set(args.orderWindowWeekdays)].sort(),
           }
         : {}),
+      ...(args.orderDeadlineMinute === undefined
+        ? {}
+        : { orderDeadlineMinute: args.orderDeadlineMinute }),
       ...(args.prepWeekdays
         ? { prepWeekdays: [...new Set(args.prepWeekdays)].sort() }
         : {}),

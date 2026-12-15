@@ -133,11 +133,17 @@ import {
   type DemandObservation,
 } from "@/lib/ordering-forecast";
 import {
-  orderDaysAfter,
+  DEFAULT_ORDER_DEADLINE_MINUTE,
+  openOrderDays,
   weekdayOnOrAfter,
   windowCoverageDays,
 } from "@/lib/prep-days";
-import { dateTimeFormatter, parseDateKey } from "@/lib/date";
+import {
+  dateTimeFormatter,
+  parseDateKey,
+  timeValue,
+  zonedTimestamp,
+} from "@/lib/date";
 import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
@@ -284,6 +290,8 @@ function Planner({
         isLocked,
       });
   const [asOf, setAsOf] = useState(currentHour);
+  // Only moves on when an order deadline passes.
+  const [deadlineNow, setDeadlineNow] = useState(() => Date.now());
   const [search, setSearch] = useState("");
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   // Internal orders can list a product in several units.
@@ -661,6 +669,8 @@ function Planner({
 
   // Internal orders to a supplier with order windows are for a Prepplan day.
   const orderWindows = internalSupplier?.orderWindowWeekdays ?? [];
+  const deadlineMinute =
+    internalSupplier?.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE;
   const deliveryWeekdays = internalSupplier?.deliveryWeekdays ?? [];
   // An order day is shown as the day its order is delivered.
   const formatDelivery = (planDate: string) =>
@@ -673,11 +683,14 @@ function Planner({
   };
   const upcomingPlanDays =
     context && orderWindows.length
-      ? orderDaysAfter(
-          context.today,
+      ? openOrderDays({
+          now: deadlineNow,
+          today: context.today,
+          timeZone: context.timeZone,
           orderWindows,
-          internalSupplier?.planDayChoices,
-        )
+          deadlineMinute,
+          count: internalSupplier?.planDayChoices,
+        })
       : [];
   // Editing keeps a saved order day that is no longer upcoming.
   const planDays =
@@ -712,6 +725,30 @@ function Planner({
       : editing && (editOrder?.planDate || allowExtraOrders)
         ? (editOrder?.planDate ?? NO_PLAN_DATE)
         : (planDays[0] ?? NO_PLAN_DATE);
+  const keepsSavedDay = editing && planDate === editOrder?.planDate;
+  const deadlineAt =
+    context && orderWindows.length
+      ? zonedTimestamp(context.today, deadlineMinute, context.timeZone)
+      : null;
+  // The delivery that closes at today's deadline, when it is the chosen one.
+  const closingDelivery =
+    context && !keepsSavedDay && planDate === addDays(context.today, 1)
+      ? formatDelivery(planDate)
+      : null;
+  useEffect(() => {
+    if (deadlineAt === null || deadlineNow >= deadlineAt) return;
+    const delay = Math.max(deadlineAt - Date.now() + 100, 0);
+    const timeout = window.setTimeout(() => {
+      setDeadlineNow(Date.now());
+      if (!delay || !closingDelivery) return;
+      // The order moves to the next delivery, so it must be confirmed again.
+      setConfirming(false);
+      toast.info(
+        `Bestillingsfristen for levering ${closingDelivery} er overskredet. Kontrollér den nye leveringsdag.`,
+      );
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [closingDelivery, deadlineAt, deadlineNow]);
   const existingWindowOrder =
     !placing && !placed && internalSupplier && planDate !== NO_PLAN_DATE
       ? (windowOrderByDate.get(planDate) ?? null)
@@ -1142,33 +1179,42 @@ function Planner({
           ) : null}
           <div className={cn("grid gap-4", planDays.length && "lg:grid-cols-2")}>
             {planDays.length ? (
-              <Select
-                items={planDayItems}
-                value={planDate}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setDismissedExistingKey(null);
-                  setPlanDateChoice(value);
-                }}
-                disabled={busy}
-              >
-                <SelectTrigger
-                  aria-label="Intern levering"
-                  className="h-11 w-full"
+              <div className="flex flex-col gap-1">
+                <Select
+                  items={planDayItems}
+                  value={planDate}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    setDismissedExistingKey(null);
+                    setPlanDateChoice(value);
+                  }}
+                  disabled={busy}
                 >
-                  <span className="text-muted-foreground">Intern levering</span>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {planDayItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                  <SelectTrigger
+                    aria-label="Intern levering"
+                    className="h-11 w-full"
+                  >
+                    <span className="text-muted-foreground">Intern levering</span>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {planDayItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {planDate !== NO_PLAN_DATE && !keepsSavedDay ? (
+                  <p className="text-sm text-muted-foreground">
+                    Bestil senest{" "}
+                    {planDayFormatter.format(parseDateKey(addDays(planDate, -1)))}{" "}
+                    kl. {timeValue(deadlineMinute).replace(":", ".")}
+                  </p>
+                ) : null}
+              </div>
             ) : null}
             <Field>
               <FieldLabel htmlFor="ordering-location" className="sr-only">Lokation</FieldLabel>
