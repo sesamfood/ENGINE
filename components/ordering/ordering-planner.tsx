@@ -133,6 +133,7 @@ import {
   type DemandObservation,
 } from "@/lib/ordering-forecast";
 import {
+  DEFAULT_DELIVERY_WEEKDAYS,
   DEFAULT_ORDER_DEADLINE_MINUTE,
   openOrderDays,
   weekdayOnOrAfter,
@@ -301,7 +302,8 @@ function Planner({
   const [exporting, setExporting] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [placed, setPlaced] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  // The order day being confirmed. The dialog closes if the order moves to another day.
+  const [confirmingFor, setConfirmingFor] = useState<string | null>(null);
   const [dismissedExistingKey, setDismissedExistingKey] = useState<
     string | null
   >(null);
@@ -671,7 +673,8 @@ function Planner({
   const orderWindows = internalSupplier?.orderWindowWeekdays ?? [];
   const deadlineMinute =
     internalSupplier?.orderDeadlineMinute ?? DEFAULT_ORDER_DEADLINE_MINUTE;
-  const deliveryWeekdays = internalSupplier?.deliveryWeekdays ?? [];
+  const deliveryWeekdays =
+    internalSupplier?.deliveryWeekdays ?? DEFAULT_DELIVERY_WEEKDAYS;
   // An order day is shown as the day its order is delivered.
   const formatDelivery = (planDate: string) =>
     planDayFormatter.format(
@@ -741,8 +744,6 @@ function Planner({
     const timeout = window.setTimeout(() => {
       setDeadlineNow(Date.now());
       if (!delay || !closingDelivery) return;
-      // The order moves to the next delivery, so it must be confirmed again.
-      setConfirming(false);
       toast.info(
         `Bestillingsfristen for levering ${closingDelivery} er overskredet. Kontrollér den nye leveringsdag.`,
       );
@@ -1310,7 +1311,7 @@ function Planner({
         });
         if (!mounted.current) return;
         setPlaced(true);
-        setConfirming(false);
+        setConfirmingFor(null);
         toast.success("Bestillingen er opdateret");
         router.push("/ordering/history");
       } catch (error) {
@@ -1370,7 +1371,7 @@ function Planner({
       if (!mounted.current) return;
       setPlaced(true);
       setOrderingLocation(organizationId, locationId);
-      setConfirming(false);
+      setConfirmingFor(null);
       toast.success(
         emailed
           ? `Bestillingen er gemt og sendes til ${supplier?.email}`
@@ -1877,7 +1878,7 @@ function Planner({
                       existingWindowOrder !== null ||
                       busy
                     }
-                    onClick={() => setConfirming(true)}
+                    onClick={() => setConfirmingFor(planDate)}
                   >
                     {editing ? "Gem ændringer" : "Afgiv bestilling"}
                   </Button>
@@ -1886,10 +1887,10 @@ function Planner({
             </div>
           </AppBottomBar>
           <AlertDialog
-            open={confirming}
+            open={confirmingFor === planDate}
             onOpenChange={(open) => {
               if (submitting.current) return;
-              setConfirming(open);
+              setConfirmingFor(open ? planDate : null);
               setCheckedOrder(null);
             }}
           >

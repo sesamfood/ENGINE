@@ -2,7 +2,7 @@ import { addDays, parseDateKey, zonedTimestamp } from "./date";
 
 // Weekdays (0 = Sunday) a supplier preps and delivers on, unless it sets them.
 const DEFAULT_PREP_WEEKDAYS = [1, 4];
-const DEFAULT_DELIVERY_WEEKDAYS = [2, 5];
+export const DEFAULT_DELIVERY_WEEKDAYS = [2, 5];
 
 export function planWeekdays(
   supplier?: {

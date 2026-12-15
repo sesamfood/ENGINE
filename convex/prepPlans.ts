@@ -95,7 +95,7 @@ const itemValidator = v.object({
 
 export const get = query({
   args: {
-    // Whether `date` is a prep day or a delivery day.
+    // Whether `date` is a prep day or a delivery day. Older clients leave it out for a delivery day.
     view: v.optional(v.union(v.literal("prep"), v.literal("delivery"))),
     locationId: v.optional(v.id("locations")),
     date: v.optional(v.string()),
@@ -109,6 +109,8 @@ export const get = query({
         v.object({
           locationId: v.id("locations"),
           locationName: v.string(),
+          // Still read by clients from before prepWeekdays and deliveryWeekdays.
+          orderWindowWeekdays: v.array(v.number()),
           prepWeekdays: v.array(v.number()),
           deliveryWeekdays: v.array(v.number()),
           deliveryLocationOrder: v.array(v.id("locations")),
@@ -165,6 +167,7 @@ export const get = query({
                   supplier: {
                     locationId: row.locationId,
                     locationName: location.name,
+                    orderWindowWeekdays: row.orderWindowWeekdays ?? [],
                     ...planWeekdays(row),
                     deliveryLocationOrder: row.deliveryLocationOrder ?? [],
                   },
@@ -202,9 +205,9 @@ export const get = query({
     }
     const date = weekdayOnOrAfter(
       from,
-      args.view === "delivery"
-        ? supplier.deliveryWeekdays
-        : supplier.prepWeekdays,
+      args.view === "prep"
+        ? supplier.prepWeekdays
+        : supplier.deliveryWeekdays,
     );
     const deliveryDate = weekdayOnOrAfter(date, supplier.deliveryWeekdays);
     const [{ orders, items, unavailableLineCount }, checks, packings] =
@@ -1021,10 +1024,15 @@ function prepOrder<T extends { product: Doc<"products"> }>(
   return result;
 }
 
+// Clients from before the Levering page send the order day instead of the delivery day.
+function deliveryDay(supplier: Doc<"internalSuppliers"> | null, date: string) {
+  return weekdayOnOrAfter(date, planWeekdays(supplier).deliveryWeekdays);
+}
+
 export const setChecked = mutation({
   args: {
     locationId: v.id("locations"),
-    // The delivery day.
+    // A day on or before the delivery day. See deliveryDay.
     date: v.string(),
     productId: v.id("products"),
     unitId: v.id("units"),
@@ -1056,12 +1064,13 @@ export const setChecked = mutation({
     if (supplier?.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
+    const deliveryDate = deliveryDay(supplier, args.date);
     const [target, rows] = await Promise.all([
       loadPlanTargetItem(
         ctx,
         organizationId,
         args.locationId,
-        args.date,
+        deliveryDate,
         product,
         args.unitId,
       ),
@@ -1071,7 +1080,7 @@ export const setChecked = mutation({
           q
             .eq("organizationId", organizationId)
             .eq("locationId", args.locationId)
-            .eq("planDate", args.date),
+            .eq("planDate", deliveryDate),
         )
         .take(MAX_CHECKS),
     ]);
@@ -1088,7 +1097,7 @@ export const setChecked = mutation({
     await ctx.db.insert("prepPlanChecks", {
       organizationId,
       locationId: args.locationId,
-      planDate: args.date,
+      planDate: deliveryDate,
       productId: args.productId,
       unitId: args.unitId,
       total: args.total,
@@ -1179,7 +1188,7 @@ export const setDeliveryOrder = mutation({
 export const setPacked = mutation({
   args: {
     locationId: v.id("locations"),
-    // The delivery day.
+    // A day on or before the delivery day. See deliveryDay.
     date: v.string(),
     deliveryLocationId: v.id("locations"),
     productId: v.id("products"),
@@ -1214,13 +1223,14 @@ export const setPacked = mutation({
     if (!supplier || supplier.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
+    const deliveryDate = deliveryDay(supplier, args.date);
     // Reject a change made from a stale screen.
     const [target, rows] = await Promise.all([
       loadPlanTargetItem(
         ctx,
         organizationId,
         args.locationId,
-        args.date,
+        deliveryDate,
         product,
         args.unitId,
         args.deliveryLocationId,
@@ -1231,7 +1241,7 @@ export const setPacked = mutation({
           q
             .eq("organizationId", organizationId)
             .eq("locationId", args.locationId)
-            .eq("planDate", args.date),
+            .eq("planDate", deliveryDate),
         )
         .take(MAX_CHECKS),
     ]);
@@ -1258,7 +1268,7 @@ export const setPacked = mutation({
     await ctx.db.insert("prepPlanPackings", {
       organizationId,
       locationId: args.locationId,
-      planDate: args.date,
+      planDate: deliveryDate,
       deliveryLocationId: args.deliveryLocationId,
       productId: args.productId,
       unitId: args.unitId,
@@ -1276,7 +1286,7 @@ export const setPacked = mutation({
 export const createTransfers = mutation({
   args: {
     locationId: v.id("locations"),
-    // The delivery day.
+    // A day on or before the delivery day. See deliveryDay.
     date: v.string(),
     responsibleUserId: v.string(),
     // Required for each ordering location with a temperature above a Produkt's maximum.
@@ -1302,15 +1312,16 @@ export const createTransfers = mutation({
     if (!supplier || supplier.active === false) {
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
+    const deliveryDate = deliveryDay(supplier, args.date);
     const [{ orders, items, orderLinesByOrderId }, packings] = await Promise.all([
-      loadPlanTotals(ctx, organizationId, args.locationId, args.date),
+      loadPlanTotals(ctx, organizationId, args.locationId, deliveryDate),
       ctx.db
         .query("prepPlanPackings")
         .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
           q
             .eq("organizationId", organizationId)
             .eq("locationId", args.locationId)
-            .eq("planDate", args.date),
+            .eq("planDate", deliveryDate),
         )
         .take(MAX_CHECKS),
     ]);
