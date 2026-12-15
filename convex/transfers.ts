@@ -171,6 +171,14 @@ async function locationName(
   return location?.name ?? "Ukendt lokation";
 }
 
+// The Transfer pages show every transfer in the organization. An API key only
+// reads transfers to or from the locations it is limited to.
+function apiKeyLocationIds(auth: OrganizationAuth) {
+  return auth.principalKind === "apiKey" && !auth.locationScope.all
+    ? auth.locationScope.ids
+    : null;
+}
+
 async function hydrateTransferHeader(
   ctx: QueryCtx,
   transfer: Doc<"transfers">,
@@ -926,20 +934,31 @@ export const listTransfers = query({
   },
   returns: paginationResultValidator(transferHeaderValidator),
   handler: async (ctx, args) => {
-    const { organizationId } = await requireTransferViewer(
-      ctx,
-      "transfers.history",
-    );
+    const auth = await requireTransferViewer(ctx, "transfers.history");
+    const { organizationId } = auth;
+    const locationScope = apiKeyLocationIds(auth);
     validateDateRange(args.startAt, args.endAt);
     requirePageSize(args.paginationOpts.numItems, MAX_PUBLIC_PAGE_SIZE);
-    const results = await ctx.db
+    const transfers = ctx.db
       .query("transfers")
       .withIndex("by_organizationId_and_transferredAt", (q) =>
         q
           .eq("organizationId", organizationId)
           .gte("transferredAt", args.startAt)
           .lte("transferredAt", args.endAt),
-      )
+      );
+    const results = await (
+      locationScope
+        ? transfers.filter((q) =>
+            q.or(
+              ...[...locationScope].flatMap((locationId) => [
+                q.eq(q.field("fromLocationId"), locationId),
+                q.eq(q.field("toLocationId"), locationId),
+              ]),
+            ),
+          )
+        : transfers
+    )
       .order("desc")
       .paginate(args.paginationOpts);
     const locationIds = [
@@ -975,12 +994,18 @@ export const getTransfer = query({
   args: { transferId: v.id("transfers") },
   returns: v.union(transferDetailValidator, v.null()),
   handler: async (ctx, args) => {
-    const { organizationId } = await requireTransferViewer(
-      ctx,
-      "transfers.history",
-    );
+    const auth = await requireTransferViewer(ctx, "transfers.history");
+    const { organizationId } = auth;
+    const locationScope = apiKeyLocationIds(auth);
     const transfer = await ctx.db.get("transfers", args.transferId);
     if (!transfer || transfer.organizationId !== organizationId) return null;
+    if (
+      locationScope &&
+      !locationScope.has(transfer.fromLocationId) &&
+      !locationScope.has(transfer.toLocationId)
+    ) {
+      return null;
+    }
 
     const itemsQuery = ctx.db
       .query("transferItems")

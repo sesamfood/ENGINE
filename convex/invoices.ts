@@ -564,20 +564,26 @@ export const list = query({
   handler: async (ctx, args) => {
     const auth = await requireInvoiceViewer(ctx);
     const filter = resolveLocationFilter(auth, args.locationId);
-    if (isMultiLocationFilter(filter)) {
-      return { page: [], isDone: true, continueCursor: "" };
-    }
     const rows = ctx.db.query("invoices");
+    const sales = isSingleLocationFilter(filter)
+      ? rows.withIndex("by_organizationId_and_locationId_and_soldAt", (q) =>
+          q
+            .eq("organizationId", auth.organizationId)
+            .eq("locationId", filter.locationId),
+        )
+      : rows.withIndex("by_organizationId_and_soldAt", (q) =>
+          q.eq("organizationId", auth.organizationId),
+        );
     const page = await (
-      isSingleLocationFilter(filter)
-        ? rows.withIndex("by_organizationId_and_locationId_and_soldAt", (q) =>
-            q
-              .eq("organizationId", auth.organizationId)
-              .eq("locationId", filter.locationId),
+      isMultiLocationFilter(filter)
+        ? sales.filter((q) =>
+            q.or(
+              ...filter.locationIds.map((locationId) =>
+                q.eq(q.field("locationId"), locationId),
+              ),
+            ),
           )
-        : rows.withIndex("by_organizationId_and_soldAt", (q) =>
-            q.eq("organizationId", auth.organizationId),
-          )
+        : sales
     )
       .order("desc")
       .paginate(args.paginationOpts);

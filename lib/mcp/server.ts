@@ -33,13 +33,16 @@ import {
 } from "./settings-service";
 
 const SERVER_INSTRUCTIONS = [
-  "Denne MCP-server dækker hele Administration: både indstillingssektioner og administration af produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer.",
-  "1. Kald `list_settings` for indstillingssektioner og `list_operations` for administrationsoperationer (filtrér med `group` eller `operation` for at få det fulde JSON-inputskema).",
+  "Denne MCP-server dækker hele Administration: både indstillingssektioner og administration af produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer. Den kan også læse den daglige drift: bestillinger, Prepplan, transfers, varemodtagelse, Waste, dårlige leveringer, Count og lager, svind, Food safety, Staff food, vagtplan, registrerede salg, udgifter, månedsrapport og Wolt-ordrer. Driftsdata kan kun læses, ikke ændres.",
+  "1. Kald `list_settings` for indstillingssektioner og `list_operations` for operationer i Administration og daglig drift (filtrér med `group` eller `operation` for at få det fulde JSON-inputskema).",
   "2. Brug `guide_settings` for at få spørgsmål til brugeren, anbefalede standardværdier, begrænsninger og faldgruber for indstillingssektioner.",
   "3. Brug `read_data` til læseoperationer og `run_operation` til skriveoperationer. Kør `dryRun: true` på `update_settings`, `batch_setup_settings` eller `run_operation` for at validere større ændringer før de gemmes.",
   "4. Destruktive operationer i `run_operation` kræver `confirm: true` efter brugerens bekræftelse. Ved erstat-alle-operationer (fx products.update, foodSafety.updateTemplate, count.saveSetup, kiosk.saveDayTasks, users.saveRolePermissions) skal du altid læse nuværende værdier først.",
   "5. Hemmeligheder (tokens, API-nøgler, adgangskoder, PIN-koder) og API-nøgleadministration går aldrig gennem MCP. Henvis brugeren til den præcise side under Administration fra `list_operations` (med `includeExcluded: true`).",
   "6. Hvis en sektion eller operation ikke er tilgængelig (fx ikke i abonnement, manglende rettighed eller inaktiv integration), forklar årsagen og handlingsforslaget (`actionHint`) pænt og fortsæt med resten.",
+  "7. Find lokations-ID'er med `list_reference_options` (kind 'locations'). Den viser kun de lokationer, API-nøglen har adgang til, så et tomt svar gælder ikke nødvendigvis hele organisationen.",
+  "8. Tidspunkter i svar er epoch-millisekunder (UTC); omregn dem til lokationens tidszone. Lister er sidevise: fortsæt med `continueCursor`, indtil `isDone` er true, før du konkluderer, at noget mangler, og nævn det, hvis `truncated` er true.",
+  "9. Interne bestillinger har både en bestillingsdag (`planDate`) og en leveringsdag (`deliveryDate`), og de er ofte forskellige. Brug `ordering.listInternalOrders` til spørgsmål om interne bestillinger for en bestemt dag, og skriv i svaret, hvilken af de to dage du mener.",
 ].join("\n");
 
 export type JsonRpcId = string | number | null;
@@ -293,14 +296,14 @@ export const MCP_TOOLS: readonly ToolDefinition[] = [
   {
     name: "list_operations",
     description:
-      "Viser administrationsoperationer (produkter, kategorier, enheder, beholdere, lokationer, Count-områder, leverandører, Food safety-kontroller, brugere, roller, integrationer m.m.) med live tilgængelighed. Filtrér med group eller operation for at få JSON-inputskema.",
+      "Viser operationer i Administration (produkter, kategorier, enheder, beholdere, lokationer, Count-områder, leverandører, Food safety-kontroller, brugere, roller, integrationer m.m.) og læseoperationer for daglig drift (bestillinger, Prepplan, transfers, varemodtagelse, Waste, Count, Food safety, Staff food, vagtplan, salg, udgifter m.m.) med live tilgængelighed. Filtrér med group eller operation for at få JSON-inputskema.",
     inputSchema: toToolInputSchema(listOperationsInputSchema),
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "read_data",
     description:
-      "Kører en læseoperation (effect='read') fra list_operations for at hente data fra Administration.",
+      "Kører en læseoperation (effect='read') fra list_operations for at hente data fra Administration eller den daglige drift.",
     inputSchema: toToolInputSchema(readDataInputSchema),
     annotations: { readOnlyHint: true, openWorldHint: false },
   },

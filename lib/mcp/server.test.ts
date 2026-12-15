@@ -992,6 +992,7 @@ describe("Settings MCP server", () => {
       switch (primaryType) {
         case "string":
           if (node.format === "email") return "test@example.com";
+          if (node.format === "date") return "2026-01-15";
           return "sample";
         case "number":
         case "integer":

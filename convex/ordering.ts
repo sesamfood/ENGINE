@@ -17,6 +17,7 @@ import {
   addDays,
   dateKey,
   DEFAULT_TIME_ZONE,
+  inclusiveDateRangeDays,
   parseDateKey,
   zonedStart,
 } from "../lib/date";
@@ -40,6 +41,7 @@ import {
   requireKioskDestination,
   requireLocationAccess,
   requirePermission,
+  resolveLocationFilter,
 } from "./lib/auth";
 import { recordAudit } from "./lib/audit";
 import { requireOtherFeaturesUnlocked } from "./lib/countLock";
@@ -61,6 +63,7 @@ import {
   PREP_DAY_CHOICES,
   openOrderDays,
   planWeekdays,
+  weekdayOnOrAfter,
 } from "../lib/prep-days";
 import {
   forecastSettings,
@@ -581,6 +584,7 @@ const historySummaryValidator = schema
     "supplierOrder",
     "fulfillingLocationId",
     "fulfillmentStatus",
+    "planDate",
     "comment",
     "orderType",
     "storeName",
@@ -762,6 +766,138 @@ export const listInternalWindowOrders = query({
           ]
         : [],
     );
+  },
+});
+
+const MAX_INTERNAL_ORDERS = 200;
+const MAX_INTERNAL_ORDER_DAYS = 31;
+
+// Internal orders for a period, across suppliers and the ordering locations the caller can access.
+export const listInternalOrders = query({
+  args: {
+    // Match the order day itself, or the supplier's delivery day for it.
+    dateField: v.union(v.literal("planDate"), v.literal("deliveryDate")),
+    fromDate: v.string(),
+    toDate: v.string(),
+    locationId: v.optional(v.id("locations")),
+    fulfillingLocationId: v.optional(v.id("locations")),
+  },
+  returns: v.object({
+    orders: v.array(
+      v.object({
+        id: v.id("orders"),
+        locationId: v.id("locations"),
+        locationName: v.string(),
+        fulfillingLocationId: v.id("locations"),
+        fulfillingLocationName: v.string(),
+        planDate: v.string(),
+        deliveryDate: v.string(),
+        fulfillmentStatus: v.union(
+          v.literal("open"),
+          v.literal("transferred"),
+          v.literal("cancelled"),
+        ),
+        createdAt: v.number(),
+        createdByName: v.string(),
+        itemCount: v.number(),
+        comment: v.union(v.string(), v.null()),
+      }),
+    ),
+    // False when orders from other locations may exist outside the caller's access.
+    coversAllLocations: v.boolean(),
+    truncated: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireOrdering(ctx);
+    const { organizationId } = auth;
+    const filter = resolveLocationFilter(auth, args.locationId);
+    const days = inclusiveDateRangeDays(args.fromDate, args.toDate);
+    if (!(days >= 1 && days <= MAX_INTERNAL_ORDER_DAYS)) {
+      throw new ConvexError(
+        `Vælg en periode på højst ${MAX_INTERNAL_ORDER_DAYS} dage`,
+      );
+    }
+    const suppliers = await ctx.db
+      .query("internalSuppliers")
+      .withIndex("by_organizationId_and_locationId", (q) => {
+        const byOrganization = q.eq("organizationId", organizationId);
+        return args.fulfillingLocationId
+          ? byOrganization.eq("locationId", args.fulfillingLocationId)
+          : byOrganization;
+      })
+      .take(200);
+    // Delivery is at most six days after the order day.
+    const fromPlanDate =
+      args.dateField === "deliveryDate"
+        ? addDays(args.fromDate, -6)
+        : args.fromDate;
+    const pages = await Promise.all(
+      suppliers.map(async (supplier) => {
+        const [rows, location] = await Promise.all([
+          ctx.db
+            .query("orders")
+            .withIndex("by_org_fulfillingLocation_planDate", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("fulfillingLocationId", supplier.locationId)
+                .gte("planDate", fromPlanDate)
+                .lte("planDate", args.toDate),
+            )
+            .take(MAX_WINDOW_ORDERS + 1),
+          ctx.db.get("locations", supplier.locationId),
+        ]);
+        const { deliveryWeekdays } = planWeekdays(supplier);
+        return {
+          truncated: rows.length > MAX_WINDOW_ORDERS,
+          orders: rows.slice(0, MAX_WINDOW_ORDERS).flatMap((order) => {
+            const visible =
+              filter === "all" ||
+              ("locationId" in filter
+                ? filter.locationId === order.locationId
+                : filter.locationIds.includes(order.locationId));
+            if (!visible || !order.planDate || !order.fulfillmentStatus)
+              return [];
+            const deliveryDate = weekdayOnOrAfter(
+              order.planDate,
+              deliveryWeekdays,
+            );
+            const date =
+              args.dateField === "deliveryDate" ? deliveryDate : order.planDate;
+            if (date < args.fromDate || date > args.toDate) return [];
+            return [
+              {
+                id: order._id,
+                locationId: order.locationId,
+                locationName: order.locationName,
+                fulfillingLocationId: supplier.locationId,
+                fulfillingLocationName:
+                  location?.name ?? order.supplierName ?? "Ukendt lokation",
+                planDate: order.planDate,
+                deliveryDate,
+                fulfillmentStatus: order.fulfillmentStatus,
+                createdAt: order.createdAt,
+                createdByName: order.createdByName,
+                itemCount: order.itemCount,
+                comment: order.comment ?? null,
+              },
+            ];
+          }),
+        };
+      }),
+    );
+    const orders = pages
+      .flatMap((page) => page.orders)
+      .sort(
+        (a, b) =>
+          a.planDate.localeCompare(b.planDate) || a.createdAt - b.createdAt,
+      );
+    return {
+      orders: orders.slice(0, MAX_INTERNAL_ORDERS),
+      coversAllLocations: filter === "all",
+      truncated:
+        orders.length > MAX_INTERNAL_ORDERS ||
+        pages.some((page) => page.truncated),
+    };
   },
 });
 
@@ -1088,6 +1224,7 @@ function historySummary(order: Doc<"orders">) {
     supplierOrder: order.supplierOrder,
     fulfillingLocationId: order.fulfillingLocationId,
     fulfillmentStatus: order.fulfillmentStatus,
+    planDate: order.planDate,
     comment: order.comment,
     orderType: order.orderType,
     storeName: order.storeName,
