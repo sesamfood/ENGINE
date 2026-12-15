@@ -9,6 +9,12 @@ import {
   visualizationIds,
   type CustomMetricDatasetId,
 } from "../dashboard/types";
+import {
+  addDays,
+  DEFAULT_TIME_ZONE,
+  inclusiveDateRangeDays,
+  zonedStart,
+} from "../date";
 import { expiryUnits, type Expiry } from "../expiry";
 import type { FeatureId } from "../features";
 import { kioskDestinations, type KioskDestinationId } from "../kiosk";
@@ -25,8 +31,16 @@ export const OPERATION_GROUPS = [
   "locations",
   "count",
   "ordering",
+  "prepPlan",
+  "transfers",
+  "goodsReceipts",
+  "waste",
+  "invoices",
+  "expenses",
   "foodSafety",
   "staffFood",
+  "employees",
+  "dashboard",
   "kiosk",
   "organization",
   "users",
@@ -119,6 +133,81 @@ function withPagination(input: Record<string, unknown>) {
     },
   };
 }
+
+function validTimeZone(value: string) {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const timeZoneField = z
+  .string()
+  .refine(validTimeZone, "Ukendt tidszone")
+  .default(DEFAULT_TIME_ZONE)
+  .describe("IANA-tidszone, som datoerne læses i (standard Europe/Copenhagen).");
+
+/** Strict input with an inclusive fromDate–toDate period of at most `maxDays` days. */
+function dateRangeSchema<Fields extends z.ZodRawShape>(
+  maxDays: number,
+  fields: Fields,
+) {
+  return z
+    .object({
+      fromDate: z.iso.date().describe("Første dag i perioden (YYYY-MM-DD)."),
+      toDate: z.iso
+        .date()
+        .describe(`Sidste dag i perioden, inklusive (YYYY-MM-DD). Højst ${maxDays} dage i alt.`),
+      ...fields,
+    })
+    .strict()
+    .refine(
+      (input) => {
+        const { fromDate, toDate } = input as { fromDate: string; toDate: string };
+        const days = inclusiveDateRangeDays(fromDate, toDate);
+        return days >= 1 && days <= maxDays;
+      },
+      `Perioden skal være mellem 1 og ${maxDays} dage`,
+    );
+}
+
+/** Turns fromDate/toDate/timeZone into inclusive epoch-ms bounds. */
+function withTimeRange(input: Record<string, unknown>) {
+  const { fromDate, toDate, timeZone, ...rest } = input;
+  const zone = (timeZone as string | undefined) ?? DEFAULT_TIME_ZONE;
+  return {
+    ...rest,
+    startAt: zonedStart(fromDate as string, zone),
+    endAt: zonedStart(addDays(toDate as string, 1), zone) - 1,
+  };
+}
+
+function withDateKeys(input: Record<string, unknown>) {
+  const { fromDate, toDate, ...rest } = input;
+  return { ...rest, fromDateKey: fromDate, toDateKey: toDate };
+}
+
+function withNow(input: Record<string, unknown>) {
+  return { ...input, now: Date.now() };
+}
+
+const optionalLocationField = idStr
+  .optional()
+  .describe("Lokations-ID (hentes med list_reference_options, kind 'locations'). Udelad for alle lokationer, API-nøglen har adgang til.");
+const locationField = idStr.describe(
+  "Lokations-ID (hentes med list_reference_options, kind 'locations').",
+);
+const foodSafetyControlTypes = [
+  "temperature",
+  "cleaning",
+  "receiving",
+  "shelfLife",
+  "hygiene",
+  "pest",
+  "other",
+] as const;
 
 const categoryRefSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("existing"), id: idStr }).strict(),
@@ -3784,6 +3873,659 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     destructive: true,
     destructiveWarning: "Forbindelsen til AB Catering afbrydes.",
   },
+
+  // ── Daily operations (read-only) ──────────────────────────────────────────
+  {
+    id: "ordering.listInternalOrders",
+    group: "ordering",
+    title: "Hent interne bestillinger for en periode",
+    description:
+      "Viser hvilke lokationer der har bestilt internt hos en leverandørlokation (fx et centralkøkken) for bestemte dage, med status, antal linjer, hvem der bestilte og hvornår. Brug dateField 'deliveryDate' til spørgsmål om levering og 'planDate' til bestillingsdagen. planDate er bestillingsdagen (dagen efter bestillingsvinduet), ikke leveringsdagen. Der leveres på leverandørens første leveringsdag på eller efter planDate. Svaret har begge datoer. Annullerede bestillinger er med og har fulfillmentStatus 'cancelled'. Er coversAllLocations false, kan der findes bestillinger fra lokationer, API-nøglen ikke har adgang til. Ekstra bestillinger uden bestillingsdag er ikke med; find dem med ordering.listOrders. Produktlinjer hentes med ordering.getOrder.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.ordering.listInternalOrders,
+    convexRefName: "api.ordering.listInternalOrders",
+    inputSchema: dateRangeSchema(31, {
+      dateField: z
+        .enum(["planDate", "deliveryDate"])
+        .describe("Om perioden gælder leveringsdagen ('deliveryDate') eller bestillingsdagen ('planDate')."),
+      locationId: optionalLocationField,
+      fulfillingLocationId: idStr
+        .optional()
+        .describe("ID på den lokation, der leverer. Udelad for alle interne leverandører."),
+    }),
+    feature: "ordering",
+    requiredPermissions: ["ordering.plan"],
+  },
+  {
+    id: "ordering.listOrders",
+    group: "ordering",
+    title: "Hent bestillingshistorik (pagineret)",
+    description:
+      "Henter en lokations bestillinger, nyeste først: eksterne, interne og supermarkedskøb. range filtrerer på, hvornår bestillingen blev afgivet, ikke på levering. Interne bestillinger har fulfillingLocationId (leverandørlokationen, med navn i supplierName), fulfillmentStatus og planDate. planDate er bestillingsdagen (dagen efter bestillingsvinduet), ikke leveringsdagen. Der leveres på leverandørens første leveringsdag på eller efter planDate.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.ordering.listHistory,
+    convexRefName: "api.ordering.listHistory",
+    inputSchema: z
+      .object({
+        locationId: locationField,
+        range: z
+          .object({ fromDate: z.iso.date(), toDate: z.iso.date() })
+          .strict()
+          .optional()
+          .describe("Periode, hvor bestillingen blev afgivet (YYYY-MM-DD, begge dage inklusive)."),
+        ...paginationFields,
+      })
+      .strict(),
+    buildArgs: withPagination,
+    feature: "ordering",
+    requiredPermissions: ["ordering.plan"],
+  },
+  {
+    id: "ordering.getOrder",
+    group: "ordering",
+    title: "Hent bestilling",
+    description:
+      "Henter én bestilling med alle produktlinjer, status, kommentar, og hvem der afgav den. planDate er bestillingsdagen (dagen efter bestillingsvinduet), ikke leveringsdagen. Der leveres på leverandørens første leveringsdag på eller efter planDate.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.ordering.getHistory,
+    convexRefName: "api.ordering.getHistory",
+    inputSchema: z.object({ orderId: idStr }).strict(),
+    feature: "ordering",
+    requiredPermissions: ["ordering.plan"],
+  },
+  {
+    id: "prepPlan.get",
+    group: "prepPlan",
+    title: "Hent Prepplan og levering",
+    description:
+      "Henter Prepplan for en leverandørlokation og dag: bestillinger, produkter med mængde pr. lokation, afkrydsninger og pakninger med temperatur. date rykkes frem til den første prepdag (view 'prep') eller leveringsdag (view 'delivery') på eller efter datoen. Svaret viser den valgte dag i plan.date og leveringsdagen i plan.deliveryDate. Kontrollér plan.locationId: Er den ønskede lokation ikke tilgængelig som leverandør, vises den første tilgængelige i stedet.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.prepPlans.get,
+    convexRefName: "api.prepPlans.get",
+    inputSchema: z
+      .object({
+        view: z
+          .enum(["prep", "delivery"])
+          .optional()
+          .describe("Om date er en prepdag eller en leveringsdag (standard 'delivery')."),
+        locationId: idStr
+          .optional()
+          .describe("ID på leverandørlokationen. Udelad for den første tilgængelige."),
+        date: z.iso.date().optional().describe("Dag (YYYY-MM-DD). Udelad for i dag."),
+      })
+      .strict(),
+    buildArgs: withNow,
+    feature: "ordering",
+    requiredPermissions: ["prepplan.use"],
+  },
+  {
+    id: "transfers.list",
+    group: "transfers",
+    title: "Hent transfers (pagineret)",
+    description:
+      "Henter Transferhistorik for en periode, nyeste først, med lokationer, ansvarlig, antal produkter, temperaturafvigelse og modtagestatus. En API-nøgle med begrænset lokationsadgang ser kun transfers til eller fra sine lokationer.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.transfers.listTransfers,
+    convexRefName: "api.transfers.listTransfers",
+    inputSchema: dateRangeSchema(92, { timeZone: timeZoneField, ...paginationFields }),
+    buildArgs: (input) => withPagination(withTimeRange(input)),
+    feature: "transfers",
+    requiredPermissions: ["transfers.view"],
+  },
+  {
+    id: "transfers.get",
+    group: "transfers",
+    title: "Hent transfer",
+    description:
+      "Henter én transfer med transferlinjer, temperaturer og modtagne mængder.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.transfers.getTransfer,
+    convexRefName: "api.transfers.getTransfer",
+    inputSchema: z.object({ transferId: idStr }).strict(),
+    feature: "transfers",
+    requiredPermissions: ["transfers.view"],
+  },
+  {
+    id: "transfers.listOpenInternalOrders",
+    group: "transfers",
+    title: "Hent åbne interne bestillinger",
+    description:
+      "Henter interne bestillinger, der venter på en transfer fra de leverandørlokationer, API-nøglen har adgang til (højst 100, ældste først). Svaret er null, når interne bestillinger ikke er i brug. createdAt er bestillingstidspunktet, ikke leveringsdagen.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.internalOrders.listOpenOrders,
+    convexRefName: "api.internalOrders.listOpenOrders",
+    inputSchema: emptySchema,
+    feature: "transfers",
+    requiredPermissions: ["transfers.manage"],
+  },
+  {
+    id: "transfers.getOpenInternalOrder",
+    group: "transfers",
+    title: "Hent åben intern bestilling",
+    description:
+      "Henter produktlinjer for én intern bestilling, der venter på transfer. Svaret er 'cancelled' for en annulleret bestilling og null, når transferen allerede er oprettet.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.internalOrders.getOpenOrder,
+    convexRefName: "api.internalOrders.getOpenOrder",
+    inputSchema: z.object({ orderId: idStr }).strict(),
+    feature: "transfers",
+    requiredPermissions: ["transfers.manage"],
+  },
+  {
+    id: "goodsReceipts.listPendingTransfers",
+    group: "goodsReceipts",
+    title: "Hent transfers, der mangler modtagelse",
+    description:
+      "Henter transfers på vej til en lokation, som endnu ikke er registreret modtaget (højst 100).",
+    convexKind: "query",
+    effect: "read",
+    ref: api.goodsReceipts.listPendingTransfers,
+    convexRefName: "api.goodsReceipts.listPendingTransfers",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    feature: "goodsReceipts",
+    requiredPermissions: ["goodsReceipts.register"],
+  },
+  {
+    id: "goodsReceipts.listPendingOrders",
+    group: "goodsReceipts",
+    title: "Hent bestillinger, der mangler modtagelse",
+    description:
+      "Henter en lokations bestillinger hos eksterne leverandører, som endnu ikke er registreret modtaget (højst 100).",
+    convexKind: "query",
+    effect: "read",
+    ref: api.goodsReceipts.listPendingOrders,
+    convexRefName: "api.goodsReceipts.listPendingOrders",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    feature: "goodsReceipts",
+    requiredPermissions: ["goodsReceipts.register"],
+  },
+  {
+    id: "waste.listRegistrations",
+    group: "waste",
+    title: "Hent Waste-registreringer (pagineret)",
+    description:
+      "Henter de enkelte Waste-registreringer for en periode, nyeste først, med produkt, mængde, lokation, og hvem der registrerede. Annullerede registreringer er med og skal ikke tælles i summer.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.waste.listRegistrations,
+    convexRefName: "api.waste.listRegistrations",
+    inputSchema: dateRangeSchema(92, { locationId: optionalLocationField, timeZone: timeZoneField, ...paginationFields }),
+    buildArgs: (input) => withPagination(withTimeRange(input)),
+    feature: "waste",
+    requiredPermissions: ["waste.report"],
+  },
+  {
+    id: "waste.getReport",
+    group: "waste",
+    title: "Hent Waste-rapport",
+    description:
+      "Henter Waste summeret pr. lokation og produkt for en periode. Annullerede registreringer er ikke med. state 'ready' betyder, at rows er komplet. Ved 'building' eller 'fallback' er rows tom, uden at det betyder nul Waste; vælg en kortere periode eller brug waste.listRegistrations.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.waste.getReportSummary,
+    convexRefName: "api.waste.getReportSummary",
+    inputSchema: dateRangeSchema(92, { locationId: optionalLocationField, timeZone: timeZoneField }),
+    buildArgs: withTimeRange,
+    feature: "waste",
+    requiredPermissions: ["waste.export"],
+  },
+  {
+    id: "waste.listBadDeliveries",
+    group: "waste",
+    title: "Hent dårlige leveringer (pagineret)",
+    description:
+      "Henter dårlige leveringer for en periode, nyeste først, med lokation, registreringsperson, status og e-mailstatus.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.badDeliveries.listBadDeliveries,
+    convexRefName: "api.badDeliveries.listBadDeliveries",
+    inputSchema: dateRangeSchema(92, { locationId: optionalLocationField, timeZone: timeZoneField, ...paginationFields }),
+    buildArgs: (input) => withPagination(withTimeRange(input)),
+    feature: "waste",
+    requiredPermissions: ["waste.report"],
+  },
+  {
+    id: "waste.getBadDelivery",
+    group: "waste",
+    title: "Hent dårlig levering",
+    description:
+      "Henter én dårlig levering med produktlinjer, kommentar, billeder og e-mailmodtagere.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.badDeliveries.getBadDelivery,
+    convexRefName: "api.badDeliveries.getBadDelivery",
+    inputSchema: z.object({ badDeliveryId: idStr }).strict(),
+    feature: "waste",
+    requiredPermissions: ["waste.report"],
+  },
+  {
+    id: "count.getState",
+    group: "count",
+    title: "Hent Count-status",
+    description:
+      "Viser, om en lokations Count er åben, Count-vinduets tider, fremdrift pr. område, og hvornår og af hvem den aktuelle Count blev indsendt.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.count.getCountState,
+    convexRefName: "api.count.getCountState",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    buildArgs: withNow,
+    feature: "count",
+    requiredPermissions: ["count.register"],
+  },
+  {
+    id: "count.getQuantities",
+    group: "count",
+    title: "Hent optalte mængder",
+    description:
+      "Henter optalte mængder i én Count pr. område, produkt og enhed. Hent countId med count.getState eller count.getShrinkage, og slå produkt- og enheds-ID'er op med products.get og units.list.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.count.getCountQuantities,
+    convexRefName: "api.count.getCountQuantities",
+    inputSchema: z.object({ locationId: locationField, countId: idStr }).strict(),
+    feature: "count",
+    requiredPermissions: ["count.register"],
+  },
+  {
+    id: "count.listStock",
+    group: "count",
+    title: "Hent lagerbeholdning (pagineret)",
+    description:
+      "Henter en lokations aktuelle lagerbeholdning pr. produkt.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.count.listLocationStockPage,
+    convexRefName: "api.count.listLocationStockPage",
+    inputSchema: z.object({ locationId: locationField, ...paginationFields }).strict(),
+    buildArgs: withPagination,
+    feature: "count",
+    requiredPermissions: ["count.viewStock"],
+  },
+  {
+    id: "count.getWasteReport",
+    group: "count",
+    title: "Hent afstemning for en Count",
+    description:
+      "Sammenligner forventet, solgt og optalt mængde for en indsendt Count. Viser kun produkter med en difference. Når salesIncluded er false, forklarer salesOmittedReason, hvorfor salg ikke er trukket fra.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.countSales.buildCountWasteReport,
+    convexRefName: "api.countSales.buildCountWasteReport",
+    inputSchema: z.object({ countId: idStr }).strict(),
+    feature: "count",
+    requiredPermissions: ["count.export"],
+  },
+  {
+    id: "count.getShrinkage",
+    group: "count",
+    title: "Hent svind",
+    description:
+      "Henter svind pr. Count og produkt for en lokation. Svind er stockBefore minus counted. stockBefore har allerede salg trukket fra, når sales ikke er null. Når truncated er true, mangler der rækker; vælg en kortere periode.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.shrinkage.getOverview,
+    convexRefName: "api.shrinkage.getOverview",
+    inputSchema: dateRangeSchema(31, { locationId: locationField, timeZone: timeZoneField }),
+    buildArgs: (input) => {
+      const { startAt, endAt, ...rest } = withTimeRange(input);
+      return { ...rest, from: startAt, to: endAt };
+    },
+    feature: "count",
+    requiredPermissions: ["count.shrinkage"],
+  },
+  {
+    id: "foodSafety.listToday",
+    group: "foodSafety",
+    title: "Hent dagens kontroller",
+    description:
+      "Henter kontroller, der skal udføres på en lokation den valgte dag, og manglende kontroller fra tidligere dage. Angiv altid locationId, når API-nøglen har adgang til flere lokationer.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.foodSafety.listToday,
+    convexRefName: "api.foodSafety.listToday",
+    inputSchema: z
+      .object({
+        locationId: idStr
+          .optional()
+          .describe("Lokations-ID (hentes med list_reference_options, kind 'locations')."),
+        date: z.iso.date().describe("Dag (YYYY-MM-DD)."),
+      })
+      .strict(),
+    buildArgs: ({ date, ...rest }) => ({ ...rest, dateKey: date }),
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.perform"],
+  },
+  {
+    id: "foodSafety.listPlan",
+    group: "foodSafety",
+    title: "Hent kontrolplan og status",
+    description:
+      "Henter planlagte kontroller for en periode med status: udført, godkendt, afvigelse eller ikke udført. Sæt status til 'notCompleted' for kun at se manglende kontroller; kontroller med dueAt i fremtiden er endnu ikke for sene. Når truncated er true, mangler der rækker; vælg en kortere periode eller én lokation.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.foodSafetyOverview.listFoodSafetyPlan,
+    convexRefName: "api.foodSafetyOverview.listFoodSafetyPlan",
+    inputSchema: dateRangeSchema(31, { 
+      locationId: optionalLocationField,
+      controlType: z.enum(foodSafetyControlTypes).optional().describe("Kontroltype."),
+      status: z.literal("notCompleted").optional(),
+      performedBy: idStr.optional().describe("Bruger-ID på den, der udførte kontrollen."),
+    }),
+    buildArgs: withDateKeys,
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.view"],
+  },
+  {
+    id: "foodSafety.listRecords",
+    group: "foodSafety",
+    title: "Hent udførte kontroller (pagineret)",
+    description:
+      "Henter udførte kontroller med en bestemt status for en periode.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.foodSafetyOverview.listFoodSafetyEntries,
+    convexRefName: "api.foodSafetyOverview.listFoodSafetyEntries",
+    inputSchema: dateRangeSchema(92, { 
+      locationId: optionalLocationField,
+      controlType: z.enum(foodSafetyControlTypes).optional().describe("Kontroltype."),
+      status: z.enum(["completed", "approved", "deviation"]),
+      performedBy: idStr.optional().describe("Bruger-ID på den, der udførte kontrollen."),
+      ...paginationFields,
+    }),
+    buildArgs: (input) => withPagination(withDateKeys(input)),
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.view"],
+  },
+  {
+    id: "foodSafety.getRecord",
+    group: "foodSafety",
+    title: "Hent udført kontrol",
+    description:
+      "Henter én udført kontrol med felter, værdier, afvigelse, korrigerende handling, billeder og revisioner. Er historyNextRevision ikke null, hentes resten med foodSafety.listRecordHistory.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.foodSafetyOverview.getFoodSafetyRecord,
+    convexRefName: "api.foodSafetyOverview.getFoodSafetyRecord",
+    inputSchema: z.object({ entryId: idStr }).strict(),
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.view"],
+  },
+  {
+    id: "foodSafety.listRecordHistory",
+    group: "foodSafety",
+    title: "Hent flere revisioner af en kontrol",
+    description:
+      "Henter de næste revisioner af en udført kontrol.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.foodSafetyOverview.listFoodSafetyHistory,
+    convexRefName: "api.foodSafetyOverview.listFoodSafetyHistory",
+    inputSchema: z
+      .object({
+        entryId: idStr,
+        afterRevision: z
+          .number()
+          .int()
+          .min(0)
+          .describe("historyNextRevision eller nextRevision fra forrige svar."),
+      })
+      .strict(),
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.view"],
+  },
+  {
+    id: "foodSafety.listAllergens",
+    group: "foodSafety",
+    title: "Hent allergenoversigt",
+    description:
+      "Henter solgte produkter på en lokation med allergener. Når truncated er true, mangler der produkter i listen.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.allergens.listForLocation,
+    convexRefName: "api.allergens.listForLocation",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    feature: "foodSafety",
+    requiredPermissions: [],
+    anyPermissions: ["foodSafety.perform", "foodSafety.view", "foodSafety.export"],
+  },
+  {
+    id: "staffFood.listRegistrations",
+    group: "staffFood",
+    title: "Hent Staff food-registreringer (pagineret)",
+    description:
+      "Henter Staff food-registreringer for en periode, nyeste først, med medarbejdernavn, produkt, mængde og vagtlængde. Indeholder personoplysninger. Annullerede registreringer er med og skal ikke tælles i summer.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.staffFood.exportRegistrations,
+    convexRefName: "api.staffFood.exportRegistrations",
+    inputSchema: dateRangeSchema(92, { locationId: optionalLocationField, timeZone: timeZoneField, ...paginationFields }),
+    buildArgs: (input) => withPagination(withTimeRange(input)),
+    feature: "staffFood",
+    requiredPermissions: ["staffFood.report"],
+  },
+  {
+    id: "staffFood.listMissing",
+    group: "staffFood",
+    title: "Hent manglende Staff food-registreringer",
+    description:
+      "Henter afsluttede vagter, der gav ret til Staff food, men ikke har en registrering, samt medarbejdere med flere manglende i træk. Indeholder personoplysninger. Når truncated er true, er ikke alle vagter i perioden gennemgået.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.staffFood.missingRegistrations,
+    convexRefName: "api.staffFood.missingRegistrations",
+    inputSchema: dateRangeSchema(31, { locationId: optionalLocationField, timeZone: timeZoneField }),
+    buildArgs: (input) => withNow(withTimeRange(input)),
+    feature: "staffFood",
+    requiredPermissions: ["staffFood.report"],
+  },
+  {
+    id: "invoices.list",
+    group: "invoices",
+    title: "Hent registrerede salg (pagineret)",
+    description:
+      "Henter salg registreret under Salg, nyeste salgsdato først. price er i valutaens mindste enhed (fx øre). POS-ordrer hentes med onlinepos.listSalesOrders.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.invoices.list,
+    convexRefName: "api.invoices.list",
+    inputSchema: z.object({ locationId: optionalLocationField, ...paginationFields }).strict(),
+    buildArgs: withPagination,
+    feature: "invoices",
+    requiredPermissions: ["invoices.view"],
+  },
+  {
+    id: "invoices.get",
+    group: "invoices",
+    title: "Hent registreret salg",
+    description:
+      "Henter ét registreret salg med produktlinjer, kommentar og kvittering.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.invoices.get,
+    convexRefName: "api.invoices.get",
+    inputSchema: z.object({ invoiceId: idStr }).strict(),
+    feature: "invoices",
+    requiredPermissions: ["invoices.view"],
+  },
+  {
+    id: "expenses.list",
+    group: "expenses",
+    title: "Hent udgifter (pagineret)",
+    description:
+      "Henter en lokations udgifter, nyeste udgiftsdato først. Beløb er i valutaens mindste enhed (fx øre). Kræver en rolle med adgang til detaljerede data.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.expenses.list,
+    convexRefName: "api.expenses.list",
+    inputSchema: z.object({ locationId: locationField, ...paginationFields }).strict(),
+    buildArgs: withPagination,
+    feature: "expenses",
+    requiredPermissions: ["expenses.view"],
+  },
+  {
+    id: "expenses.get",
+    group: "expenses",
+    title: "Hent udgift",
+    description:
+      "Henter én udgift med beløb, moms, kategori, kommentar og link til bilag. Kræver en rolle med adgang til detaljerede data.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.expenses.get,
+    convexRefName: "api.expenses.get",
+    inputSchema: z.object({ expenseId: idStr }).strict(),
+    feature: "expenses",
+    requiredPermissions: ["expenses.view"],
+  },
+  {
+    id: "employees.getSchedule",
+    group: "employees",
+    title: "Hent vagtplan for en uge",
+    description:
+      "Henter en lokations vagtplan for én uge med medarbejdernavn, vagttider og rolle. Indeholder personoplysninger.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.employees.listWeek,
+    convexRefName: "api.employees.listWeek",
+    inputSchema: z
+      .object({
+        locationId: locationField,
+        weekStart: z.iso.date().describe("Ugens mandag (YYYY-MM-DD)."),
+      })
+      .strict(),
+    feature: "employees",
+    requiredPermissions: ["employees.schedule"],
+  },
+  {
+    id: "employees.list",
+    group: "employees",
+    title: "Hent medarbejdere (pagineret)",
+    description:
+      "Henter en lokations medarbejdere med navn, billede, roller og lokationer. Indeholder personoplysninger. En side kan være tom, selv om isDone er false; fortsæt med continueCursor.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.employees.listDirectory,
+    convexRefName: "api.employees.listDirectory",
+    inputSchema: z
+      .object({
+        locationId: locationField,
+        search: z.string().default("").describe("Søg på navn."),
+        activeOnly: z.boolean().default(true),
+        ...paginationFields,
+      })
+      .strict(),
+    buildArgs: withPagination,
+    feature: "employees",
+    requiredPermissions: ["employees.directory"],
+  },
+  {
+    id: "dashboard.getMonthlyReport",
+    group: "dashboard",
+    title: "Hent månedsrapport",
+    description:
+      "Henter månedsrapporten med omsætning, lønestimat, vareforbrug og budget for de valgte lokationer. Kræver en rolle med adgang til detaljerede data.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.monthlyKpi.getReport,
+    convexRefName: "api.monthlyKpi.getReport",
+    inputSchema: z
+      .object({
+        month: z
+          .string()
+          .regex(/^\d{4}-\d{2}$/)
+          .describe("Måned (YYYY-MM)."),
+        locationIds: z
+          .array(idStr)
+          .max(200)
+          .nullable()
+          .describe("Lokations-ID'er, eller null for alle lokationer, API-nøglen har adgang til."),
+      })
+      .strict(),
+    buildArgs: withNow,
+    feature: "dashboard",
+    requiredPermissions: ["dashboard.view", "dashboard.viewFinancials"],
+  },
+  {
+    id: "dashboard.listLocationTargets",
+    group: "dashboard",
+    title: "Hent lokationsmål",
+    description:
+      "Henter en lokations mål for de målinger, rollen må se.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.locationTargets.list,
+    convexRefName: "api.locationTargets.list",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    feature: "dashboard",
+    requiredPermissions: ["dashboard.view"],
+  },
+  {
+    id: "wolt.listOrders",
+    group: "integrations.wolt",
+    title: "Hent Wolt-ordrer (pagineret)",
+    description:
+      "Henter Wolt-ordrer for en periode, nyeste først, med status, type og omsætning. Beløb er i valutaens mindste enhed (fx øre).",
+    convexKind: "query",
+    effect: "read",
+    ref: api.wolt.listOrders,
+    convexRefName: "api.wolt.listOrders",
+    inputSchema: dateRangeSchema(89, {
+      locationId: idStr
+        .nullable()
+        .default(null)
+        .describe("Lokations-ID, eller null for alle lokationer, API-nøglen har adgang til."),
+      status: z.enum(["created", "production", "ready", "delivered", "canceled", "other"]).nullable().default(null),
+      orderType: z.enum(["instant", "preorder", "other"]).nullable().default(null),
+      displayNumber: z.string().min(1).nullable().default(null).describe("Ordrenummer."),
+      timeZone: timeZoneField,
+      ...paginationFields,
+    }),
+    buildArgs: (input) => {
+      const { startAt, endAt, ...rest } = withTimeRange(input);
+      return withPagination({ ...rest, from: startAt, to: endAt + 1 });
+    },
+    feature: "woltOrders",
+    integration: "wolt",
+    requiredPermissions: ["sales.viewDetail"],
+  },
+  {
+    id: "wolt.getOrder",
+    group: "integrations.wolt",
+    title: "Hent Wolt-ordre",
+    description:
+      "Henter én Wolt-ordre med varelinjer, produktkoblinger og statushistorik.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.wolt.getOrder,
+    convexRefName: "api.wolt.getOrder",
+    inputSchema: z.object({ orderId: idStr }).strict(),
+    feature: "woltOrders",
+    integration: "wolt",
+    requiredPermissions: ["sales.viewDetail"],
+  },
+  {
+    id: "wolt.getOrderHealth",
+    group: "integrations.wolt",
+    title: "Hent Wolt-ordrekildestatus",
+    description:
+      "Viser, om Wolt-ordrer modtages som forventet for de lokationer, API-nøglen har adgang til.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.wolt.getOrderSourceHealth,
+    convexRefName: "api.wolt.getOrderSourceHealth",
+    inputSchema: emptySchema,
+    feature: "woltOrders",
+    integration: "wolt",
+    requiredPermissions: ["sales.viewDetail"],
+  },
 ];
 
 export const OPERATIONS_BY_ID: Readonly<Record<string, OperationDefinition>> =
@@ -3852,7 +4594,7 @@ export const COVERED_AUTH_CLIENT_CALLS: Readonly<Record<string, string>> = {
   "authClient.organization.cancelInvitation": "users.cancelInvitation",
 };
 
-/** Operations intentionally excluded from MCP (API keys, secrets, or operational outside Administration). */
+/** Operations intentionally excluded from MCP (API keys, secrets, browser sessions, and the e-conomic pages). */
 export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
   {
     ref: "api.apiKeys.list",
@@ -4023,35 +4765,11 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Driftsside uden for Administration.",
   },
   {
-    ref: "api.wolt.getOrder",
-    category: "out_of_scope",
-    title: "Vis Wolt-ordre (drift)",
-    pagePath: "/wolt-orders",
-    instruction: "Åbn Wolt-ordrer (/wolt-orders) for at se enkelte ordrer.",
-    reason: "Driftsside uden for Administration.",
-  },
-  {
     ref: "api.wolt.getOrderLocations",
     category: "out_of_scope",
     title: "Hent Wolt-ordrelokationer (drift)",
     pagePath: "/wolt-orders",
-    instruction: "Åbn Wolt-ordrer (/wolt-orders).",
-    reason: "Driftsside uden for Administration.",
-  },
-  {
-    ref: "api.wolt.getOrderSourceHealth",
-    category: "out_of_scope",
-    title: "Hent Wolt-ordrekildestatus (drift)",
-    pagePath: "/wolt-orders",
-    instruction: "Åbn Wolt-ordrer (/wolt-orders).",
-    reason: "Driftsside uden for Administration.",
-  },
-  {
-    ref: "api.wolt.listOrders",
-    category: "out_of_scope",
-    title: "Hent Wolt-ordrer (drift)",
-    pagePath: "/wolt-orders",
-    instruction: "Åbn Wolt-ordrer (/wolt-orders).",
-    reason: "Driftsside uden for Administration.",
+    instruction: "Hent lokationer med list_reference_options, kind 'locations'.",
+    reason: "Dækkes af list_reference_options.",
   },
 ];

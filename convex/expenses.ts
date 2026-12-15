@@ -16,12 +16,14 @@ import { claimStorageForOrganization } from "./lib/storageOwnership";
 
 type ReadCtx = QueryCtx | MutationCtx;
 const MAX_LOCATIONS = 500;
-const publicExpense = schema.doc("expenses").omit("to", "cc", "bcc", "requestFingerprint", ...legacyEconomicExpenseFields);
+const publicExpense = schema.doc("expenses").omit("to", "cc", "bcc", "requestId", "requestFingerprint", "registeredBy", ...legacyEconomicExpenseFields);
 const locationOption = v.object({ id: v.id("locations"), name: v.string(), currency: v.string() });
 const expenseIdArgs = { expenseId: v.id("expenses") };
 
 async function requireExpenseAccess(ctx: ReadCtx, permission: "expenses.create" | "expenses.view") {
-  const auth = requireHumanPrincipal(await requirePermission(ctx, permission));
+  const auth = await requirePermission(ctx, permission);
+  // API keys can read expenses, but only a person can register one.
+  if (permission === "expenses.create") requireHumanPrincipal(auth);
   await requireKioskDestination(ctx, auth, permission === "expenses.create" ? "expenses.new" : "expenses.history");
   if (auth.granularity !== "detail") throw new ConvexError("Udgifter kræver adgang til detaljerede data");
   return auth;
@@ -52,10 +54,10 @@ async function availableLocations(ctx: ReadCtx, auth: OrganizationAuth) {
 
 function visibleExpense(expense: Doc<"expenses">) {
   const {
-    to, cc, bcc, requestFingerprint, economic, economicStatus, economicError, economicAttemptedAt,
+    to, cc, bcc, requestId, requestFingerprint, registeredBy, economic, economicStatus, economicError, economicAttemptedAt,
     economicEntryNumber, economicVoucherNumber, economicDimensionAttached, economicAttachmentUploaded, ...visible
   } = expense;
-  void [to, cc, bcc, requestFingerprint, economic, economicStatus, economicError, economicAttemptedAt,
+  void [to, cc, bcc, requestId, requestFingerprint, registeredBy, economic, economicStatus, economicError, economicAttemptedAt,
     economicEntryNumber, economicVoucherNumber, economicDimensionAttached, economicAttachmentUploaded];
   return visible;
 }

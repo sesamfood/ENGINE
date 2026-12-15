@@ -210,6 +210,8 @@ type MetricResult = {
 
 The Settings MCP server at `/api/mcp` exposes every organization, location, and integration setting so assistants can guide users through setup and apply changes safely.
 
+It also exposes day-to-day business data (orders, transfers, Waste, Count, Food safety, and more) through `read_data`. Operations for that data are read-only and live in the "Daily operations" section of `lib/mcp/operations.ts`. Before adding one, check that its Convex query limits API key callers to their permissions and locations.
+
 Whenever a setting is added, removed, renamed, or has its schema, defaults, permissions, feature gate, or integration requirement changed, update the Settings MCP in the same change:
 
 1. Update the section definition, fields, constraints, defaults, and user-facing decision guidance in `lib/mcp/settings-catalog.ts`.
