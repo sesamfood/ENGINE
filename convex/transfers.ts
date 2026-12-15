@@ -939,6 +939,9 @@ export const listTransfers = query({
     const locationScope = apiKeyLocationIds(auth);
     validateDateRange(args.startAt, args.endAt);
     requirePageSize(args.paginationOpts.numItems, MAX_PUBLIC_PAGE_SIZE);
+    if (locationScope?.size === 0) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
     const transfers = ctx.db
       .query("transfers")
       .withIndex("by_organizationId_and_transferredAt", (q) =>

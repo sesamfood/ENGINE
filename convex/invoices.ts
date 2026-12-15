@@ -563,7 +563,14 @@ export const list = query({
   returns: paginationResultValidator(listRowValidator),
   handler: async (ctx, args) => {
     const auth = await requireInvoiceViewer(ctx);
-    const filter = resolveLocationFilter(auth, args.locationId);
+    const resolved = resolveLocationFilter(auth, args.locationId);
+    if (isMultiLocationFilter(resolved) && resolved.locationIds.length === 0) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+    const filter =
+      isMultiLocationFilter(resolved) && resolved.locationIds.length === 1
+        ? { locationId: resolved.locationIds[0] }
+        : resolved;
     const rows = ctx.db.query("invoices");
     const sales = isSingleLocationFilter(filter)
       ? rows.withIndex("by_organizationId_and_locationId_and_soldAt", (q) =>
