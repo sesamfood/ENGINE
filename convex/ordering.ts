@@ -893,7 +893,7 @@ export const listInternalOrders = query({
       );
     return {
       orders: orders.slice(0, MAX_INTERNAL_ORDERS),
-      coversAllLocations: filter === "all",
+      coversAllLocations: resolveLocationFilter(auth) === "all",
       truncated:
         orders.length > MAX_INTERNAL_ORDERS ||
         pages.some((page) => page.truncated),
