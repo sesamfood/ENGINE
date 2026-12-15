@@ -1,8 +1,8 @@
 import { addDays, parseDateKey } from "./date";
 
 // Weekdays (0 = Sunday) a supplier preps and delivers on, unless it sets them.
-const DEFAULT_PREP_WEEKDAYS = [1, 3, 4];
-const DEFAULT_DELIVERY_WEEKDAYS = [5];
+const DEFAULT_PREP_WEEKDAYS = [1, 4];
+const DEFAULT_DELIVERY_WEEKDAYS = [2, 5];
 
 export function planWeekdays(
   supplier?: {
@@ -59,15 +59,18 @@ export function orderDaysAfter(
   return days;
 }
 
-// Days from today until the first order day after `after`, so the order lasts until the next planned delivery.
+// Days from today until the delivery of the first order day after `after`, so the order lasts until then.
 export function windowCoverageDays(
   today: string,
   after: string,
   orderWindows: readonly number[],
+  deliveryWeekdays: readonly number[],
 ) {
   const [next] = orderDaysAfter(after, orderWindows, 1);
   if (!next) return null;
   const days =
-    (parseDateKey(next).getTime() - parseDateKey(today).getTime()) / 86_400_000;
+    (parseDateKey(weekdayOnOrAfter(next, deliveryWeekdays)).getTime() -
+      parseDateKey(today).getTime()) /
+    86_400_000;
   return Math.min(Math.max(days, 1), 28);
 }

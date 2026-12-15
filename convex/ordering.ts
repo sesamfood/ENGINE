@@ -59,6 +59,7 @@ import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
   orderDaysAfter,
+  planWeekdays,
 } from "../lib/prep-days";
 import {
   forecastSettings,
@@ -767,6 +768,7 @@ export const listInternalSuppliers = query({
         }),
       ),
       orderWindowWeekdays: v.array(v.number()),
+      deliveryWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
       planDayChoices: v.number(),
       ...forecastSettingsFields,
@@ -797,6 +799,7 @@ export const listInternalSuppliers = query({
               disabledUnitIds: supplier.disabledUnitIds ?? [],
               unitOverrides: supplier.unitOverrides ?? [],
               orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
+              deliveryWeekdays: planWeekdays(supplier).deliveryWeekdays,
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
               ...forecastSettings(supplier),

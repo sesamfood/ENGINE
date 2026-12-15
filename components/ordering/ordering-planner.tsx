@@ -132,7 +132,11 @@ import {
   shiftOrderDate,
   type DemandObservation,
 } from "@/lib/ordering-forecast";
-import { orderDaysAfter, windowCoverageDays } from "@/lib/prep-days";
+import {
+  orderDaysAfter,
+  weekdayOnOrAfter,
+  windowCoverageDays,
+} from "@/lib/prep-days";
 import { dateTimeFormatter, parseDateKey } from "@/lib/date";
 import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
@@ -159,10 +163,6 @@ const planDayFormatter = dateTimeFormatter("da-DK", {
   timeZone: "UTC",
 });
 
-function formatPlanDay(date: string) {
-  const label = planDayFormatter.format(parseDateKey(date));
-  return label.charAt(0).toLocaleUpperCase("da") + label.slice(1);
-}
 const HOUR_MS = 60 * 60 * 1_000;
 const DRAFT_DEBOUNCE_MS = 300;
 const CATALOG_PAGE_SIZE = 50;
@@ -661,6 +661,16 @@ function Planner({
 
   // Internal orders to a supplier with order windows are for a Prepplan day.
   const orderWindows = internalSupplier?.orderWindowWeekdays ?? [];
+  const deliveryWeekdays = internalSupplier?.deliveryWeekdays ?? [];
+  // An order day is shown as the day its order is delivered.
+  const formatDelivery = (planDate: string) =>
+    planDayFormatter.format(
+      parseDateKey(weekdayOnOrAfter(planDate, deliveryWeekdays)),
+    );
+  const formatPlanDay = (planDate: string) => {
+    const label = formatDelivery(planDate);
+    return label.charAt(0).toLocaleUpperCase("da") + label.slice(1);
+  };
   const upcomingPlanDays =
     context && orderWindows.length
       ? orderDaysAfter(
@@ -721,8 +731,11 @@ function Planner({
     (context && orderWindows.length
       ? windowCoverageDays(
           context.today,
-          planDate === NO_PLAN_DATE ? context.today : planDate,
+          planDate === NO_PLAN_DATE
+            ? context.today
+            : weekdayOnOrAfter(planDate, deliveryWeekdays),
           orderWindows,
+          deliveryWeekdays,
         )
       : null) ??
     supplier?.coverageDays ??
@@ -1845,7 +1858,7 @@ function Planner({
                   {internalSupplier && planDays.length
                     ? planDate === NO_PLAN_DATE
                       ? " Ekstra bestilling uden for Prepplanen."
-                      : ` Til intern levering ${planDayFormatter.format(parseDateKey(planDate))}.`
+                      : ` Til intern levering ${formatDelivery(planDate)}.`
                     : ""}
                   {sendsToApi
                     ? ` Bestillingen sendes direkte til ${supplierCatalog?.name}.`

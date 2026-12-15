@@ -623,7 +623,7 @@ function SupplierCard({
           </Field>
           <WeekdayField
             label="Bestillingsvinduer"
-            help="Interne bestillinger kan vælge dagen efter hvert vindue. De samles i Prepplanen til den første leveringsdag fra og med den valgte dag. Ekstra bestillinger kommer ikke med."
+            help="Bestillinger fra et vindue leveres på den første leveringsdag fra og med dagen efter vinduet. Ekstra bestillinger kommer ikke med."
             value={orderWindows}
             onChange={setWindowDraft}
             disabled={busy}
@@ -642,7 +642,7 @@ function SupplierCard({
               />
               <WeekdayField
                 label="Leveringsdage"
-                help="De dage, siden Levering viser. En bestilling leveres på den første leveringsdag fra og med den dag, den er bestilt til."
+                help="De dage, siden Levering viser."
                 value={deliveryWeekdays}
                 onChange={setDeliveryDraft}
                 disabled={busy}
@@ -662,7 +662,7 @@ function SupplierCard({
                 </FieldLabel>
                 <HelpTooltip
                   label="Bestillingsdage frem"
-                  content={`Hvor mange kommende dage lokationerne kan vælge imellem, når de bestiller. Vælg 1 til ${MAX_PREP_DAY_CHOICES}.`}
+                  content={`Hvor mange kommende leveringer lokationerne kan vælge imellem, når de bestiller. Vælg 1 til ${MAX_PREP_DAY_CHOICES}.`}
                 />
               </div>
               <Input

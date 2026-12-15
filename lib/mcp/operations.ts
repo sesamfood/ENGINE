@@ -1982,12 +1982,12 @@ export const OPERATIONS: readonly OperationDefinition[] = [
           .array(z.number().int().min(0).max(6))
           .min(1)
           .optional()
-          .describe("Prepdage i Prepplanen: 0 = søndag, ..., 6 = lørdag. Standard er mandag, onsdag og torsdag ([1, 3, 4])."),
+          .describe("Prepdage i Prepplanen: 0 = søndag, ..., 6 = lørdag. Standard er mandag og torsdag ([1, 4])."),
         deliveryWeekdays: z
           .array(z.number().int().min(0).max(6))
           .min(1)
           .optional()
-          .describe("Leveringsdage under Prepplan → Levering: 0 = søndag, ..., 6 = lørdag. Bestillinger leveres på første leveringsdag fra og med den valgte dag. Standard er fredag ([5])."),
+          .describe("Leveringsdage under Prepplan → Levering: 0 = søndag, ..., 6 = lørdag. Bestillinger leveres på første leveringsdag fra og med dagen efter bestillingsvinduet. Standard er tirsdag og fredag ([2, 5])."),
         allowExtraOrders: z.boolean().optional(),
         planDayChoices: z.number().int().min(1).max(14).optional(),
         disabledUnitIds: z
