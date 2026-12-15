@@ -1,6 +1,7 @@
 import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
+  planWeekdays,
   validPrepDayChoices,
 } from "../lib/prep-days";
 import { ConvexError, v } from "convex/values";
@@ -85,6 +86,8 @@ export const getSettings = query({
         disabledUnitIds: v.array(v.id("units")),
         unitOverrides: v.array(unitOverrideValidator),
         orderWindowWeekdays: v.array(v.number()),
+        prepWeekdays: v.array(v.number()),
+        deliveryWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
         planDayChoices: v.number(),
         ...forecastSettingsFields,
@@ -123,6 +126,7 @@ export const getSettings = query({
                 disabledUnitIds: supplier.disabledUnitIds ?? [],
                 unitOverrides: supplier.unitOverrides ?? [],
                 orderWindowWeekdays: supplier.orderWindowWeekdays ?? [],
+                ...planWeekdays(supplier),
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
                 ...forecastSettings(supplier),
@@ -143,6 +147,8 @@ export const saveSupplier = mutation({
     productIds: v.array(v.id("products")),
     // Optional so older clients keep the stored windows.
     orderWindowWeekdays: v.optional(v.array(v.number())),
+    prepWeekdays: v.optional(v.array(v.number())),
+    deliveryWeekdays: v.optional(v.array(v.number())),
     allowExtraOrders: v.optional(v.boolean()),
     planDayChoices: v.optional(v.number()),
     // Optional so older clients keep the stored units.
@@ -220,12 +226,21 @@ export const saveSupplier = mutation({
     ) {
       throw new ConvexError("Bestillingsvinduerne er ugyldige");
     }
+    for (const days of [args.prepWeekdays, args.deliveryWeekdays]) {
+      if (!days) continue;
+      if (days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+        throw new ConvexError("Prepdagene eller leveringsdagene er ugyldige");
+      }
+      if (!days.length) {
+        throw new ConvexError("Vælg mindst én prepdag og én leveringsdag");
+      }
+    }
     if (
       args.planDayChoices !== undefined &&
       !validPrepDayChoices(args.planDayChoices)
     ) {
       throw new ConvexError(
-        `Vælg fra 1 til ${MAX_PREP_DAY_CHOICES} prepdage frem`,
+        `Vælg fra 1 til ${MAX_PREP_DAY_CHOICES} bestillingsdage frem`,
       );
     }
     const current = await getInternalSupplier(
@@ -238,6 +253,12 @@ export const saveSupplier = mutation({
         ? {
             orderWindowWeekdays: [...new Set(args.orderWindowWeekdays)].sort(),
           }
+        : {}),
+      ...(args.prepWeekdays
+        ? { prepWeekdays: [...new Set(args.prepWeekdays)].sort() }
+        : {}),
+      ...(args.deliveryWeekdays
+        ? { deliveryWeekdays: [...new Set(args.deliveryWeekdays)].sort() }
         : {}),
       ...(args.planDayChoices === undefined
         ? {}

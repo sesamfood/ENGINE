@@ -2,7 +2,11 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { dateKey, parseDateKey } from "../lib/date";
-import { isPrepDay, prepDaysAfter } from "../lib/prep-days";
+import {
+  planWeekdays,
+  stepWeekday,
+  weekdayOnOrAfter,
+} from "../lib/prep-days";
 import {
   requireLocationAccess,
   requirePermission,
@@ -34,12 +38,6 @@ function canAccess(auth: OrganizationAuth, locationId: Id<"locations">) {
     !(auth.isKioskAccount && auth.kioskLocationId !== locationId) &&
     (auth.locationScope.all || auth.locationScope.ids.has(locationId))
   );
-}
-
-// The first prep day on or after `from`.
-function nextPlanDate(from: string, orderWindows: number[]) {
-  if (isPrepDay(from, orderWindows)) return from;
-  return prepDaysAfter(from, orderWindows, 1)[0] ?? from;
 }
 
 const ingredientValidator = v.object({
@@ -97,6 +95,8 @@ const itemValidator = v.object({
 
 export const get = query({
   args: {
+    // Whether `date` is a prep day or a delivery day.
+    view: v.optional(v.union(v.literal("prep"), v.literal("delivery"))),
     locationId: v.optional(v.id("locations")),
     date: v.optional(v.string()),
     // Sent by the client so the default day rolls over on an open page.
@@ -109,7 +109,8 @@ export const get = query({
         v.object({
           locationId: v.id("locations"),
           locationName: v.string(),
-          orderWindowWeekdays: v.array(v.number()),
+          prepWeekdays: v.array(v.number()),
+          deliveryWeekdays: v.array(v.number()),
           deliveryLocationOrder: v.array(v.id("locations")),
         }),
       ),
@@ -118,6 +119,8 @@ export const get = query({
         v.object({
           locationId: v.id("locations"),
           date: v.string(),
+          // The delivery the plan is for; checks and packings belong to it.
+          deliveryDate: v.string(),
           today: v.string(),
           orders: v.array(
             v.object({
@@ -162,7 +165,7 @@ export const get = query({
                   supplier: {
                     locationId: row.locationId,
                     locationName: location.name,
-                    orderWindowWeekdays: row.orderWindowWeekdays ?? [],
+                    ...planWeekdays(row),
                     deliveryLocationOrder: row.deliveryLocationOrder ?? [],
                   },
                 }
@@ -191,22 +194,29 @@ export const get = query({
       supplierLocation,
     );
     const today = dateKey(args.now ?? Date.now(), timeZone);
-    let date = args.date ?? nextPlanDate(today, supplier.orderWindowWeekdays);
+    let from = args.date ?? today;
     try {
-      parseDateKey(date);
+      parseDateKey(from);
     } catch {
-      date = nextPlanDate(today, supplier.orderWindowWeekdays);
+      from = today;
     }
+    const date = weekdayOnOrAfter(
+      from,
+      args.view === "delivery"
+        ? supplier.deliveryWeekdays
+        : supplier.prepWeekdays,
+    );
+    const deliveryDate = weekdayOnOrAfter(date, supplier.deliveryWeekdays);
     const [{ orders, items, unavailableLineCount }, checks, packings] =
       await Promise.all([
-        loadPlan(ctx, organizationId, supplier.locationId, date),
+        loadPlan(ctx, organizationId, supplier.locationId, deliveryDate),
         ctx.db
           .query("prepPlanChecks")
           .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
             q
               .eq("organizationId", organizationId)
               .eq("locationId", supplier.locationId)
-              .eq("planDate", date),
+              .eq("planDate", deliveryDate),
           )
           .take(MAX_CHECKS),
         ctx.db
@@ -215,7 +225,7 @@ export const get = query({
             q
               .eq("organizationId", organizationId)
               .eq("locationId", supplier.locationId)
-              .eq("planDate", date),
+              .eq("planDate", deliveryDate),
           )
           .take(MAX_CHECKS),
       ]);
@@ -250,6 +260,7 @@ export const get = query({
       plan: {
         locationId: supplier.locationId,
         date,
+        deliveryDate,
         today,
         orders: orders.map((order) => ({
           id: order._id,
@@ -293,12 +304,16 @@ export const get = query({
   },
 });
 
+// Orders delivered on `date`: those for a day after the previous delivery day.
 async function loadPlanOrders(
   ctx: QueryCtx,
   organizationId: string,
   locationId: Id<"locations">,
   date: string,
 ) {
+  const { deliveryWeekdays } = planWeekdays(
+    await getInternalSupplier(ctx, organizationId, locationId),
+  );
   return (
     await ctx.db
       .query("orders")
@@ -306,7 +321,8 @@ async function loadPlanOrders(
         q
           .eq("organizationId", organizationId)
           .eq("fulfillingLocationId", locationId)
-          .eq("planDate", date),
+          .gt("planDate", stepWeekday(date, deliveryWeekdays, -1))
+          .lte("planDate", date),
       )
       .take(MAX_ORDERS * 2)
   )
@@ -1008,6 +1024,7 @@ function prepOrder<T extends { product: Doc<"products"> }>(
 export const setChecked = mutation({
   args: {
     locationId: v.id("locations"),
+    // The delivery day.
     date: v.string(),
     productId: v.id("products"),
     unitId: v.id("units"),
@@ -1120,7 +1137,7 @@ export const setDisplayUnit = mutation({
   },
 });
 
-// Remembers the order the supplier's deliveries are packed in, for future prep days.
+// Remembers the order the supplier's deliveries are packed in, for future deliveries.
 export const setDeliveryOrder = mutation({
   args: {
     locationId: v.id("locations"),
@@ -1162,6 +1179,7 @@ export const setDeliveryOrder = mutation({
 export const setPacked = mutation({
   args: {
     locationId: v.id("locations"),
+    // The delivery day.
     date: v.string(),
     deliveryLocationId: v.id("locations"),
     productId: v.id("products"),
@@ -1254,10 +1272,11 @@ export const setPacked = mutation({
   },
 });
 
-// Creates a Transfer for every open order on a fully packed Prepplan day.
+// Creates a Transfer for every open order on a fully packed delivery day.
 export const createTransfers = mutation({
   args: {
     locationId: v.id("locations"),
+    // The delivery day.
     date: v.string(),
     responsibleUserId: v.string(),
     // Required for each ordering location with a temperature above a Produkt's maximum.

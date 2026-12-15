@@ -76,6 +76,7 @@ import {
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -110,6 +111,7 @@ import {
 import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
+  planWeekdays,
   validPrepDayChoices,
 } from "@/lib/prep-days";
 import { getUserErrorMessage } from "@/lib/user-errors";
@@ -123,6 +125,54 @@ const weekdays = [
   { day: 6, label: "Lør" },
   { day: 0, label: "Søn" },
 ];
+
+function WeekdayField({
+  label,
+  help,
+  value,
+  onChange,
+  disabled,
+  error,
+}: {
+  label: string;
+  help: string;
+  value: number[];
+  onChange: (days: number[]) => void;
+  disabled: boolean;
+  error?: string;
+}) {
+  return (
+    <FieldSet data-disabled={disabled} data-invalid={Boolean(error)}>
+      <div className="flex items-center gap-1">
+        <FieldLegend variant="label">{label}</FieldLegend>
+        <HelpTooltip label={label} content={help} />
+      </div>
+      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+        {weekdays.map(({ day, label }) => (
+          <label
+            key={day}
+            className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
+          >
+            <Checkbox
+              checked={value.includes(day)}
+              disabled={disabled}
+              aria-invalid={Boolean(error)}
+              onCheckedChange={(checked) =>
+                onChange(
+                  checked
+                    ? [...value, day]
+                    : value.filter((item) => item !== day),
+                )
+              }
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {error ? <FieldError>{error}</FieldError> : null}
+    </FieldSet>
+  );
+}
 
 type Settings = FunctionReturnType<typeof api.internalOrders.getSettings>;
 type Categories = FunctionReturnType<typeof api.catalog.listCategoryOptions>;
@@ -304,6 +354,8 @@ function SupplierCard({
     boolean
   > | null>(null);
   const [windowDraft, setWindowDraft] = useState<number[] | null>(null);
+  const [prepDraft, setPrepDraft] = useState<number[] | null>(null);
+  const [deliveryDraft, setDeliveryDraft] = useState<number[] | null>(null);
   const [extraDraft, setExtraDraft] = useState<boolean | null>(null);
   const [choicesDraft, setChoicesDraft] = useState<string | null>(null);
   const [forecastDraft, setForecastDraft] =
@@ -325,6 +377,12 @@ function SupplierCard({
       ]),
     );
   const orderWindows = windowDraft ?? saved?.orderWindowWeekdays ?? [];
+  const defaults = planWeekdays();
+  const prepWeekdays =
+    prepDraft ?? saved?.prepWeekdays ?? defaults.prepWeekdays;
+  const deliveryWeekdays =
+    deliveryDraft ?? saved?.deliveryWeekdays ?? defaults.deliveryWeekdays;
+  const validPlanDays = prepWeekdays.length > 0 && deliveryWeekdays.length > 0;
   const allowExtraOrders = extraDraft ?? saved?.allowExtraOrders ?? true;
   const choicesInput =
     choicesDraft ?? String(saved?.planDayChoices ?? PREP_DAY_CHOICES);
@@ -349,6 +407,8 @@ function SupplierCard({
     unitDraft !== null ||
     overrideDraft !== null ||
     windowDraft !== null ||
+    prepDraft !== null ||
+    deliveryDraft !== null ||
     extraDraft !== null ||
     choicesDraft !== null ||
     forecastDraft !== null;
@@ -360,7 +420,7 @@ function SupplierCard({
   );
 
   async function save() {
-    if (!forecast || !validChoices) return;
+    if (!forecast || !validChoices || !validPlanDays) return;
     setBusy(true);
     try {
       await saveSupplier({
@@ -392,11 +452,15 @@ function SupplierCard({
             : [];
         }),
         orderWindowWeekdays: orderWindows,
+        prepWeekdays,
+        deliveryWeekdays,
         allowExtraOrders,
         planDayChoices,
       });
       setActiveDraft(null);
       setWindowDraft(null);
+      setPrepDraft(null);
+      setDeliveryDraft(null);
       setExtraDraft(null);
       setChoicesDraft(null);
       setAllDraft(null);
@@ -557,45 +621,48 @@ function SupplierCard({
               </DropdownMenuContent>
             </DropdownMenu>
           </Field>
-          <FieldSet data-disabled={busy}>
-            <div className="flex items-center gap-1">
-              <FieldLegend variant="label">Bestillingsvinduer</FieldLegend>
-              <HelpTooltip
-                label="Bestillingsvinduer"
-                content="Dagen efter hvert vindue er en prepdag. Interne bestillinger vælger en prepdag og samles i dens Prepplan. Ekstra bestillinger kommer ikke med."
+          <WeekdayField
+            label="Bestillingsvinduer"
+            help="Interne bestillinger kan vælge dagen efter hvert vindue. De samles i Prepplanen til den første leveringsdag fra og med den valgte dag. Ekstra bestillinger kommer ikke med."
+            value={orderWindows}
+            onChange={setWindowDraft}
+            disabled={busy}
+          />
+          {orderWindows.length || !validPlanDays ? (
+            <>
+              <WeekdayField
+                label="Prepdage"
+                help="De dage, Prepplanen viser. Hver prepdag viser det, der skal laves til den næste levering."
+                value={prepWeekdays}
+                onChange={setPrepDraft}
+                disabled={busy}
+                error={
+                  prepWeekdays.length ? undefined : "Vælg mindst én prepdag."
+                }
               />
-            </div>
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-              {weekdays.map(({ day, label }) => (
-                <label
-                  key={day}
-                  className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-sm"
-                >
-                  <Checkbox
-                    checked={orderWindows.includes(day)}
-                    disabled={busy}
-                    onCheckedChange={(checked) =>
-                      setWindowDraft(
-                        checked
-                          ? [...orderWindows, day]
-                          : orderWindows.filter((item) => item !== day),
-                      )
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </FieldSet>
+              <WeekdayField
+                label="Leveringsdage"
+                help="De dage, siden Levering viser. En bestilling leveres på den første leveringsdag fra og med den dag, den er bestilt til."
+                value={deliveryWeekdays}
+                onChange={setDeliveryDraft}
+                disabled={busy}
+                error={
+                  deliveryWeekdays.length
+                    ? undefined
+                    : "Vælg mindst én leveringsdag."
+                }
+              />
+            </>
+          ) : null}
           {orderWindows.length ? (
             <Field data-invalid={!validChoices} data-disabled={busy}>
               <div className="flex items-center gap-1">
                 <FieldLabel htmlFor={`internal-${locationId}-choices`}>
-                  Prepdage frem
+                  Bestillingsdage frem
                 </FieldLabel>
                 <HelpTooltip
-                  label="prepdage frem"
-                  content={`Hvor mange kommende prepdage lokationerne kan vælge imellem, når de bestiller. Vælg 1 til ${MAX_PREP_DAY_CHOICES}.`}
+                  label="Bestillingsdage frem"
+                  content={`Hvor mange kommende dage lokationerne kan vælge imellem, når de bestiller. Vælg 1 til ${MAX_PREP_DAY_CHOICES}.`}
                 />
               </div>
               <Input
@@ -616,7 +683,7 @@ function SupplierCard({
             <SettingsSwitchField
               id={`internal-${locationId}-extra`}
               label="Tillad ekstra bestillinger"
-              description="Lokationer kan bestille uden for Prepplanen ved at vælge Ingen som prepdag."
+              description="Lokationer kan bestille uden for Prepplanen ved at vælge Ingen som intern levering."
               checked={allowExtraOrders}
               onCheckedChange={setExtraDraft}
               disabled={busy}
@@ -666,7 +733,7 @@ function SupplierCard({
         </AlertDialog>
         <Button
           size="lg"
-          disabled={!changed || !forecast || !validChoices || busy}
+          disabled={!changed || !forecast || !validChoices || !validPlanDays || busy}
           onClick={() => void save()}
         >
           {busy ? <Spinner data-icon="inline-start" /> : null}

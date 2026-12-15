@@ -1960,7 +1960,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     id: "ordering.saveInternalOrderSupplier",
     group: "ordering",
     title: "Gem intern leverandør",
-    description: "Opretter eller opdaterer en lokation som intern leverandør med sortiment, bestillingsdage og prognoseindstillinger.",
+    description: "Opretter eller opdaterer en lokation som intern leverandør med sortiment, bestillingsdage, prepdage, leveringsdage og prognoseindstillinger.",
     convexKind: "mutation",
     effect: "write",
     ref: api.internalOrders.saveSupplier,
@@ -1978,6 +1978,16 @@ export const OPERATIONS: readonly OperationDefinition[] = [
           .array(z.number().int().min(0).max(6))
           .optional()
           .describe("Bestillingsdage: 0 = søndag, 1 = mandag, ..., 6 = lørdag."),
+        prepWeekdays: z
+          .array(z.number().int().min(0).max(6))
+          .min(1)
+          .optional()
+          .describe("Prepdage i Prepplanen: 0 = søndag, ..., 6 = lørdag. Standard er mandag, onsdag og torsdag ([1, 3, 4])."),
+        deliveryWeekdays: z
+          .array(z.number().int().min(0).max(6))
+          .min(1)
+          .optional()
+          .describe("Leveringsdage under Prepplan → Levering: 0 = søndag, ..., 6 = lørdag. Bestillinger leveres på første leveringsdag fra og med den valgte dag. Standard er fredag ([5])."),
         allowExtraOrders: z.boolean().optional(),
         planDayChoices: z.number().int().min(1).max(14).optional(),
         disabledUnitIds: z

@@ -58,7 +58,7 @@ import { canOrderFrom, getInternalSupplier } from "./internalOrders";
 import {
   MAX_PREP_DAY_CHOICES,
   PREP_DAY_CHOICES,
-  prepDaysAfter,
+  orderDaysAfter,
 } from "../lib/prep-days";
 import {
   forecastSettings,
@@ -627,11 +627,11 @@ function requireExtraOrderAllowed(supplier: {
   allowExtraOrders: boolean;
 }) {
   if (supplier.orderWindows.length && !supplier.allowExtraOrders) {
-    throw new ConvexError("Vælg en prepdag for bestillingen");
+    throw new ConvexError("Vælg en intern levering for bestillingen");
   }
 }
 
-// An internal order's Prepplan day must be one of the next prep days. A saved day can be kept.
+// An internal order's Prepplan day must be one of the next order days. A saved day can be kept.
 async function requirePlanDate(
   ctx: MutationCtx,
   organizationId: string,
@@ -646,8 +646,8 @@ async function requirePlanDate(
     Date.now(),
     await resolveTimeZone(ctx, organizationId, locationId),
   );
-  if (!prepDaysAfter(today, orderWindows, planDayChoices).includes(planDate)) {
-    throw new ConvexError("Prepdagen kan ikke vælges. Vælg en anden prepdag.");
+  if (!orderDaysAfter(today, orderWindows, planDayChoices).includes(planDate)) {
+    throw new ConvexError("Dagen kan ikke vælges. Vælg en anden intern levering.");
   }
   return planDate;
 }

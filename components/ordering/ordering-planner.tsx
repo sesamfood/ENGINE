@@ -132,7 +132,7 @@ import {
   shiftOrderDate,
   type DemandObservation,
 } from "@/lib/ordering-forecast";
-import { prepDaysAfter, windowCoverageDays } from "@/lib/prep-days";
+import { orderDaysAfter, windowCoverageDays } from "@/lib/prep-days";
 import { dateTimeFormatter, parseDateKey } from "@/lib/date";
 import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
@@ -312,7 +312,7 @@ function Planner({
   // null until the user has typed, so editing starts from the saved comment.
   const [commentInput, setCommentInput] = useState<string | null>(null);
   const comment = commentInput ?? editOrder?.comment ?? "";
-  // null until the user has chosen, so it starts from the next or saved prep day.
+  // null until the user has chosen, so it starts from the next or saved order day.
   const [planDateChoice, setPlanDateChoice] = useState<string | null>(null);
   const [catalogInputs, setCatalogInputs] = useState<Record<string, string>>(
     {},
@@ -663,13 +663,13 @@ function Planner({
   const orderWindows = internalSupplier?.orderWindowWeekdays ?? [];
   const upcomingPlanDays =
     context && orderWindows.length
-      ? prepDaysAfter(
+      ? orderDaysAfter(
           context.today,
           orderWindows,
           internalSupplier?.planDayChoices,
         )
       : [];
-  // Editing keeps a saved prep day that is no longer upcoming.
+  // Editing keeps a saved order day that is no longer upcoming.
   const planDays =
     editOrder?.planDate && !upcomingPlanDays.includes(editOrder.planDate)
       ? [editOrder.planDate, ...upcomingPlanDays]
@@ -1497,8 +1497,8 @@ function Planner({
             <Alert>
               <AlertTitle>
                 {existingWindowOrder.fulfillmentStatus === "open"
-                  ? "Der findes allerede en bestilling til denne prepdag"
-                  : "Der er allerede oprettet en transfer til denne prepdag"}
+                  ? "Der findes allerede en bestilling til denne levering"
+                  : "Der er allerede oprettet en transfer til denne levering"}
               </AlertTitle>
               <AlertDescription>
                 <div className="flex flex-col items-start gap-3">
@@ -1845,7 +1845,7 @@ function Planner({
                   {internalSupplier && planDays.length
                     ? planDate === NO_PLAN_DATE
                       ? " Ekstra bestilling uden for Prepplanen."
-                      : ` Til Prepplanen ${planDayFormatter.format(parseDateKey(planDate))}.`
+                      : ` Til intern levering ${planDayFormatter.format(parseDateKey(planDate))}.`
                     : ""}
                   {sendsToApi
                     ? ` Bestillingen sendes direkte til ${supplierCatalog?.name}.`
