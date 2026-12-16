@@ -149,6 +149,7 @@ import type * as lib_openingHours from "../lib/openingHours.js";
 import type * as lib_orderForecastSettings from "../lib/orderForecastSettings.js";
 import type * as lib_organizationTheme from "../lib/organizationTheme.js";
 import type * as lib_platformAuth from "../lib/platformAuth.js";
+import type * as lib_prepSteps from "../lib/prepSteps.js";
 import type * as lib_productCatalog from "../lib/productCatalog.js";
 import type * as lib_productCategories from "../lib/productCategories.js";
 import type * as lib_productStock from "../lib/productStock.js";
@@ -372,6 +373,7 @@ declare const fullApi: ApiFromModules<{
   "lib/orderForecastSettings": typeof lib_orderForecastSettings;
   "lib/organizationTheme": typeof lib_organizationTheme;
   "lib/platformAuth": typeof lib_platformAuth;
+  "lib/prepSteps": typeof lib_prepSteps;
   "lib/productCatalog": typeof lib_productCatalog;
   "lib/productCategories": typeof lib_productCategories;
   "lib/productStock": typeof lib_productStock;

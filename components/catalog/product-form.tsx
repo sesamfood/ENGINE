@@ -62,6 +62,22 @@ import {
   validateIngredientRows,
   type IngredientDraft,
 } from "@/components/catalog/ingredient-editor-row";
+import {
+  PrepStepsEditor,
+  prepStepDrafts,
+  prepStepInputs,
+  validatePrepSteps,
+  type PrepStepDraft,
+} from "@/components/catalog/prep-steps-editor";
+import {
+  activeProductOptions as toActiveProductOptions,
+  ingredientTotal,
+  initialBatchQuantity,
+  isImplicitBatch,
+  productComboboxOption,
+  withRecipeIngredients,
+  type ProductOption,
+} from "@/components/catalog/recipe-products";
 import { ProductImageCropDialog } from "@/components/catalog/product-image-crop-dialog";
 import { ProductUsages } from "@/components/catalog/product-usages";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -104,7 +120,6 @@ import {
 import { Empty } from "@/components/ui/empty";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import {
   InputGroup,
   InputGroupAddon,
@@ -158,26 +173,6 @@ function usesStandardAmount(row: IngredientDraft) {
 }
 
 type AddableIngredientRow = IngredientDraft;
-
-type ProductOption = {
-  id: Id<"products">;
-  name: string;
-  categoryPath?: string;
-  archived?: boolean;
-  defaultUnitName?: string;
-  units: Array<{ id: Id<"units">; name: string; factorToDefault?: number }>;
-};
-
-function productComboboxOption(option: ProductOption): ComboboxOption {
-  return {
-    value: option.id,
-    searchName: option.name,
-    searchText: option.categoryPath,
-    label: [option.name, option.categoryPath, option.archived ? "arkiveret" : null]
-      .filter(Boolean)
-      .join(" · "),
-  };
-}
 
 type OnlinePosProduct = {
   id: number;
@@ -563,7 +558,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
   const [name, setName] = useState("");
   const [maxTemperatureCelsius, setMaxTemperatureCelsius] = useState("");
   const [prepLeadTimeHours, setPrepLeadTimeHours] = useState("");
-  const [prepMethod, setPrepMethod] = useState("");
+  const [prepSteps, setPrepSteps] = useState<PrepStepDraft[]>([]);
   const [prepCutoffPercent, setPrepCutoffPercent] = useState("");
   const [salesPrice, setSalesPrice] = useState("");
   const [productAllergens, setProductAllergens] = useState<AllergenId[]>([]);
@@ -590,6 +585,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
   const [ingredientRows, setIngredientRows] = useState<IngredientRow[]>([]);
   const [packagingRows, setPackagingRows] = useState<IngredientDraft[]>([]);
   const hasRecipe = ingredientRows.length > 0 || packagingRows.length > 0;
+  const hasBatch = hasRecipe || prepSteps.length > 0;
   const [yieldQuantity, setYieldQuantity] = useState("1");
   // Unit row key; falls back to the default unit when missing.
   const [yieldUnitKey, setYieldUnitKey] = useState<string | null>(null);
@@ -638,7 +634,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     setPrepLeadTimeHours(
       product.prepLeadTimeHours?.toString().replace(".", ",") ?? "",
     );
-    setPrepMethod(product.prepMethod ?? "");
+    setPrepSteps(prepStepDrafts(product.prepSteps));
     setPrepCutoffPercent(
       product.prepCutoffPercent?.toString().replace(".", ",") ?? "",
     );
@@ -667,26 +663,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
         ? withStandardRows(loadedUnitRows, product.productType, options)
         : loadedUnitRows,
     );
-    // Recipes saved without a yield get the ingredient total, like new ones.
-    const defaultUnitId = product.units.find((unit) => unit.isDefault)?.id;
-    const yieldMeasure =
-      product.productType === "dry" || product.productType === "wet"
-        ? knownMeasure(
-            options.units.find((unit) => unit.id === defaultUnitId)?.name ?? "",
-          )
-        : null;
-    const ingredientTotal = product.ingredients.reduce((sum, ingredient) => {
-      const measure = knownMeasure(ingredient.unitName);
-      return ingredient.packaging || !measure || measure.type === "piece"
-        ? sum
-        : sum + ingredient.quantity * measure.canonical;
-    }, 0);
-    setYieldQuantity(
-      product.recipeYield?.quantity.toString() ??
-        (yieldMeasure && yieldMeasure.type !== "piece" && ingredientTotal > 0
-          ? String(Number((ingredientTotal / yieldMeasure.canonical).toFixed(3)))
-          : "1"),
-    );
+    setYieldQuantity(initialBatchQuantity(product));
     setYieldUnitKey(
       product.recipeYield ? `unit-${product.recipeYield.unitId}` : null,
     );
@@ -884,45 +861,15 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     };
   }
 
-  const activeProductOptions = useMemo<ProductOption[]>(
-    () =>
-      catalog
-        ?.filter((option) => option.id !== productId)
-        .map((option) => ({
-          id: option.id,
-          name: option.name,
-          categoryPath: option.categories
-            .map((category) => category.path)
-            .join(" · "),
-          defaultUnitName: option.units.find(
-            (unit) => unit.id === option.defaultUnitId,
-          )?.name,
-          units: option.units.map((unit) => ({
-            id: unit.id,
-            name: unit.name,
-            factorToDefault: unit.factorToDefault,
-          })),
-        })) ?? [],
+  const activeProductOptions = useMemo(
+    () => toActiveProductOptions(catalog, productId),
     [catalog, productId],
   );
 
-  const recipeProductOptions = useMemo<ProductOption[]>(() => {
-    const available = [...activeProductOptions];
-    if (!product) return available;
-
-    for (const ingredient of product.ingredients) {
-      if (available.some((option) => option.id === ingredient.productId)) {
-        continue;
-      }
-      available.push({
-        id: ingredient.productId,
-        name: ingredient.productName,
-        archived: ingredient.productStatus === "archived",
-        units: [{ id: ingredient.unitId, name: ingredient.unitName }],
-      });
-    }
-    return available;
-  }, [activeProductOptions, product]);
+  const recipeProductOptions = useMemo(
+    () => withRecipeIngredients(activeProductOptions, product?.ingredients),
+    [activeProductOptions, product],
+  );
 
   const addableProductOptions = useMemo<ProductOption[]>(() => {
     const available = [...activeProductOptions];
@@ -989,37 +936,14 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
       : `${text}. Tilføj en vægtenhed, så ikke fulde beholdere kan vejes ved Count.`;
   }
 
-  // Ingredient amount in grams or ml, or null when its unit has no known size.
-  function ingredientMeasure(row: IngredientRow) {
-    const option = recipeProductOptions.find(
-      (item) => item.id === row.productId,
-    );
-    const unit = option?.units.find((item) => item.id === row.unitId);
-    const quantity = Number(row.quantity);
-    if (!option || !unit || !Number.isFinite(quantity)) return null;
-    const direct = knownMeasure(unit.name);
-    if (direct) return direct.type === "piece" ? null : quantity * direct.canonical;
-    const base = option.defaultUnitName
-      ? knownMeasure(option.defaultUnitName)
-      : null;
-    if (!base || base.type === "piece" || unit.factorToDefault === undefined) {
-      return null;
-    }
-    return quantity * unit.factorToDefault * base.canonical;
-  }
-
   // Summed ingredients in the yield unit, for weight and liquid products.
-  function ingredientTotal(rows: IngredientRow[]) {
+  function recipeTotal(rows: IngredientRow[]) {
     if (productType !== "dry" && productType !== "wet") return null;
-    const yieldMeasure = yieldUnitRow ? knownMeasure(unitName(yieldUnitRow)) : null;
-    if (!yieldMeasure || yieldMeasure.type === "piece") return null;
-    const total = rows.reduce(
-      (sum, row) => sum + (ingredientMeasure(row) ?? 0),
-      0,
+    return ingredientTotal(
+      rows,
+      recipeProductOptions,
+      yieldUnitRow && unitName(yieldUnitRow),
     );
-    return total > 0
-      ? String(Number((total / yieldMeasure.canonical).toFixed(3)))
-      : null;
   }
 
   // Keeps the yield at the ingredient total until the user types their own.
@@ -1027,8 +951,8 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     setIngredientRows(rows);
     const untouched =
       (yieldQuantity === "1" && yieldUnitRow?.isDefault) ||
-      yieldQuantity === ingredientTotal(ingredientRows);
-    const total = ingredientTotal(rows);
+      yieldQuantity === recipeTotal(ingredientRows);
+    const total = recipeTotal(rows);
     if (untouched && total) setYieldQuantity(total);
   }
 
@@ -1228,12 +1152,13 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
       nextErrors.units = "Vælg produkttypen, før du tilføjer enheder";
     }
     validateIngredientRows([...ingredientRows, ...packagingRows], nextErrors);
+    validatePrepSteps(prepSteps, nextErrors);
     const yieldValue = Number(yieldQuantity);
     if (
-      hasRecipe &&
+      hasBatch &&
       (!Number.isFinite(yieldValue) || yieldValue <= 0)
     ) {
-      nextErrors.recipeYield = "Indtast et udbytte større end nul";
+      nextErrors.recipeYield = "Indtast en batchstørrelse større end nul";
     }
     validateIngredientRows(addableIngredientRows, nextErrors);
     for (const row of addableIngredientRows.filter(usesStandardAmount)) {
@@ -1309,12 +1234,16 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
         : [],
     );
     const yieldUnit =
-      ingredients.length > 0 && yieldUnitRow?.unitValue
+      hasBatch && yieldUnitRow?.unitValue
         ? parseReference(yieldUnitRow.unitValue)
         : null;
     const recipeYield =
       yieldUnit &&
-      (Number(yieldQuantity) !== 1 || !yieldUnitRow?.isDefault)
+      yieldUnitRow &&
+      !isImplicitBatch(Number(yieldQuantity), {
+        name: unitName(yieldUnitRow),
+        isDefault: yieldUnitRow.isDefault,
+      })
         ? {
             quantity: Number(yieldQuantity),
             unit:
@@ -1359,7 +1288,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
             prepLeadTimeHours: prepLeadTimeHours.trim()
               ? Number(prepLeadTimeHours.trim().replace(",", "."))
               : null,
-            prepMethod: prepMethod.trim() || null,
+            prepSteps: prepStepInputs(prepSteps),
             prepCutoffPercent: prepCutoffPercent.trim()
               ? Number(prepCutoffPercent.trim().replace(",", "."))
               : null,
@@ -1388,7 +1317,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
             prepLeadTimeHours: prepLeadTimeHours.trim()
               ? Number(prepLeadTimeHours.trim().replace(",", "."))
               : null,
-            prepMethod: prepMethod.trim() || null,
+            prepSteps: prepStepInputs(prepSteps),
             prepCutoffPercent: prepCutoffPercent.trim()
               ? Number(prepCutoffPercent.trim().replace(",", "."))
               : null,
@@ -2070,15 +1999,15 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                       Produktet har endnu ingen ingredienser.
                     </Empty>
                   ) : null}
-                  {hasRecipe ? (
+                  {hasBatch ? (
                     <Field data-invalid={Boolean(errors.recipeYield)}>
                       <div className="flex items-center gap-1">
                         <FieldLabel htmlFor="recipe-yield">
-                          Ingredienserne giver
+                          Batchstørrelse
                         </FieldLabel>
                         <HelpTooltip
-                          label="Ingredienserne giver"
-                          content="Mængderne herunder bruges til at lave så meget af produktet."
+                          label="Batchstørrelse"
+                          content="Hvor meget af produktet mængderne herunder giver. Prepplan viser, hvor mange batches der skal laves."
                         />
                       </div>
                       <div className="flex gap-2">
@@ -2106,7 +2035,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                           }}
                         >
                           <SelectTrigger
-                            aria-label="Enhed for udbytte"
+                            aria-label="Enhed for batchstørrelse"
                             className="h-11! w-40"
                           >
                             <SelectValue />
@@ -2370,18 +2299,14 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                     <FieldError>{errors.prepCutoffPercent}</FieldError>
                   </Field>
                 </div>
-                <Field>
-                  <FieldLabel htmlFor="product-prep-method">
-                    Fremgangsmåde
-                  </FieldLabel>
-                  <Textarea
-                    id="product-prep-method"
-                    value={prepMethod}
-                    onChange={(event) => setPrepMethod(event.target.value)}
-                    maxLength={5000}
-                    rows={5}
+                <FieldSet className="min-w-0">
+                  <FieldLegend>Trin</FieldLegend>
+                  <PrepStepsEditor
+                    rows={prepSteps}
+                    onChange={setPrepSteps}
+                    errors={errors}
                   />
-                </Field>
+                </FieldSet>
               </FieldGroup>
             </CardContent>
           </Card>
@@ -2611,7 +2536,10 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
             appearance="wide"
             className="min-h-11 flex-1 sm:flex-none"
             disabled={
-              isSaving || options === undefined || !onlinePosSettingsReady
+              isSaving ||
+              options === undefined ||
+              !onlinePosSettingsReady ||
+              prepSteps.some((step) => step.uploading)
             }
             onClick={() => save()}
           >

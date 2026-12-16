@@ -28,6 +28,8 @@ import {
   ClockIcon,
   ListChecksIcon,
   MessageSquareIcon,
+  PencilIcon,
+  TimerIcon,
   TriangleAlertIcon,
   TruckIcon,
 } from "lucide-react";
@@ -37,8 +39,20 @@ import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { useKiosk, usePermission } from "@/components/app-shell";
 import { RowsSkeleton } from "@/components/page-skeletons";
+import { EditPrepDialog } from "@/components/prepplan/edit-prep-dialog";
 import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -163,6 +177,19 @@ function itemQuantity(item: Item, value: number) {
   return `${quantityFormatter.format(converted)} ${unitNameFor(unit, converted)}`;
 }
 
+// E.g. "3 batches à 4 kg".
+function batchLabel({ count, quantity, unit }: NonNullable<Item["batch"]>) {
+  return `${quantityFormatter.format(count)} ${count === 1 ? "batch" : "batches"} à ${quantityFormatter.format(quantity)} ${unitNameFor(unit, quantity)}`;
+}
+
+function formatMinutes(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours ? `${hours} t` : null, rest ? `${rest} min` : null]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function itemKey(item: Item) {
   return `${item.productId}:${item.unitId}`;
 }
@@ -256,6 +283,10 @@ export function PrepPlan({ view }: { view: View }) {
   const [creating, setCreating] = useState(false);
   const kiosk = useKiosk();
   const canManageTransfers = usePermission("transfers.manage");
+  // Same rule as requireCatalogManager: the edit changes the shared product.
+  const canEditProducts =
+    usePermission("catalog.manage") && !kiosk?.kioskModeEnabled;
+  const [editing, setEditing] = useState<Item | null>(null);
   // Same rule as the transfer page's order tab.
   const canTransfer = kiosk?.kioskModeEnabled
     ? Boolean(kiosk.settings?.enabledPages.includes("transfers.new"))
@@ -555,28 +586,26 @@ export function PrepPlan({ view }: { view: View }) {
           ) : null}
         </>
       ) : mode === "overview" ? (
-        <ol className="flex flex-col gap-3">
-          {items.map((item, index) => (
-            <li key={itemKey(item)}>
-              <OverviewItem
-                item={item}
-                index={index}
-                pending={pending.has(itemKey(item))}
-                onToggle={(checked) => void toggle(item, checked)}
-                onOpen={() => {
-                  setStep(index);
-                  setMode("steps");
-                }}
-              />
-            </li>
-          ))}
-        </ol>
+        <PrepList
+          plan={plan}
+          locationName={supplier.locationName}
+          pending={pending}
+          onToggle={(item, checked) => void toggle(item, checked)}
+          onOpen={(index) => {
+            setStep(index);
+            setMode("steps");
+          }}
+          onEdit={canEditProducts ? setEditing : undefined}
+        />
       ) : (
         <StepItem
           item={items[currentStep]}
           index={currentStep}
           count={items.length}
           pending={pending.has(itemKey(items[currentStep]))}
+          onEdit={
+            canEditProducts ? () => setEditing(items[currentStep]) : undefined
+          }
           onToggle={async (checked) => {
             const saved = await toggle(items[currentStep], checked);
             if (saved && checked && currentStep < items.length - 1) {
@@ -585,6 +614,14 @@ export function PrepPlan({ view }: { view: View }) {
           }}
         />
       )}
+
+      {editing ? (
+        <EditPrepDialog
+          productId={editing.productId}
+          productName={editing.productName}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
 
       {bottomBar(
         items.length ? (
@@ -648,11 +685,12 @@ export function PrepPlan({ view }: { view: View }) {
 
 function Stores({ item }: { item: Item }) {
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul className="flex min-w-0 flex-wrap gap-2">
       {item.stores.map((store) => (
-        <li key={store.locationId}>
-          <Badge variant="secondary">
-            {store.locationName} · {itemQuantity(item, store.quantity)}
+        <li key={store.locationId} className="max-w-full">
+          <Badge variant="secondary" className="max-w-full">
+            <span className="truncate">{store.locationName}</span>
+            <span>· {itemQuantity(item, store.quantity)}</span>
           </Badge>
         </li>
       ))}
@@ -724,6 +762,34 @@ function LeadTime({ hours }: { hours: number | null }) {
   );
 }
 
+// Time for a whole batch, summed over the steps that have one.
+function BatchTime({ item }: { item: Item }) {
+  const minutes = item.steps.reduce(
+    (sum, step) => sum + (step.minutes ?? 0),
+    0,
+  );
+  if (!minutes) return null;
+  return (
+    <Badge variant="outline">
+      <TimerIcon data-icon="inline-start" />
+      {formatMinutes(minutes)} pr. batch
+    </Badge>
+  );
+}
+
+function Quantity({ item, large }: { item: Item; large?: boolean }) {
+  return (
+    <div className="flex flex-col items-end">
+      <TotalQuantity item={item} large={large} />
+      {item.batch ? (
+        <span className="text-sm text-muted-foreground tabular-nums">
+          {batchLabel(item.batch)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function CheckedBy({ item }: { item: Item }) {
   if (!item.checked) return null;
   return (
@@ -734,57 +800,184 @@ function CheckedBy({ item }: { item: Item }) {
   );
 }
 
-function OverviewItem({
-  item,
-  index,
+// The products in prep order. Dragging saves a standing order for the supplier location.
+function PrepList({
+  plan,
+  locationName,
   pending,
   onToggle,
   onOpen,
+  onEdit,
+}: {
+  plan: Plan;
+  locationName: string;
+  pending: ReadonlySet<string>;
+  onToggle: (item: Item, checked: boolean) => void;
+  onOpen: (index: number) => void;
+  onEdit?: (item: Item) => void;
+}) {
+  const setPrepOrder = useMutation(api.prepPlans.setPrepOrder);
+  // Shown until the saved order arrives from the server.
+  const [localOrder, setLocalOrder] = useState<string[] | null>(null);
+  const rank = new Map(localOrder?.map((id, index) => [id, index]));
+  const items = localOrder
+    ? [...plan.items].sort(
+        (a, b) =>
+          (rank.get(itemKey(a)) ?? Infinity) -
+          (rank.get(itemKey(b)) ?? Infinity),
+      )
+    : plan.items;
+
+  async function saveOrder(next: Item[]) {
+    setLocalOrder(next.map(itemKey));
+    try {
+      await setPrepOrder({
+        locationId: plan.locationId,
+        productIds: next.map((item) => item.productId),
+      });
+    } catch (error) {
+      toast.error(getUserErrorMessage(error, "Rækkefølgen kunne ikke gemmes"));
+    } finally {
+      setLocalOrder(null);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {plan.customOrder ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            Egen rækkefølge, som gælder alle prepdage.
+          </p>
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={<Button variant="outline" className="min-h-11" />}
+            >
+              Brug automatisk rækkefølge
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Brug automatisk rækkefølge?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Den gemte rækkefølge for {locationName} slettes. Produkter med
+                  lang forberedelsestid kommer først, og ingredienser kommer før
+                  de produkter, der bruger dem.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Annullér</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() =>
+                    void setPrepOrder({
+                      locationId: plan.locationId,
+                      productIds: [],
+                    }).catch((error) =>
+                      toast.error(
+                        getUserErrorMessage(
+                          error,
+                          "Rækkefølgen kunne ikke gemmes",
+                        ),
+                      ),
+                    )
+                  }
+                >
+                  Brug automatisk
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      ) : null}
+      <SortableRows
+        label="Preprækkefølge"
+        rows={items.map((item) => ({
+          id: itemKey(item),
+          name: item.productName,
+        }))}
+        onMove={(from, to) => void saveOrder(arrayMove(items, from, to))}
+      >
+        {items.map((item, index) => (
+          <SortableListRow
+            key={itemKey(item)}
+            id={itemKey(item)}
+            label={item.productName}
+            position={index + 1}
+            complete={Boolean(item.checked)}
+            disabled={items.length < 2}
+            roleDescription="produkt, der kan flyttes"
+          >
+            <OverviewItem
+              item={item}
+              pending={pending.has(itemKey(item))}
+              onToggle={(checked) => onToggle(item, checked)}
+              onOpen={() => onOpen(index)}
+              onEdit={onEdit ? () => onEdit(item) : undefined}
+            />
+          </SortableListRow>
+        ))}
+      </SortableRows>
+    </div>
+  );
+}
+
+function OverviewItem({
+  item,
+  pending,
+  onToggle,
+  onOpen,
+  onEdit,
 }: {
   item: Item;
-  index: number;
   pending: boolean;
   onToggle: (checked: boolean) => void;
   onOpen: () => void;
+  onEdit?: () => void;
 }) {
-  const id = `prep-${itemKey(item)}`;
   return (
-    <Card status={item.checked ? "complete" : undefined} spacing="responsive">
-      <CardContent>
-        <div className="flex items-start gap-4">
-          <Checkbox
-            id={id}
-            checked={Boolean(item.checked)}
-            disabled={pending}
-            onCheckedChange={(checked) => onToggle(checked)}
-            aria-label={`${item.productName} er færdig`}
-            className="mt-1 size-7 [&_svg]:size-5!"
-          />
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <button
-                type="button"
-                onClick={onOpen}
-                className="min-h-9 rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
-              >
-                <span className="text-muted-foreground tabular-nums">
-                  {index + 1}.
-                </span>{" "}
-                <span className={item.checked ? "line-through" : undefined}>
-                  {item.productName}
-                </span>
-              </button>
-              <TotalQuantity item={item} />
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <LeadTime hours={item.leadTimeHours} />
-              <Stores item={item} />
-            </div>
-            <CheckedBy item={item} />
-          </div>
+    <div className="flex min-w-0 flex-1 items-start gap-3 py-2 pr-2">
+      <Checkbox
+        id={`prep-${itemKey(item)}`}
+        checked={Boolean(item.checked)}
+        disabled={pending}
+        onCheckedChange={(checked) => onToggle(checked)}
+        aria-label={`${item.productName} er færdig`}
+        className="mt-1 size-7 [&_svg]:size-5!"
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="min-h-9 rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
+          >
+            <span className={item.checked ? "line-through" : undefined}>
+              {item.productName}
+            </span>
+          </button>
+          <Quantity item={item} />
         </div>
-      </CardContent>
-    </Card>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">
+            <LeadTime hours={item.leadTimeHours} />
+            <BatchTime item={item} />
+            <Stores item={item} />
+          </div>
+          {onEdit ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-lg"
+              className="ml-auto size-11"
+              aria-label={`Redigér ${item.productName}`}
+              onClick={onEdit}
+            >
+              <PencilIcon />
+            </Button>
+          ) : null}
+        </div>
+        <CheckedBy item={item} />
+      </div>
+    </div>
   );
 }
 
@@ -794,28 +987,44 @@ function StepItem({
   count,
   pending,
   onToggle,
+  onEdit,
 }: {
   item: Item;
   index: number;
   count: number;
   pending: boolean;
   onToggle: (checked: boolean) => Promise<void>;
+  onEdit?: () => void;
 }) {
   return (
     <Card status={item.checked ? "complete" : undefined}>
       <CardHeader>
-        <CardDescription>
-          Trin {index + 1} af {count}
-        </CardDescription>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-2xl font-semibold">
-          <h2>{item.productName}</h2>
-          <TotalQuantity item={item} large />
+        <div className="flex min-h-11 items-center justify-between gap-4">
+          <CardDescription>
+            Produkt {index + 1} af {count}
+          </CardDescription>
+          {onEdit ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={onEdit}
+            >
+              <PencilIcon data-icon="inline-start" />
+              Redigér
+            </Button>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+          <h2 className="text-2xl font-semibold">{item.productName}</h2>
+          <Quantity item={item} large />
         </div>
       </CardHeader>
       <CardContent>
         <div className="flex flex-col gap-6">
           <div className="flex flex-wrap items-center gap-2">
             <LeadTime hours={item.leadTimeHours} />
+            <BatchTime item={item} />
             <Stores item={item} />
           </div>
           <section
@@ -860,8 +1069,42 @@ function StepItem({
             <h3 id="prep-method" className="font-semibold">
               Fremgangsmåde
             </h3>
-            {item.method ? (
-              <p className="wrap-anywhere whitespace-pre-line">{item.method}</p>
+            {item.steps.length ? (
+              <ol className="flex flex-col gap-6">
+                {item.steps.map((step, stepIndex) => (
+                  <li key={stepIndex} className="flex gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted font-semibold tabular-nums"
+                    >
+                      {stepIndex + 1}
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col items-start gap-3 pt-1">
+                      {step.description ? (
+                        <p className="wrap-anywhere whitespace-pre-line">
+                          {step.description}
+                        </p>
+                      ) : null}
+                      {step.minutes ? (
+                        <Badge variant="outline">
+                          <TimerIcon data-icon="inline-start" />
+                          {formatMinutes(step.minutes)} pr. batch
+                        </Badge>
+                      ) : null}
+                      {step.videoUrl ? (
+                        <video
+                          src={step.videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          aria-label={`Video til trin ${stepIndex + 1} for ${item.productName}`}
+                          className="max-h-96 w-full rounded-lg bg-black"
+                        />
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ol>
             ) : (
               <p className="text-sm text-muted-foreground">
                 Der er ingen fremgangsmåde for produktet.
@@ -893,6 +1136,64 @@ function StepItem({
   );
 }
 
+// A vertical list whose SortableListRow children are moved by drag, touch, or keyboard.
+function SortableRows({
+  label,
+  rows,
+  onMove,
+  children,
+}: {
+  label: string;
+  rows: Array<{ id: string; name: string }>;
+  onMove: (from: number, to: number) => void;
+  children: ReactNode;
+}) {
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    // Press and hold on touch so swiping still scrolls the page.
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 200, tolerance: 8 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+  const position = (id: unknown) => rows.findIndex((row) => row.id === id);
+  const name = (id: unknown) => rows[position(id)]?.name ?? "Rækken";
+  return (
+    <DndContext
+      accessibility={{
+        screenReaderInstructions: sortableListInstructions,
+        announcements: {
+          onDragStart: ({ active }) => `${name(active.id)} er valgt.`,
+          onDragOver: ({ over }) =>
+            over ? `Flyttes til plads ${position(over.id) + 1}.` : undefined,
+          onDragEnd: ({ active }) => `${name(active.id)} er placeret.`,
+          onDragCancel: ({ active }) =>
+            `Flytning af ${name(active.id)} blev annulleret.`,
+        },
+      }}
+      collisionDetection={closestCorners}
+      sensors={sensors}
+      onDragEnd={({ active, over }) => {
+        if (!over || active.id === over.id) return;
+        const from = position(active.id);
+        const to = position(over.id);
+        if (from >= 0 && to >= 0) onMove(from, to);
+      }}
+    >
+      <SortableContext
+        items={rows.map((row) => row.id)}
+        strategy={verticalListSortingStrategy}
+      >
+        <ol className="flex flex-col gap-2" aria-label={label}>
+          {children}
+        </ol>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
 // Ordering locations in the remembered packing order; new ones go last by name.
 function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
   const setDeliveryOrder = useMutation(api.prepPlans.setDeliveryOrder);
@@ -906,16 +1207,6 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
       else copy.delete(id);
       return copy;
     });
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
-    // Press and hold on touch so swiping still scrolls the page.
-    useSensor(TouchSensor, {
-      activationConstraint: { delay: 200, tolerance: 8 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
   const saved = localOrder ?? supplier.deliveryLocationOrder;
   const rank = new Map(saved.map((id, index) => [id, index]));
   const locations = [
@@ -931,9 +1222,6 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
         a.locationName.localeCompare(b.locationName, "da"),
     );
   const ids = locations.map((row) => row.locationId);
-  const name = (id: unknown) =>
-    locations.find((row) => row.locationId === id)?.locationName ??
-    "Lokationen";
 
   async function move(from: number, to: number) {
     const next = arrayMove(ids, from, to);
@@ -956,135 +1244,116 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
   }
 
   return (
-    <DndContext
-      accessibility={{
-        screenReaderInstructions: sortableListInstructions,
-        announcements: {
-          onDragStart: ({ active }) => `${name(active.id)} er valgt.`,
-          onDragOver: ({ over }) =>
-            over
-              ? `Flyttes til plads ${ids.indexOf(over.id as Id<"locations">) + 1}.`
-              : undefined,
-          onDragEnd: ({ active }) => `${name(active.id)} er placeret.`,
-          onDragCancel: ({ active }) =>
-            `Flytning af ${name(active.id)} blev annulleret.`,
-        },
-      }}
-      collisionDetection={closestCorners}
-      sensors={sensors}
-      onDragEnd={({ active, over }) => {
-        if (!over || active.id === over.id) return;
-        const from = ids.indexOf(active.id as Id<"locations">);
-        const to = ids.indexOf(over.id as Id<"locations">);
-        if (from >= 0 && to >= 0) void move(from, to);
-      }}
+    <SortableRows
+      label="Leveringsrækkefølge"
+      rows={locations.map((row) => ({
+        id: row.locationId,
+        name: row.locationName,
+      }))}
+      onMove={(from, to) => void move(from, to)}
     >
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-        <ol className="flex flex-col gap-2" aria-label="Leveringsrækkefølge">
-          {locations.map((location, index) => {
-            const lines = plan.items.flatMap((item) => {
-              const store = item.stores.find(
-                (row) => row.locationId === location.locationId,
-              );
-              return store ? [{ item, store }] : [];
-            });
-            const done = lines.every(({ store }) => store.packed);
-            const comments = plan.orders.filter(
-              (order) =>
-                order.locationId === location.locationId && order.comment,
-            );
-            return (
-              <SortableListRow
-                key={location.locationId}
-                id={location.locationId}
-                label={location.locationName}
-                position={index + 1}
-                roleDescription="lokation, der kan flyttes"
-                className="min-h-18 flex-wrap"
+      {locations.map((location, index) => {
+        const lines = plan.items.flatMap((item) => {
+          const store = item.stores.find(
+            (row) => row.locationId === location.locationId,
+          );
+          return store ? [{ item, store }] : [];
+        });
+        const done = lines.every(({ store }) => store.packed);
+        const comments = plan.orders.filter(
+          (order) =>
+            order.locationId === location.locationId && order.comment,
+        );
+        return (
+          <SortableListRow
+            key={location.locationId}
+            id={location.locationId}
+            label={location.locationName}
+            position={index + 1}
+            roleDescription="lokation, der kan flyttes"
+            className="min-h-18 flex-wrap"
+          >
+            <Collapsible
+              className="contents"
+              open={open.has(location.locationId)}
+              onOpenChange={(next) => setOpenFor(location.locationId, next)}
+            >
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="lg"
+                    className="group min-h-16 min-w-0 flex-1 justify-start text-left"
+                  />
+                }
               >
-                <Collapsible
-                  className="contents"
-                  open={open.has(location.locationId)}
-                  onOpenChange={(next) => setOpenFor(location.locationId, next)}
-                >
-                  <CollapsibleTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="lg"
-                        className="group min-h-16 min-w-0 flex-1 justify-start text-left"
+                <TruckIcon
+                  data-icon="inline-start"
+                  className="text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {location.locationName}
+                </span>
+                {done ? (
+                  <Badge variant="success">
+                    <CheckIcon data-icon="inline-start" />
+                    Færdig
+                  </Badge>
+                ) : (
+                  <span className="shrink-0 text-sm text-muted-foreground">
+                    {lines.filter(({ store }) => store.packed).length} af{" "}
+                    {lines.length} pakket
+                  </span>
+                )}
+                <ChevronDownIcon
+                  data-icon="inline-end"
+                  className="text-muted-foreground transition-transform group-data-panel-open:rotate-180"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="basis-full">
+                <div className="flex flex-col gap-2 px-2 pb-2">
+                  {comments.map((order) => (
+                    <p
+                      key={order.id}
+                      className="flex gap-2 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
+                    >
+                      <MessageSquareIcon
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
                       />
-                    }
-                  >
-                    <TruckIcon
-                      data-icon="inline-start"
-                      className="text-muted-foreground"
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {location.locationName}
-                    </span>
-                    {done ? (
-                      <Badge variant="success">
-                        <CheckIcon data-icon="inline-start" />
-                        Færdig
-                      </Badge>
-                    ) : (
-                      <span className="shrink-0 text-sm text-muted-foreground">
-                        {lines.filter(({ store }) => store.packed).length} af{" "}
-                        {lines.length} pakket
-                      </span>
-                    )}
-                    <ChevronDownIcon
-                      data-icon="inline-end"
-                      className="text-muted-foreground transition-transform group-data-panel-open:rotate-180"
-                    />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="basis-full">
-                    <div className="flex flex-col gap-2 px-2 pb-2">
-                      {comments.map((order) => (
-                        <p
-                          key={order.id}
-                          className="flex gap-2 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
-                        >
-                          <MessageSquareIcon
-                            aria-hidden="true"
-                            className="mt-0.5 size-4 shrink-0"
-                          />
-                          {order.comment}
-                        </p>
-                      ))}
-                      <ul className="divide-y rounded-lg border">
-                        {lines.map(({ item, store }) => (
-                          <PackLine
-                            key={`${itemKey(item)}:${store.packed?.temperatureCelsius}`}
-                            plan={plan}
-                            item={item}
-                            store={store}
-                            onPacked={(packed) => {
-                              // Close the location once its last product is packed.
-                              if (
-                                packed &&
-                                lines.every(
-                                  (line) =>
-                                    line.store.packed || line.item === item,
-                                )
-                              ) {
-                                setOpenFor(location.locationId, false);
-                              }
-                            }}
-                          />
-                        ))}
-                      </ul>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              </SortableListRow>
-            );
-          })}
-        </ol>
-      </SortableContext>
-    </DndContext>
+                      {order.comment}
+                    </p>
+                  ))}
+                  <ul className="divide-y rounded-lg border">
+                    {lines.map(({ item, store }) => (
+                      <PackLine
+                        key={`${itemKey(item)}:${store.packed?.temperatureCelsius}`}
+                        plan={plan}
+                        item={item}
+                        store={store}
+                        onPacked={(packed) => {
+                          // Close the location once its last product is packed.
+                          if (
+                            packed &&
+                            lines.every(
+                              (line) =>
+                                line.store.packed || line.item === item,
+                            )
+                          ) {
+                            setOpenFor(location.locationId, false);
+                          }
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </SortableListRow>
+        );
+      })}
+    </SortableRows>
   );
 }
 

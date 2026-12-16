@@ -1018,6 +1018,7 @@ export default defineSchema({
     maxTemperatureCelsius: v.optional(v.number()),
     // Prepplan: hours of preparation before the Produkt is ready, and how it is made.
     prepLeadTimeHours: v.optional(v.number()),
+    // From before productPrepSteps. Shown as the only step until steps are saved.
     prepMethod: v.optional(v.string()),
     // Percent of the ordered amount lost when prepping, e.g. peel and trim.
     prepCutoffPercent: v.optional(v.number()),
@@ -1064,6 +1065,18 @@ export default defineSchema({
       searchField: "name",
       filterFields: ["organizationId", "status", "categoryId"],
     }),
+
+  // How a Produkt is made, in creation order. See convex/lib/prepSteps.ts.
+  productPrepSteps: defineTable({
+    organizationId: v.string(),
+    productId: v.id("products"),
+    description: v.string(),
+    // Minutes for a whole batch (the recipe yield).
+    minutes: v.optional(v.number()),
+    videoStorageId: v.optional(v.id("_storage")),
+  })
+    .index("by_organizationId_and_productId", ["organizationId", "productId"])
+    .index("by_videoStorageId", ["videoStorageId"]),
 
   catalogSettings: defineTable({
     organizationId: v.string(),
@@ -1553,6 +1566,8 @@ export default defineSchema({
     planDayChoices: v.optional(v.number()),
     // Prepplan delivery order of the ordering locations. Missing ones go last by name.
     deliveryLocationOrder: v.optional(v.array(v.id("locations"))),
+    // Standing Prepplan order from drag and drop. Missing means the automatic order.
+    prepProductOrder: v.optional(v.array(v.id("products"))),
     updatedAt: v.number(),
   }).index("by_organizationId_and_locationId", ["organizationId", "locationId"]),
 

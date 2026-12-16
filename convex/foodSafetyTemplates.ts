@@ -6,7 +6,6 @@ import {
 import { ConvexError, v } from "convex/values";
 import { systemRoleKeys, systemRoleNames } from "../lib/auth-permissions";
 import { instructionText, MAX_INSTRUCTION_LENGTH } from "../lib/food-safety-instructions";
-import { MAX_FOOD_SAFETY_VIDEO_BYTES } from "../lib/food-safety-video";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import {
@@ -22,7 +21,7 @@ import {
 } from "./lib/auth";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import { getFoodSafetyConfiguration, foodSafetyPageValidator } from "./lib/foodSafetySettings";
-import { claimStorageForOrganization } from "./lib/storageOwnership";
+import { claimStorageForOrganization, claimVideo } from "./lib/storageOwnership";
 import { allowsProductTemperatures, MAX_TEMPLATE_VERSIONS, foodSafetyDateContext, requireLocation } from "./lib/foodSafety";
 
 const MAX_ACTIVE_TEMPLATES = 200;
@@ -236,11 +235,7 @@ async function validateVideo(
   videoStorageId: Id<"_storage"> | null | undefined,
 ) {
   if (!videoStorageId) return undefined;
-  const file = await ctx.db.system.get("_storage", videoStorageId);
-  if (!file?.contentType?.startsWith("video/") || file.size > MAX_FOOD_SAFETY_VIDEO_BYTES) {
-    throw new ConvexError("Brug en video på højst 200 MB");
-  }
-  await claimStorageForOrganization(ctx, organizationId, videoStorageId);
+  await claimVideo(ctx, organizationId, videoStorageId);
   return videoStorageId;
 }
 
