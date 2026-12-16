@@ -16,7 +16,6 @@ export type RestRequestLogDetails = {
   problemCode: string | null;
   responseBytes: number | null;
   rateLimited: boolean;
-  rateLimitRemaining: number | null;
 };
 
 type RestRequestSeverity = {
@@ -73,11 +72,6 @@ function posthogAttributes(
   addAttribute(attributes, "apiKeyId", details.apiKeyId);
   addAttribute(attributes, "problemCode", details.problemCode);
   addAttribute(attributes, "responseBytes", details.responseBytes);
-  addAttribute(
-    attributes,
-    "rateLimitRemaining",
-    details.rateLimitRemaining,
-  );
   return attributes;
 }
 

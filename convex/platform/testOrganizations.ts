@@ -42,6 +42,7 @@ const skippedTables = new Set<string>([
   ...keptTables,
   "auditLog",
   "apiKeyPolicies",
+  "apiKeyUsage",
   "apiRequestIdempotency",
   "dashboardShares",
   // Access is read from the source organization.

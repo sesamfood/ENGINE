@@ -90,15 +90,12 @@ function problemResponse(description: string) {
 function responses(operation: ApiOperation) {
   const rateLimitHeaders = {
     "X-RateLimit-Limit": {
-      description: "Credential request limit for the current key window.",
-      schema: { type: "integer" },
-    },
-    "X-RateLimit-Remaining": {
-      description: "Credential requests remaining in the current key window.",
+      description:
+        "Approximate credential request limit for the current key window. Follow Retry-After on 429.",
       schema: { type: "integer" },
     },
     "X-RateLimit-Reset": {
-      description: "Unix timestamp in seconds when the current key window can reset.",
+      description: "Unix timestamp in seconds when the current key window resets.",
       schema: { type: "integer" },
     },
     "X-Request-Id": {
