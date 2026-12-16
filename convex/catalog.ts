@@ -3265,17 +3265,20 @@ export const updateProduct = mutation({
   },
 });
 
-// Saves the recipe and steps edited from the Prepplan. They belong to the shared product.
+// Saves the recipe or steps edited from the Prepplan. They belong to the shared product.
+// Left-out arguments stay unchanged.
 export const updateProductPrep = mutation({
   args: {
     productId: v.id("products"),
-    ingredients: v.array(ingredientInputValidator),
+    ingredients: v.optional(v.array(ingredientInputValidator)),
     // Null means one default unit.
-    recipeYield: v.union(
-      v.object({ quantity: v.number(), unitId: v.id("units") }),
-      v.null(),
+    recipeYield: v.optional(
+      v.union(
+        v.object({ quantity: v.number(), unitId: v.id("units") }),
+        v.null(),
+      ),
     ),
-    prepSteps: v.array(prepStepInputValidator),
+    prepSteps: v.optional(v.array(prepStepInputValidator)),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -3285,55 +3288,58 @@ export const updateProductPrep = mutation({
     if (!product || product.organizationId !== organizationId) {
       throw new ConvexError("Produktet blev ikke fundet");
     }
-    const [units, existingIngredients] = await Promise.all([
-      ctx.db
-        .query("productUnits")
-        .withIndex("by_organizationId_and_productId", (q) =>
-          q.eq("organizationId", organizationId).eq("productId", product._id),
-        )
-        .take(MAX_CHILD_ROWS),
-      ctx.db
+    if (args.ingredients) {
+      const existingIngredients = await ctx.db
         .query("productIngredients")
         .withIndex("by_organizationId_and_productId", (q) =>
           q.eq("organizationId", organizationId).eq("productId", product._id),
         )
-        .take(MAX_CHILD_ROWS),
-    ]);
-    const recipeYield = await resolveRecipeYield(
-      ctx,
-      organizationId,
-      args.recipeYield && {
-        quantity: args.recipeYield.quantity,
-        unit: { kind: "existing", id: args.recipeYield.unitId },
-      },
-      units,
-    );
-    await validateIngredients(
-      ctx,
-      organizationId,
-      args.ingredients,
-      product._id,
-      new Set(existingIngredients.map((row) => row.ingredientProductId)),
-    );
-    await assertNoRecipeCycle(
-      ctx,
-      organizationId,
-      product._id,
-      args.ingredients,
-    );
-    await replaceProductIngredients(
-      ctx,
-      organizationId,
-      product._id,
-      args.ingredients,
-    );
-    if (
-      recipeYield?.quantity !== product.recipeYield?.quantity ||
-      recipeYield?.unitId !== product.recipeYield?.unitId
-    ) {
-      await invalidateSalesStockMappings(ctx, organizationId);
+        .take(MAX_CHILD_ROWS);
+      await validateIngredients(
+        ctx,
+        organizationId,
+        args.ingredients,
+        product._id,
+        new Set(existingIngredients.map((row) => row.ingredientProductId)),
+      );
+      await assertNoRecipeCycle(
+        ctx,
+        organizationId,
+        product._id,
+        args.ingredients,
+      );
+      await replaceProductIngredients(
+        ctx,
+        organizationId,
+        product._id,
+        args.ingredients,
+      );
     }
-    await replacePrepSteps(ctx, product, args.prepSteps);
+    let recipeYield = product.recipeYield;
+    if (args.recipeYield !== undefined) {
+      const units = await ctx.db
+        .query("productUnits")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", product._id),
+        )
+        .take(MAX_CHILD_ROWS);
+      recipeYield = await resolveRecipeYield(
+        ctx,
+        organizationId,
+        args.recipeYield && {
+          quantity: args.recipeYield.quantity,
+          unit: { kind: "existing", id: args.recipeYield.unitId },
+        },
+        units,
+      );
+      if (
+        recipeYield?.quantity !== product.recipeYield?.quantity ||
+        recipeYield?.unitId !== product.recipeYield?.unitId
+      ) {
+        await invalidateSalesStockMappings(ctx, organizationId);
+      }
+    }
+    if (args.prepSteps) await replacePrepSteps(ctx, product, args.prepSteps);
     await ctx.db.patch("products", product._id, {
       recipeYield,
       updatedAt: Math.max(Date.now(), product.updatedAt + 1),
@@ -3342,7 +3348,7 @@ export const updateProductPrep = mutation({
       action: "catalog.productUpdated",
       entityTable: "products",
       entityId: product._id,
-      summary: `Ingredienser og trin for ${product.name} blev ændret`,
+      summary: `Opskriften for ${product.name} blev ændret`,
     });
     return null;
   },

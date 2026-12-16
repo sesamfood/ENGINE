@@ -26,6 +26,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  EllipsisVerticalIcon,
   ListChecksIcon,
   MessageSquareIcon,
   PencilIcon,
@@ -39,7 +40,10 @@ import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { useKiosk, usePermission } from "@/components/app-shell";
 import { RowsSkeleton } from "@/components/page-skeletons";
-import { EditPrepDialog } from "@/components/prepplan/edit-prep-dialog";
+import {
+  EditPrepDialog,
+  type PrepSection,
+} from "@/components/prepplan/edit-prep-dialog";
 import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -87,6 +91,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -286,7 +291,10 @@ export function PrepPlan({ view }: { view: View }) {
   // Same rule as requireCatalogManager: the edit changes the shared product.
   const canEditProducts =
     usePermission("catalog.manage") && !kiosk?.kioskModeEnabled;
-  const [editing, setEditing] = useState<Item | null>(null);
+  const [editing, setEditing] = useState<{
+    item: Item;
+    section: PrepSection;
+  } | null>(null);
   // Same rule as the transfer page's order tab.
   const canTransfer = kiosk?.kioskModeEnabled
     ? Boolean(kiosk.settings?.enabledPages.includes("transfers.new"))
@@ -595,7 +603,11 @@ export function PrepPlan({ view }: { view: View }) {
             setStep(index);
             setMode("steps");
           }}
-          onEdit={canEditProducts ? setEditing : undefined}
+          onEdit={
+            canEditProducts
+              ? (item, section) => setEditing({ item, section })
+              : undefined
+          }
         />
       ) : (
         <StepItem
@@ -604,7 +616,9 @@ export function PrepPlan({ view }: { view: View }) {
           count={items.length}
           pending={pending.has(itemKey(items[currentStep]))}
           onEdit={
-            canEditProducts ? () => setEditing(items[currentStep]) : undefined
+            canEditProducts
+              ? (section) => setEditing({ item: items[currentStep], section })
+              : undefined
           }
           onToggle={async (checked) => {
             const saved = await toggle(items[currentStep], checked);
@@ -617,8 +631,9 @@ export function PrepPlan({ view }: { view: View }) {
 
       {editing ? (
         <EditPrepDialog
-          productId={editing.productId}
-          productName={editing.productName}
+          productId={editing.item.productId}
+          productName={editing.item.productName}
+          section={editing.section}
           onClose={() => setEditing(null)}
         />
       ) : null}
@@ -708,7 +723,9 @@ function TotalQuantity({ item, large }: { item: Item; large?: boolean }) {
       {label}
     </span>
   );
-  if (!item.units.length) return text;
+  if (!item.units.length) {
+    return <div className="flex min-h-11 items-center">{text}</div>;
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -716,7 +733,7 @@ function TotalQuantity({ item, large }: { item: Item; large?: boolean }) {
           <Button
             type="button"
             variant="ghost"
-            className="-mr-2.5 h-auto min-h-11"
+            className="-ml-3 h-auto min-h-11 sm:-mr-2.5 sm:ml-0"
             aria-label={`${label}. Vælg enhed for ${item.productName}`}
           />
         }
@@ -779,7 +796,7 @@ function BatchTime({ item }: { item: Item }) {
 
 function Quantity({ item, large }: { item: Item; large?: boolean }) {
   return (
-    <div className="flex flex-col items-end">
+    <div className="flex shrink-0 flex-col items-start sm:items-end">
       <TotalQuantity item={item} large={large} />
       {item.batch ? (
         <span className="text-sm text-muted-foreground tabular-nums">
@@ -800,6 +817,75 @@ function CheckedBy({ item }: { item: Item }) {
   );
 }
 
+// The edits change the shared product, so the menu needs catalog.manage.
+function EditMenu({
+  item,
+  onEdit,
+}: {
+  item: Item;
+  onEdit: (section: PrepSection) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Redigér ${item.productName}`}
+          />
+        }
+      >
+        <EllipsisVerticalIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuItem
+          className="min-h-11"
+          onClick={() => onEdit("ingredients")}
+        >
+          <PencilIcon />
+          Redigér ingredienser
+        </DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11" onClick={() => onEdit("steps")}>
+          <ListChecksIcon />
+          Redigér fremgangsmåde
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// Name, details, quantity and edit menu, shared by the overview and the single product.
+function ItemSummary({
+  item,
+  large,
+  onEdit,
+  children,
+}: {
+  item: Item;
+  large?: boolean;
+  onEdit?: (section: PrepSection) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-start gap-1">
+      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:gap-4">
+        <div className="flex min-w-0 flex-1 flex-col items-start">
+          {children}
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            <LeadTime hours={item.leadTimeHours} />
+            <BatchTime item={item} />
+            <Stores item={item} />
+          </div>
+        </div>
+        <Quantity item={item} large={large} />
+      </div>
+      {onEdit ? <EditMenu item={item} onEdit={onEdit} /> : null}
+    </div>
+  );
+}
+
 // The products in prep order. Dragging saves a standing order for the supplier location.
 function PrepList({
   plan,
@@ -814,7 +900,7 @@ function PrepList({
   pending: ReadonlySet<string>;
   onToggle: (item: Item, checked: boolean) => void;
   onOpen: (index: number) => void;
-  onEdit?: (item: Item) => void;
+  onEdit?: (item: Item, section: PrepSection) => void;
 }) {
   const setPrepOrder = useMutation(api.prepPlans.setPrepOrder);
   // Shown until the saved order arrives from the server.
@@ -911,7 +997,9 @@ function PrepList({
               pending={pending.has(itemKey(item))}
               onToggle={(checked) => onToggle(item, checked)}
               onOpen={() => onOpen(index)}
-              onEdit={onEdit ? () => onEdit(item) : undefined}
+              onEdit={
+                onEdit ? (section) => onEdit(item, section) : undefined
+              }
             />
           </SortableListRow>
         ))}
@@ -931,7 +1019,7 @@ function OverviewItem({
   pending: boolean;
   onToggle: (checked: boolean) => void;
   onOpen: () => void;
-  onEdit?: () => void;
+  onEdit?: (section: PrepSection) => void;
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-start gap-3 py-2 pr-2">
@@ -941,40 +1029,20 @@ function OverviewItem({
         disabled={pending}
         onCheckedChange={(checked) => onToggle(checked)}
         aria-label={`${item.productName} er færdig`}
-        className="mt-1 size-7 [&_svg]:size-5!"
+        className="mt-2 size-7 [&_svg]:size-5!"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <ItemSummary item={item} onEdit={onEdit}>
           <button
             type="button"
             onClick={onOpen}
-            className="min-h-9 rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
+            className="min-h-11 rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
           >
             <span className={item.checked ? "line-through" : undefined}>
               {item.productName}
             </span>
           </button>
-          <Quantity item={item} />
-        </div>
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div className="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-2">
-            <LeadTime hours={item.leadTimeHours} />
-            <BatchTime item={item} />
-            <Stores item={item} />
-          </div>
-          {onEdit ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-lg"
-              className="ml-auto size-11"
-              aria-label={`Redigér ${item.productName}`}
-              onClick={onEdit}
-            >
-              <PencilIcon />
-            </Button>
-          ) : null}
-        </div>
+        </ItemSummary>
         <CheckedBy item={item} />
       </div>
     </div>
@@ -994,39 +1062,22 @@ function StepItem({
   count: number;
   pending: boolean;
   onToggle: (checked: boolean) => Promise<void>;
-  onEdit?: () => void;
+  onEdit?: (section: PrepSection) => void;
 }) {
   return (
     <Card status={item.checked ? "complete" : undefined}>
       <CardHeader>
-        <div className="flex min-h-11 items-center justify-between gap-4">
-          <CardDescription>
-            Produkt {index + 1} af {count}
-          </CardDescription>
-          {onEdit ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11"
-              onClick={onEdit}
-            >
-              <PencilIcon data-icon="inline-start" />
-              Redigér
-            </Button>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-          <h2 className="text-2xl font-semibold">{item.productName}</h2>
-          <Quantity item={item} large />
-        </div>
+        <CardDescription>
+          Produkt {index + 1} af {count}
+        </CardDescription>
+        <ItemSummary item={item} large onEdit={onEdit}>
+          <h2 className="flex min-h-11 items-center text-2xl font-semibold">
+            {item.productName}
+          </h2>
+        </ItemSummary>
       </CardHeader>
       <CardContent>
         <div className="flex flex-col gap-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <LeadTime hours={item.leadTimeHours} />
-            <BatchTime item={item} />
-            <Stores item={item} />
-          </div>
           <section
             aria-labelledby="prep-ingredients"
             className="flex flex-col gap-2"
