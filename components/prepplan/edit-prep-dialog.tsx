@@ -307,7 +307,7 @@ function IngredientsForm({ product, saving, onSave, onClose }: FormProps) {
     <PrepForm saving={saving} onSubmit={submit} onClose={onClose}>
       <FieldGroup>
         <Field data-invalid={Boolean(errors.batch)}>
-          <div className="flex items-center gap-1">
+          <div className="flex h-5 items-center">
             <FieldLabel htmlFor="prep-batch">Batchstørrelse</FieldLabel>
             <HelpTooltip
               label="Batchstørrelse"

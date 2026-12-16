@@ -748,10 +748,10 @@ function BatchTime({ item }: { item: Item }) {
 
 function Quantity({ item, large }: { item: Item; large?: boolean }) {
   return (
-    <div className="flex shrink-0 flex-col items-start sm:items-end">
+    <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
       <span
         className={cn(
-          "flex min-h-11 items-center font-semibold tabular-nums",
+          "font-semibold tabular-nums",
           large ? "text-2xl" : "text-xl",
         )}
       >
@@ -933,15 +933,16 @@ function ItemSummary({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 items-start gap-1">
-      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:gap-4">
-        <div className="flex min-w-0 flex-1 flex-col items-start">
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
           {children}
           <div className="flex max-w-full flex-wrap items-center gap-2">
             <LeadTime hours={item.leadTimeHours} />
             <BatchTime item={item} />
             <Stores item={item} />
           </div>
+          {large ? null : <CheckedBy item={item} />}
         </div>
         <Quantity item={item} large={large} />
       </div>
@@ -1089,29 +1090,27 @@ function OverviewItem({
   onEdit?: (section: PrepSection) => void;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 items-start gap-3 py-2 pr-2">
+    <div className="flex min-w-0 flex-1 items-center gap-3 py-2 pr-2">
       <Checkbox
         id={`prep-${itemKey(item)}`}
         checked={Boolean(item.checked)}
         disabled={pending}
         onCheckedChange={(checked) => onToggle(checked)}
         aria-label={`${item.productName} er færdig`}
-        className="mt-2 size-7 [&_svg]:size-5!"
+        className="size-7 [&_svg]:size-5!"
       />
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <ItemSummary item={item} locationId={locationId} onEdit={onEdit}>
-          <button
-            type="button"
-            onClick={onOpen}
-            className="min-h-11 rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
-          >
-            <span className={item.checked ? "line-through" : undefined}>
-              {item.productName}
-            </span>
-          </button>
-        </ItemSummary>
-        <CheckedBy item={item} />
-      </div>
+      <ItemSummary item={item} locationId={locationId} onEdit={onEdit}>
+        <button
+          type="button"
+          onClick={onOpen}
+          // The pseudo-element makes the touch target taller than the text.
+          className="relative rounded-sm text-left text-lg font-semibold underline-offset-4 outline-none after:absolute after:inset-x-0 after:-inset-y-2 hover:underline focus-visible:ring-3 focus-visible:ring-ring"
+        >
+          <span className={item.checked ? "line-through" : undefined}>
+            {item.productName}
+          </span>
+        </button>
+      </ItemSummary>
     </div>
   );
 }
@@ -1145,9 +1144,7 @@ function StepItem({
           large
           onEdit={onEdit}
         >
-          <h2 className="flex min-h-11 items-center text-2xl font-semibold">
-            {item.productName}
-          </h2>
+          <h2 className="text-2xl font-semibold">{item.productName}</h2>
         </ItemSummary>
       </CardHeader>
       <CardContent>

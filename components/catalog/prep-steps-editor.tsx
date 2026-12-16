@@ -110,6 +110,7 @@ export function PrepStepsEditor({
           onReorder={onChange}
           rowLabel={(row) => `trin ${rows.indexOf(row) + 1}`}
           listLabel="Rækkefølge af trin"
+          handleInHeader
         >
           {(row) => (
             <PrepStepRow
@@ -225,7 +226,8 @@ function PrepStepRow({
 
   return (
     <FieldGroup>
-      <div className="flex items-center justify-between gap-2">
+      {/* Leaves room for the drag handle. */}
+      <div className="-mr-3 -mb-2 flex items-center justify-between gap-2 pl-8">
         <span className="font-medium">Trin {number}</span>
         <Button
           type="button"
@@ -250,91 +252,96 @@ function PrepStepRow({
         />
         <FieldError>{descriptionError}</FieldError>
       </Field>
-      <Field className="sm:w-56" data-invalid={Boolean(minutesError)}>
-        <div className="flex items-center gap-1">
-          <FieldLabel htmlFor={`${row.key}-minutes`}>Tid pr. batch</FieldLabel>
-          <HelpTooltip
-            label="Tid pr. batch"
-            content="Hvor lang tid trinnet tager for en hel batch. Skriv kun tid på de trin, hvor den er nyttig."
+      <div className="grid gap-5 @md/field-group:grid-cols-2">
+        <Field data-invalid={Boolean(minutesError)}>
+          {/* The help button is taller than the label and may overflow it. */}
+          <div className="flex h-5 items-center">
+            <FieldLabel htmlFor={`${row.key}-minutes`}>
+              Tid pr. batch
+            </FieldLabel>
+            <HelpTooltip
+              label="Tid pr. batch"
+              content="Hvor lang tid trinnet tager for en hel batch. Skriv kun tid på de trin, hvor den er nyttig."
+            />
+          </div>
+          <InputGroup className="h-11">
+            <InputGroupInput
+              id={`${row.key}-minutes`}
+              type="text"
+              inputMode="numeric"
+              value={row.minutes}
+              onChange={(event) => onChange({ minutes: event.target.value })}
+              aria-invalid={Boolean(minutesError)}
+            />
+            <InputGroupAddon align="inline-end">min</InputGroupAddon>
+          </InputGroup>
+          <FieldError>{minutesError}</FieldError>
+        </Field>
+        <Field>
+          <div className="flex h-5 items-center">
+            <FieldLabel htmlFor={`${row.key}-video`}>Video</FieldLabel>
+            <HelpTooltip
+              label="Video"
+              content="Videoen komprimeres til 720p, før den uploades. Kan browseren ikke komprimere den, må den højst fylde 200 MB."
+            />
+          </div>
+          <input
+            ref={inputRef}
+            id={`${row.key}-video`}
+            type="file"
+            accept="video/*"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void upload(file);
+            }}
           />
-        </div>
-        <InputGroup className="h-11">
-          <InputGroupInput
-            id={`${row.key}-minutes`}
-            type="text"
-            inputMode="numeric"
-            value={row.minutes}
-            onChange={(event) => onChange({ minutes: event.target.value })}
-            aria-invalid={Boolean(minutesError)}
-          />
-          <InputGroupAddon align="inline-end">min</InputGroupAddon>
-        </InputGroup>
-        <FieldError>{minutesError}</FieldError>
-      </Field>
-      <Field>
-        <div className="flex items-center gap-1">
-          <FieldLabel htmlFor={`${row.key}-video`}>Video</FieldLabel>
-          <HelpTooltip
-            label="Video"
-            content="Videoen komprimeres til 720p, før den uploades. Kan browseren ikke komprimere den, må den højst fylde 200 MB."
-          />
-        </div>
-        {videoUrl ? (
-          <video
-            src={videoUrl}
-            controls
-            playsInline
-            preload="metadata"
-            aria-label={`Video til trin ${number}`}
-            className="max-h-64 w-full rounded-lg bg-black"
-          />
-        ) : null}
-        <input
-          ref={inputRef}
-          id={`${row.key}-video`}
-          type="file"
-          accept="video/*"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void upload(file);
-          }}
-        />
-        {row.uploading ? (
-          <Progress value={Math.round(progress * 100)}>
-            <ProgressLabel>
-              {progress < 1 ? "Komprimerer video" : "Uploader video"}
-            </ProgressLabel>
-            <ProgressValue />
-          </Progress>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11"
-              onClick={() => inputRef.current?.click()}
-            >
-              <VideoIcon data-icon="inline-start" />
-              {videoUrl ? "Skift video" : "Tilføj video"}
-            </Button>
-            {videoUrl ? (
+          {row.uploading ? (
+            <Progress value={Math.round(progress * 100)}>
+              <ProgressLabel>
+                {progress < 1 ? "Komprimerer video" : "Uploader video"}
+              </ProgressLabel>
+              <ProgressValue />
+            </Progress>
+          ) : (
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant="outline"
                 className="min-h-11"
-                onClick={() =>
-                  onChange({ videoStorageId: null, videoUrl: null })
-                }
+                onClick={() => inputRef.current?.click()}
               >
-                <Trash2Icon data-icon="inline-start" />
-                Fjern video
+                <VideoIcon data-icon="inline-start" />
+                {videoUrl ? "Skift video" : "Tilføj video"}
               </Button>
-            ) : null}
-          </div>
-        )}
-      </Field>
+              {videoUrl ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() =>
+                    onChange({ videoStorageId: null, videoUrl: null })
+                  }
+                >
+                  <Trash2Icon data-icon="inline-start" />
+                  Fjern video
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </Field>
+      </div>
+      {videoUrl ? (
+        <video
+          src={videoUrl}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label={`Video til trin ${number}`}
+          className="max-h-64 w-full rounded-lg bg-black"
+        />
+      ) : null}
     </FieldGroup>
   );
 }
