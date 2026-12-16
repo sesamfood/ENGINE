@@ -147,7 +147,7 @@ export function SupermarketOrderForm({
 }) {
   const router = useRouter();
   const access = useAccess();
-  const canPlace = usePermission("ordering.place");
+  const canPlace = usePermission("ordering.place", "ordering.new");
   const countEnabled = !access?.disabledFeatures.includes("count");
 
   const generateReceiptUploadUrl = useMutation(

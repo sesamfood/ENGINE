@@ -271,9 +271,9 @@ function Planner({
   editOrderId: Id<"orders"> | null;
 }) {
   const access = useAccess();
-  const canPlan = usePermission("ordering.plan");
+  const canPlan = usePermission("ordering.plan", "ordering.new");
   const canExport = usePermission("ordering.export");
-  const canPlace = usePermission("ordering.place");
+  const canPlace = usePermission("ordering.place", "ordering.new");
   const router = useRouter();
   const { locations, isLocked, lockedId, lockedName } = useLocationAccess();
   const storedLocationId = useOrderingLocation(organizationId);

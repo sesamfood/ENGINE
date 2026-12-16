@@ -78,10 +78,25 @@ import {
 } from "./lib/forecastValidators";
 
 async function requireOrdering(ctx: QueryCtx | MutationCtx) {
+  return await requirePermission(ctx, "ordering.plan", "ordering.new");
+}
+
+// The kiosk page for new orders does not open the history, so the role permission still applies.
+async function requireOrderHistory(ctx: QueryCtx) {
   const auth = await requirePermission(ctx, "ordering.plan");
   await requireKioskDestination(ctx, auth, ["ordering.new", "ordering.history"]);
   return auth;
 }
+
+/** Lets supplier catalog actions, which have no database access, check the ordering page. */
+export const checkOrderingAccess = internalQuery({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    await requireOrdering(ctx);
+    return null;
+  },
+});
 
 // Checks a second permission alongside other read-only work, so both auth lookups
 // run at once. The permission error wins when both fail.
@@ -89,9 +104,10 @@ async function withPermission<T>(
   ctx: QueryCtx | MutationCtx,
   permission: Parameters<typeof requirePermission>[1],
   work: Promise<T>,
+  page?: Parameters<typeof requirePermission>[2],
 ) {
   const [auth, result] = await Promise.allSettled([
-    requirePermission(ctx, permission),
+    requirePermission(ctx, permission, page),
     work,
   ]);
   if (auth.status === "rejected") throw auth.reason;
@@ -808,7 +824,7 @@ export const listInternalOrders = query({
     truncated: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const auth = await requireOrdering(ctx);
+    const auth = await requireOrderHistory(ctx);
     const { organizationId } = auth;
     const filter = resolveLocationFilter(auth, args.locationId);
     const days = inclusiveDateRangeDays(args.fromDate, args.toDate);
@@ -1192,6 +1208,7 @@ export const prepareAbCateringOrder = internalQuery({
       ctx,
       "ordering.place",
       prepareOrder(ctx, args),
+      "ordering.new",
     );
     if (
       catalogProvider !== "abcatering" ||
@@ -1286,7 +1303,12 @@ export const placeOrder = mutation({
         catalogProvider,
         rows,
       },
-    ] = await withPermission(ctx, "ordering.place", prepareOrder(ctx, args));
+    ] = await withPermission(
+      ctx,
+      "ordering.place",
+      prepareOrder(ctx, args),
+      "ordering.new",
+    );
     if (fulfillingLocationId && args.planDate === undefined) {
       requireExtraOrderAllowed({ orderWindows, allowExtraOrders });
     }
@@ -1419,7 +1441,11 @@ export const listHistory = query({
   },
   returns: paginationResultValidator(historySummaryValidator),
   handler: async (ctx, args) => {
-    const { organizationId } = await requirePlanner(ctx, args.locationId);
+    const { organizationId } = await requirePlanner(
+      ctx,
+      args.locationId,
+      await requireOrderHistory(ctx),
+    );
     let range: { from: number; to: number } | undefined;
     if (args.range) {
       const { fromDate, toDate } = args.range;
@@ -1454,7 +1480,7 @@ export const listHistory = query({
 });
 
 async function readHistory(ctx: QueryCtx, orderId: Id<"orders">) {
-  const auth = await requireOrdering(ctx);
+  const auth = await requireOrderHistory(ctx);
   const order = await ctx.db.get("orders", orderId);
   if (!order || order.organizationId !== auth.organizationId) return null;
   requireLocationAccess(auth, order.locationId);
@@ -1562,6 +1588,7 @@ export const updateInternalOrder = mutation({
       ctx,
       "ordering.place",
       Promise.all([requireOrdering(ctx), ctx.db.get("orders", args.orderId)]),
+      "ordering.new",
     );
     if (
       !order ||
@@ -1730,8 +1757,7 @@ export const generateReceiptUploadUrl = mutation({
   args: {},
   returns: v.string(),
   handler: async (ctx) => {
-    const auth = await requirePermission(ctx, "ordering.place");
-    await requireKioskDestination(ctx, auth, ["ordering.new"]);
+    await requirePermission(ctx, "ordering.place", "ordering.new");
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -1760,6 +1786,7 @@ export const placeSupermarketOrder = mutation({
       ctx,
       "ordering.place",
       requirePlanner(ctx, args.locationId),
+      "ordering.new",
     );
     const { organizationId, location } = auth;
 

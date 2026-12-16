@@ -18,7 +18,6 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import {
-  requireKioskDestination,
   requireLocationAccess,
   requirePermission,
 } from "./lib/auth";
@@ -204,8 +203,11 @@ export const requestRefresh = mutation({
   args: { locationId: v.id("locations") },
   returns: v.null(),
   handler: async (ctx, { locationId }) => {
-    const auth = await requirePermission(ctx, "ordering.plan");
-    await requireKioskDestination(ctx, auth, "ordering.new");
+    const auth = await requirePermission(
+      ctx,
+      "ordering.plan",
+      "ordering.new",
+    );
     requireLocationAccess(auth, locationId);
     const location = await ctx.db.get("locations", locationId);
     if (!location || location.organizationId !== auth.organizationId)

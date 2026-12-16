@@ -1,7 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { SectionNav } from "@/components/section-nav";
 import { useAccess, useKioskPage, usePermission } from "@/components/app-shell";
@@ -49,14 +50,22 @@ const OrderingHistory = dynamic(
 function OrderingContent() {
   const pathname = usePathname();
   const access = useAccess();
+  const router = useRouter();
+  const showNew = usePermission("ordering.plan", "ordering.new");
   const canPlan = usePermission("ordering.plan");
-  const showNew = useKioskPage("ordering.new");
-  const showHistory = useKioskPage("ordering.history");
+  const historyEnabled = useKioskPage("ordering.history");
+  const showHistory = canPlan && historyEnabled;
   const activeTab = pathname === "/ordering/history" ? "history" : "new";
+  // A kiosk can order without access to the history, where the planner sends it afterwards.
+  const returnToNew = activeTab === "history" && !canPlan && showNew;
 
-  if (!access) return tabSkeletons[activeTab];
+  useEffect(() => {
+    if (returnToNew) router.replace("/ordering");
+  }, [returnToNew, router]);
 
-  if (!canPlan) {
+  if (!access || returnToNew) return tabSkeletons[activeTab];
+
+  if (activeTab === "new" ? !showNew : !canPlan) {
     return (
       <Alert variant="destructive">
         <AlertTitle>Ingen adgang</AlertTitle>
