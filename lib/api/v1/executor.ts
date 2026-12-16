@@ -31,7 +31,6 @@ export type VerifiedPrincipal = {
   expiresAt: number | null;
   rateLimitMax: number | null;
   rateLimitResetAt: number | null;
-  requestCount: number;
 };
 
 type VerifiedGatewayResult =
@@ -44,7 +43,6 @@ type VerifiedGatewayResult =
       expiresAt: number | null;
       rateLimitMax: number | null;
       rateLimitResetAt: number | null;
-      requestCount: number;
     };
 
 export type ApiExecutionContext = {
@@ -168,7 +166,6 @@ async function authenticate(request: Request, currentRequestId: string) {
       expiresAt: verified.expiresAt,
       rateLimitMax: verified.rateLimitMax,
       rateLimitResetAt: verified.rateLimitResetAt,
-      requestCount: verified.requestCount,
     },
   };
 }
@@ -383,10 +380,6 @@ function successHeaders(
   headers.set("X-Content-Type-Options", "nosniff");
   if (principal.rateLimitMax !== null) {
     headers.set("X-RateLimit-Limit", String(principal.rateLimitMax));
-    headers.set(
-      "X-RateLimit-Remaining",
-      String(Math.max(0, principal.rateLimitMax - principal.requestCount)),
-    );
   }
   if (principal.rateLimitResetAt !== null) {
     headers.set(
@@ -438,13 +431,6 @@ export async function executeApiOperation<T extends ApiOperation>(input: {
     problemCode: string | null = null,
     responseBytes: number | null = null,
   ) {
-    const rateLimitRemaining =
-      logPrincipal?.rateLimitMax === null || !logPrincipal
-        ? null
-        : Math.max(
-            0,
-            logPrincipal.rateLimitMax - logPrincipal.requestCount,
-          );
     const details = {
       requestId: currentRequestId,
       operationId: input.operation.id,
@@ -456,7 +442,6 @@ export async function executeApiOperation<T extends ApiOperation>(input: {
       problemCode,
       responseBytes,
       rateLimited: status === 429,
-      rateLimitRemaining,
     };
     logApiRequest(details);
   }

@@ -1,3 +1,4 @@
+import { defaultKeyHasher, type ApiKey } from "@better-auth/api-key";
 import { organizationRoleCatalog } from "./lib/roles";
 import { ConvexError, v } from "convex/values";
 import {
@@ -25,12 +26,14 @@ import {
   type OrganizationAuth,
 } from "./lib/auth";
 import { recordAudit } from "./lib/audit";
+import { rateLimiter } from "./lib/rateLimits";
 
 const API_KEY_CONFIG_ID = "rest-api-v1";
 const MAX_API_KEYS = 50;
 const MAX_NAME_LENGTH = 100;
 const MAX_EXPIRY_MS = 365 * 24 * 60 * 60 * 1_000;
 const MIN_EXPIRY_MS = 24 * 60 * 60 * 1_000;
+const LAST_USED_INTERVAL_MS = 5 * 60 * 1_000;
 const humanOnlyPermissions = new Set(["apiKeys.manage"]);
 
 const locationPolicyValidator = v.union(
@@ -118,11 +121,28 @@ type VerifiedKeyResult =
       requestCount: number;
     };
 
+type VerificationCredential = {
+  keyId: string;
+  configId: string;
+  organizationId: string;
+  name: string;
+  enabled: boolean;
+  expiresAt: number | null;
+  rateLimit: { max: number; windowMs: number } | null;
+  lastUsedAt: number | null;
+};
+
+type RateLimitStatus = {
+  ok: boolean;
+  retryAfterMs: number | null;
+  resetAt: number;
+};
+
 type RotationPolicy = PolicyInput & { name: string };
 
 type ListedPolicy = Omit<
   ApiKeyMetadata,
-  "id" | "status" | "lastUsedAt"
+  "id" | "status"
 > & {
   apiKeyId: string;
   status: "active" | "revoked";
@@ -296,6 +316,101 @@ function requireGatewayIdentity(identity: Awaited<ReturnType<ActionCtx["auth"]["
   }
 }
 
+// Reads only. Better Auth's verifyApiKey writes the apikey row on every call, so
+// parallel requests with one key conflict and come back as an invalid key.
+export const getCredentialForVerification = internalQuery({
+  args: { keyHash: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      keyId: v.string(),
+      configId: v.string(),
+      organizationId: v.string(),
+      name: v.string(),
+      enabled: v.boolean(),
+      expiresAt: v.union(v.number(), v.null()),
+      rateLimit: v.union(
+        v.null(),
+        v.object({ max: v.number(), windowMs: v.number() }),
+      ),
+      lastUsedAt: v.union(v.number(), v.null()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const credential = await getDatabaseAdapter(ctx).findOne<ApiKey>({
+      model: "apikey",
+      where: [{ field: "key", value: args.keyHash }],
+    });
+    if (!credential) return null;
+    const usage = await ctx.db
+      .query("apiKeyUsage")
+      .withIndex("by_apiKeyId", (q) => q.eq("apiKeyId", credential.id))
+      .unique();
+    const { rateLimitEnabled, rateLimitMax, rateLimitTimeWindow } = credential;
+    return {
+      keyId: credential.id,
+      configId: credential.configId,
+      organizationId: credential.referenceId,
+      name: credential.name?.trim() || "API key",
+      enabled: credential.enabled !== false,
+      expiresAt: dateMilliseconds(credential.expiresAt),
+      rateLimit:
+        rateLimitEnabled !== false &&
+        rateLimitMax !== null &&
+        rateLimitTimeWindow !== null
+          ? { max: rateLimitMax, windowMs: rateLimitTimeWindow }
+          : null,
+      lastUsedAt: usage?.lastUsedAt ?? null,
+    };
+  },
+});
+
+export const consumeRateLimit = internalMutation({
+  args: { apiKeyId: v.string(), max: v.number(), windowMs: v.number() },
+  returns: v.object({
+    ok: v.boolean(),
+    retryAfterMs: v.union(v.number(), v.null()),
+    resetAt: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const status = await rateLimiter.limit(ctx, "restApiKey", {
+      key: args.apiKeyId,
+      config: {
+        kind: "fixed window",
+        rate: args.max,
+        period: args.windowMs,
+        // Gives every shard the same window, so resetAt holds for the whole key.
+        start: 0,
+        // Parallel requests write different rows. Small limits stay exact.
+        shards: Math.min(10, Math.max(1, Math.floor(args.max / 10))),
+      },
+    });
+    return {
+      ok: status.ok,
+      retryAfterMs: status.retryAfter ?? null,
+      resetAt: (Math.floor(Date.now() / args.windowMs) + 1) * args.windowMs,
+    };
+  },
+});
+
+export const recordUsage = internalMutation({
+  args: { apiKeyId: v.string(), organizationId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const usage = await ctx.db
+      .query("apiKeyUsage")
+      .withIndex("by_apiKeyId", (q) => q.eq("apiKeyId", args.apiKeyId))
+      .unique();
+    if (!usage) {
+      await ctx.db.insert("apiKeyUsage", { ...args, lastUsedAt: now });
+    } else if (usage.lastUsedAt <= now - LAST_USED_INTERVAL_MS) {
+      await ctx.db.patch("apiKeyUsage", usage._id, { lastUsedAt: now });
+    }
+    return null;
+  },
+});
+
 export const verifyForRestGateway = action({
   args: { key: v.string() },
   returns: v.union(
@@ -312,6 +427,7 @@ export const verifyForRestGateway = action({
       expiresAt: v.union(v.number(), v.null()),
       rateLimitMax: v.union(v.number(), v.null()),
       rateLimitResetAt: v.union(v.number(), v.null()),
+      // Always 0. Kept while Next.js deployments that read it are still live.
       requestCount: v.number(),
     }),
   ),
@@ -324,60 +440,62 @@ export const verifyForRestGateway = action({
         retryAfterMs: null,
       };
     }
-    try {
-      const result = await createAuth(ctx).api.verifyApiKey({
-        body: { configId: API_KEY_CONFIG_ID, key: args.key },
-      });
-      if (!result.valid || !result.key) {
-        const errorCode = result.error?.code;
-        const rateLimited =
-          errorCode === "RATE_LIMITED" ||
-          errorCode === "RATE_LIMIT_EXCEEDED" ||
-          errorCode === "USAGE_EXCEEDED";
-        const details =
-          result.error && "details" in result.error
-            ? result.error.details
-            : null;
-        const retryAfterMs =
-          details &&
-          typeof details === "object" &&
-          "tryAgainIn" in details &&
-          typeof details.tryAgainIn === "number" &&
-          Number.isFinite(details.tryAgainIn) &&
-          details.tryAgainIn > 0
-            ? details.tryAgainIn
-            : null;
-        return {
-          valid: false as const,
-          rateLimited,
-          retryAfterMs,
-        };
-      }
-      const lastRequest = dateMilliseconds(result.key.lastRequest);
-      const rateLimitTimeWindow = result.key.rateLimitTimeWindow;
-      return {
-        valid: true as const,
-        keyId: result.key.id,
-        organizationId: result.key.referenceId,
-        name: result.key.name?.trim() || "API key",
-        expiresAt: dateMilliseconds(result.key.expiresAt),
-        rateLimitMax: result.key.rateLimitMax ?? null,
-        rateLimitResetAt:
-          lastRequest !== null &&
-          typeof rateLimitTimeWindow === "number" &&
-          Number.isFinite(rateLimitTimeWindow) &&
-          rateLimitTimeWindow > 0
-            ? lastRequest + rateLimitTimeWindow
-            : null,
-        requestCount: result.key.requestCount,
-      };
-    } catch {
+    // Anything thrown below reaches the gateway as a retryable 503, not a 401.
+    const credential: VerificationCredential | null = await ctx.runQuery(
+      internal.apiKeys.getCredentialForVerification,
+      { keyHash: await defaultKeyHasher(args.key) },
+    );
+    const now = Date.now();
+    if (
+      !credential ||
+      credential.configId !== API_KEY_CONFIG_ID ||
+      !credential.enabled ||
+      (credential.expiresAt !== null && credential.expiresAt < now)
+    ) {
       return {
         valid: false as const,
         rateLimited: false,
         retryAfterMs: null,
       };
     }
+    const { keyId, organizationId, rateLimit } = credential;
+    const limit: RateLimitStatus | null = rateLimit
+      ? await ctx.runMutation(internal.apiKeys.consumeRateLimit, {
+          apiKeyId: keyId,
+          ...rateLimit,
+        })
+      : null;
+    if (limit && !limit.ok) {
+      return {
+        valid: false as const,
+        rateLimited: true,
+        retryAfterMs: limit.retryAfterMs,
+      };
+    }
+    if (
+      credential.lastUsedAt === null ||
+      credential.lastUsedAt <= now - LAST_USED_INTERVAL_MS
+    ) {
+      // Scheduled, so a conflict or failure there cannot affect this request.
+      try {
+        await ctx.scheduler.runAfter(0, internal.apiKeys.recordUsage, {
+          apiKeyId: keyId,
+          organizationId,
+        });
+      } catch (error) {
+        console.error("Failed to schedule API key usage update", error);
+      }
+    }
+    return {
+      valid: true as const,
+      keyId,
+      organizationId,
+      name: credential.name,
+      expiresAt: credential.expiresAt,
+      rateLimitMax: rateLimit?.max ?? null,
+      rateLimitResetAt: limit?.resetAt ?? null,
+      requestCount: 0,
+    };
   },
 });
 
@@ -824,6 +942,7 @@ export const listPoliciesForAdmin = internalQuery({
       createdAt: v.number(),
       updatedAt: v.number(),
       expiresAt: v.number(),
+      lastUsedAt: v.union(v.number(), v.null()),
       revokedAt: v.union(v.number(), v.null()),
       revision: v.number(),
     }),
@@ -856,9 +975,11 @@ export const listPoliciesForAdmin = internalQuery({
     for (const policy of activePolicies) {
       policiesById.set(policy.apiKeyId, policy);
     }
-    return [...policiesById.values()]
-      .sort((left, right) => right.createdAt - left.createdAt)
-      .map((policy) => ({
+    const sorted = [...policiesById.values()].sort(
+      (left, right) => right.createdAt - left.createdAt,
+    );
+    return await Promise.all(
+      sorted.map(async (policy) => ({
         apiKeyId: policy.apiKeyId,
         name: policy.name,
         prefix: policy.prefix,
@@ -871,9 +992,17 @@ export const listPoliciesForAdmin = internalQuery({
         createdAt: policy.createdAt,
         updatedAt: policy.updatedAt,
         expiresAt: policy.expiresAt,
+        lastUsedAt:
+          (
+            await ctx.db
+              .query("apiKeyUsage")
+              .withIndex("by_apiKeyId", (q) => q.eq("apiKeyId", policy.apiKeyId))
+              .unique()
+          )?.lastUsedAt ?? null,
         revokedAt: policy.revokedAt ?? null,
         revision: policy.revision,
-      }));
+      })),
+    );
   },
 });
 
@@ -946,7 +1075,9 @@ export const list = action({
         createdAt: policy.createdAt,
         updatedAt: policy.updatedAt,
         expiresAt: policy.expiresAt,
-        lastUsedAt: dateMilliseconds(credential?.lastRequest),
+        // Better Auth's lastRequest covers use before apiKeyUsage existed.
+        lastUsedAt:
+          policy.lastUsedAt ?? dateMilliseconds(credential?.lastRequest),
         revokedAt: policy.revokedAt ?? null,
         revision: policy.revision,
       };

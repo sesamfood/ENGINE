@@ -83,7 +83,6 @@ async function routingProblem(input: {
     problemCode: input.problem.options.code,
     responseBytes,
     rateLimited: false,
-    rateLimitRemaining: null,
   });
   return response;
 }

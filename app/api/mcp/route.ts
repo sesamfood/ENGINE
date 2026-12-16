@@ -31,10 +31,6 @@ function responseHeaders(
   });
   if (principal?.rateLimitMax !== null && principal?.rateLimitMax !== undefined) {
     headers.set("X-RateLimit-Limit", String(principal.rateLimitMax));
-    headers.set(
-      "X-RateLimit-Remaining",
-      String(Math.max(0, principal.rateLimitMax - principal.requestCount)),
-    );
   }
   if (
     principal?.rateLimitResetAt !== null &&

@@ -321,6 +321,15 @@ export default defineSchema({
     ])
     .index("by_organizationId_and_role", ["organizationId", "role"]),
 
+  // Kept off apiKeyPolicies, which every API request reads.
+  apiKeyUsage: defineTable({
+    apiKeyId: v.string(),
+    organizationId: v.string(),
+    lastUsedAt: v.number(),
+  })
+    .index("by_apiKeyId", ["apiKeyId"])
+    .index("by_organizationId", ["organizationId"]),
+
   apiRequestIdempotency: defineTable({
     organizationId: v.string(),
     apiKeyId: v.string(),
