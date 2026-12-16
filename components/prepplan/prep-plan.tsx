@@ -790,10 +790,16 @@ function ItemMenu({
   const canEditOrderUnits =
     usePermission("organization.settings") && !kiosk?.kioskModeEnabled;
   const orderUnits = canEditOrderUnits ? item.orderUnits : [];
-  const hasUnits = item.units.length > 0 || orderUnits.length > 0;
+  const displayUnits = onEdit ? item.units : [];
+  const hasUnits = displayUnits.length > 0 || orderUnits.length > 0;
   if (!onEdit && !hasUnits) return null;
   const units = (
-    <UnitItems item={item} orderUnits={orderUnits} locationId={locationId} />
+    <UnitItems
+      item={item}
+      displayUnits={displayUnits}
+      orderUnits={orderUnits}
+      locationId={locationId}
+    />
   );
   return (
     <DropdownMenu>
@@ -849,10 +855,12 @@ function ItemMenu({
 // The unit the amount is shown in, and the units locations can order in.
 function UnitItems({
   item,
+  displayUnits,
   orderUnits,
   locationId,
 }: {
   item: Item;
+  displayUnits: Item["units"];
   orderUnits: Item["orderUnits"];
   locationId: Id<"locations">;
 }) {
@@ -862,11 +870,11 @@ function UnitItems({
     toast.error(getUserErrorMessage(error, "Enheden kunne ikke gemmes"));
   return (
     <>
-      {item.units.length ? (
+      {displayUnits.length ? (
         <DropdownMenuRadioGroup
           value={item.displayUnitId ?? "auto"}
           onValueChange={(value) => {
-            const unit = item.units.find((row) => row.unitId === value);
+            const unit = displayUnits.find((row) => row.unitId === value);
             setDisplayUnit({
               productId: item.productId,
               unitId: unit?.unitId ?? null,
@@ -877,7 +885,7 @@ function UnitItems({
           <DropdownMenuRadioItem value="auto" className="min-h-11">
             Automatisk
           </DropdownMenuRadioItem>
-          {item.units.map((unit) => (
+          {displayUnits.map((unit) => (
             <DropdownMenuRadioItem
               key={unit.unitId}
               value={unit.unitId}
@@ -888,7 +896,7 @@ function UnitItems({
           ))}
         </DropdownMenuRadioGroup>
       ) : null}
-      {item.units.length && orderUnits.length ? (
+      {displayUnits.length && orderUnits.length ? (
         <DropdownMenuSeparator />
       ) : null}
       {orderUnits.length ? (

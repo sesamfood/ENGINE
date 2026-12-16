@@ -9,6 +9,7 @@ import {
   weekdayOnOrAfter,
 } from "../lib/prep-days";
 import {
+  requireCatalogManager,
   requireLocationAccess,
   requirePermission,
   requireTransferManager,
@@ -1202,11 +1203,7 @@ export const setDisplayUnit = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { organizationId } = await requirePermission(
-      ctx,
-      "prepplan.use",
-      PAGE,
-    );
+    const { organizationId } = await requireCatalogManager(ctx);
     const product = await ctx.db.get("products", args.productId);
     if (product?.organizationId !== organizationId) {
       throw new ConvexError("Produktet blev ikke fundet");
