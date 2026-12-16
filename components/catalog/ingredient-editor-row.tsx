@@ -378,6 +378,7 @@ export function SortableIngredientList<T extends { key: string }>({
   rowLabel,
   listLabel,
   disabled,
+  handleInHeader,
   children,
 }: {
   rows: T[];
@@ -385,6 +386,8 @@ export function SortableIngredientList<T extends { key: string }>({
   rowLabel: (row: T) => string;
   listLabel: string;
   disabled?: boolean;
+  // For tall rows: puts the handle in the top left corner, beside the row's heading.
+  handleInHeader?: boolean;
   children: (row: T) => ReactNode;
 }) {
   const sensors = useSensors(
@@ -431,6 +434,7 @@ export function SortableIngredientList<T extends { key: string }>({
               id={row.key}
               label={rowLabel(row)}
               disabled={disabled || rows.length < 2}
+              handleInHeader={handleInHeader}
             >
               {children(row)}
             </SortableIngredientItem>
@@ -445,11 +449,13 @@ function SortableIngredientItem({
   id,
   label,
   disabled,
+  handleInHeader,
   children,
 }: {
   id: string;
   label: string;
   disabled?: boolean;
+  handleInHeader?: boolean;
   children: ReactNode;
 }) {
   const {
@@ -471,7 +477,10 @@ function SortableIngredientItem({
         } as React.CSSProperties
       }
       className={cn(
-        "flex items-center gap-1 rounded-xl border bg-background py-3 pr-3 pl-1",
+        "rounded-xl border bg-background",
+        handleInHeader
+          ? "relative p-4 pt-1"
+          : "flex items-center gap-1 py-3 pr-3 pl-1",
         transform && "transform-(--drag-transform)",
         transition && "transition-drag!",
         isDragging && "relative z-1 opacity-60",
@@ -485,7 +494,10 @@ function SortableIngredientItem({
         {...listeners}
         aria-label={`Flyt ${label}`}
         aria-roledescription="række, der kan flyttes"
-        className="flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50"
+        className={cn(
+          "flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50",
+          handleInHeader && "absolute top-1 left-1",
+        )}
       >
         <GripVerticalIcon aria-hidden="true" />
       </button>

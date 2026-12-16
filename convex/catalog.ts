@@ -25,7 +25,7 @@ import {
   paginationOptsValidator,
   paginationResultValidator,
 } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -43,6 +43,13 @@ import {
 } from "./lib/categoryHierarchy";
 import { normalizeStock } from "./lib/stock";
 import { getStaffFoodCategoryIds } from "./lib/staffFoodCategories";
+import {
+  deletePrepSteps,
+  loadPrepSteps,
+  prepStepInputValidator,
+  prepStepValidator,
+  replacePrepSteps,
+} from "./lib/prepSteps";
 import { invalidateSalesStockMappings } from "./lib/salesStock";
 import { recordAudit } from "./lib/audit";
 import { claimStorageForOrganization, preserveStorageOwnership } from "./lib/storageOwnership";
@@ -139,7 +146,9 @@ const productDetailValidator = v.object({
   productType: v.union(productTypeValidator, v.null()),
   maxTemperatureCelsius: v.union(v.number(), v.null()),
   prepLeadTimeHours: v.union(v.number(), v.null()),
+  // Still read by clients from before prepSteps.
   prepMethod: v.union(v.string(), v.null()),
+  prepSteps: v.array(prepStepValidator),
   prepCutoffPercent: v.union(v.number(), v.null()),
   expiry: v.union(expiryValidator, v.null()),
   salesPrice: v.union(v.number(), v.null()),
@@ -338,6 +347,8 @@ type IngredientInput = {
   packaging?: boolean;
   salesChannel?: "all" | "online" | "store";
 };
+
+type PrepStepInput = Infer<typeof prepStepInputValidator>;
 
 type RecipeYieldInput = { quantity: number; unit: UnitReference } | null;
 
@@ -796,7 +807,7 @@ async function resolveRecipeYield(
   ctx: MutationCtx,
   organizationId: string,
   input: RecipeYieldInput,
-  units: Awaited<ReturnType<typeof resolveUnits>>,
+  units: Array<{ unitId: Id<"units"> }>,
 ) {
   if (!input) return undefined;
   requirePositiveNumber(input.quantity, "Opskriftens udbytte");
@@ -1426,6 +1437,7 @@ async function permanentlyDeleteProduct(
       productId: product._id,
     },
   );
+  await deletePrepSteps(ctx, product);
   await preserveStorageOwnership(ctx, product.organizationId, product.imageStorageId);
   await ctx.db.delete("products", product._id);
   await invalidateSalesStockMappings(ctx, product.organizationId);
@@ -1816,6 +1828,7 @@ export const getProduct = query({
       ingredientRows,
       addableIngredientRows,
       imageUrl,
+      prepSteps,
     ] = await Promise.all([
       getProductCategoryIds(ctx, product),
       ctx.db
@@ -1839,6 +1852,7 @@ export const getProduct = query({
       product.imageStorageId
         ? ctx.storage.getUrl(product.imageStorageId)
         : Promise.resolve(null),
+      loadPrepSteps(ctx, product),
     ]);
     const getUnit = cachedGet(ctx, "units");
     const getProductDoc = cachedGet(ctx, "products");
@@ -1921,6 +1935,7 @@ export const getProduct = query({
       maxTemperatureCelsius: product.maxTemperatureCelsius ?? null,
       prepLeadTimeHours: product.prepLeadTimeHours ?? null,
       prepMethod: product.prepMethod ?? null,
+      prepSteps,
       prepCutoffPercent: product.prepCutoffPercent ?? null,
       expiry: product.expiry ?? null,
       salesPrice: product.salesPrice ?? null,
@@ -2293,6 +2308,7 @@ export async function createProductWithAuth(
     maxTemperatureCelsius?: number | null;
     prepLeadTimeHours?: number | null;
     prepMethod?: string | null;
+    prepSteps?: PrepStepInput[];
     prepCutoffPercent?: number | null;
     expiry?: Expiry | null;
     salesPrice?: number | null;
@@ -2393,6 +2409,13 @@ export async function createProductWithAuth(
     { _id: productId, organizationId, categoryId },
     categoryIds,
   );
+  if (args.prepSteps) {
+    await replacePrepSteps(
+      ctx,
+      { _id: productId, organizationId },
+      args.prepSteps,
+    );
+  }
   await recordAudit(ctx, auth, {
     action: "catalog.productCreated",
     entityTable: "products",
@@ -2417,6 +2440,7 @@ export async function updateProductWithAuth(
     maxTemperatureCelsius?: number | null;
     prepLeadTimeHours?: number | null;
     prepMethod?: string | null;
+    prepSteps?: PrepStepInput[];
     prepCutoffPercent?: number | null;
     expiry?: Expiry | null;
     salesPrice?: number | null;
@@ -2633,6 +2657,7 @@ export async function updateProductWithAuth(
     { ...product, categoryId },
     categoryIds,
   );
+  if (args.prepSteps) await replacePrepSteps(ctx, product, args.prepSteps);
   await recordAudit(ctx, auth, {
     action: "catalog.productUpdated",
     entityTable: "products",
@@ -2725,7 +2750,9 @@ export const createProduct = mutation({
     addableIngredients: v.optional(v.array(addableIngredientInputValidator)),
     maxTemperatureCelsius: maxTemperatureInputValidator,
     prepLeadTimeHours: v.optional(v.union(v.number(), v.null())),
+    // Sent by clients from before prepSteps.
     prepMethod: v.optional(v.union(v.string(), v.null())),
+    prepSteps: v.optional(v.array(prepStepInputValidator)),
     prepCutoffPercent: v.optional(v.union(v.number(), v.null())),
     expiry: v.optional(v.union(expiryValidator, v.null())),
     salesPrice: v.optional(v.union(v.number(), v.null())),
@@ -3221,7 +3248,9 @@ export const updateProduct = mutation({
     addableIngredients: v.optional(v.array(addableIngredientInputValidator)),
     maxTemperatureCelsius: maxTemperatureInputValidator,
     prepLeadTimeHours: v.optional(v.union(v.number(), v.null())),
+    // Sent by clients from before prepSteps.
     prepMethod: v.optional(v.union(v.string(), v.null())),
+    prepSteps: v.optional(v.array(prepStepInputValidator)),
     prepCutoffPercent: v.optional(v.union(v.number(), v.null())),
     expiry: v.optional(v.union(expiryValidator, v.null())),
     salesPrice: v.optional(v.union(v.number(), v.null())),
@@ -3233,6 +3262,95 @@ export const updateProduct = mutation({
   handler: async (ctx, args) => {
     const auth = await requireCatalogManager(ctx);
     return await updateProductWithAuth(ctx, auth, args);
+  },
+});
+
+// Saves the recipe or steps edited from the Prepplan. They belong to the shared product.
+// Left-out arguments stay unchanged.
+export const updateProductPrep = mutation({
+  args: {
+    productId: v.id("products"),
+    ingredients: v.optional(v.array(ingredientInputValidator)),
+    // Null means one default unit.
+    recipeYield: v.optional(
+      v.union(
+        v.object({ quantity: v.number(), unitId: v.id("units") }),
+        v.null(),
+      ),
+    ),
+    prepSteps: v.optional(v.array(prepStepInputValidator)),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireCatalogManager(ctx);
+    const { organizationId } = auth;
+    const product = await ctx.db.get("products", args.productId);
+    if (!product || product.organizationId !== organizationId) {
+      throw new ConvexError("Produktet blev ikke fundet");
+    }
+    if (args.ingredients) {
+      const existingIngredients = await ctx.db
+        .query("productIngredients")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", product._id),
+        )
+        .take(MAX_CHILD_ROWS);
+      await validateIngredients(
+        ctx,
+        organizationId,
+        args.ingredients,
+        product._id,
+        new Set(existingIngredients.map((row) => row.ingredientProductId)),
+      );
+      await assertNoRecipeCycle(
+        ctx,
+        organizationId,
+        product._id,
+        args.ingredients,
+      );
+      await replaceProductIngredients(
+        ctx,
+        organizationId,
+        product._id,
+        args.ingredients,
+      );
+    }
+    let recipeYield = product.recipeYield;
+    if (args.recipeYield !== undefined) {
+      const units = await ctx.db
+        .query("productUnits")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", product._id),
+        )
+        .take(MAX_CHILD_ROWS);
+      recipeYield = await resolveRecipeYield(
+        ctx,
+        organizationId,
+        args.recipeYield && {
+          quantity: args.recipeYield.quantity,
+          unit: { kind: "existing", id: args.recipeYield.unitId },
+        },
+        units,
+      );
+      if (
+        recipeYield?.quantity !== product.recipeYield?.quantity ||
+        recipeYield?.unitId !== product.recipeYield?.unitId
+      ) {
+        await invalidateSalesStockMappings(ctx, organizationId);
+      }
+    }
+    if (args.prepSteps) await replacePrepSteps(ctx, product, args.prepSteps);
+    await ctx.db.patch("products", product._id, {
+      recipeYield,
+      updatedAt: Math.max(Date.now(), product.updatedAt + 1),
+    });
+    await recordAudit(ctx, auth, {
+      action: "catalog.productUpdated",
+      entityTable: "products",
+      entityId: product._id,
+      summary: `Opskriften for ${product.name} blev ændret`,
+    });
+    return null;
   },
 });
 

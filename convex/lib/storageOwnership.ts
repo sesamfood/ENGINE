@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { MAX_FOOD_SAFETY_VIDEO_BYTES } from "../../lib/food-safety-video";
 
 export async function getStorageReferences(
   ctx: QueryCtx | MutationCtx,
@@ -36,6 +37,10 @@ export async function getStorageReferences(
       .withIndex("by_imageStorageId", (q) => q.eq("imageStorageId", storageId))
       .take(1),
     ctx.db.query("foodSafetyTemplateVersions")
+      .withIndex("by_videoStorageId", (q) => q.eq("videoStorageId", storageId))
+      .take(1),
+    // The same video can be on more than one step.
+    ctx.db.query("productPrepSteps")
       .withIndex("by_videoStorageId", (q) => q.eq("videoStorageId", storageId))
       .take(1),
     ctx.db.query("feedbackSubmissions")
@@ -76,6 +81,22 @@ export async function claimStorageForOrganization(
   if (!owner) {
     await ctx.db.insert("storageOwners", { organizationId, storageId });
   }
+}
+
+// Checks an uploaded instruction video and claims it for the organization.
+export async function claimVideo(
+  ctx: MutationCtx,
+  organizationId: string,
+  storageId: Id<"_storage">,
+) {
+  const file = await ctx.db.system.get("_storage", storageId);
+  if (
+    !file?.contentType?.startsWith("video/") ||
+    file.size > MAX_FOOD_SAFETY_VIDEO_BYTES
+  ) {
+    throw new ConvexError("Brug en video på højst 200 MB");
+  }
+  await claimStorageForOrganization(ctx, organizationId, storageId);
 }
 
 // Files whose last reference was just removed; weekly cleanup rechecks them.

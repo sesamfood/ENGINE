@@ -283,7 +283,7 @@ const productWriteFields = {
   ingredients: z
     .array(ingredientInputSchema)
     .describe("Opskriftens ingredienser (productId fra products.list, unitId fra units.list)."),
-  recipeYield: recipeYieldSchema.describe("Opskriftens udbytte (mængde og enhed), eller null."),
+  recipeYield: recipeYieldSchema.describe("Batchstørrelsen: hvor meget ingredienserne giver (mængde og enhed), eller null for én standardenhed."),
   addableIngredients: z
     .array(addableIngredientSchema)
     .optional()
@@ -298,7 +298,28 @@ const productWriteFields = {
     .nullable()
     .optional()
     .describe("Forberedelsestid i timer til prepplan (eller null)."),
-  prepMethod: z.string().nullable().optional().describe("Tilberedningsmetode til prepplan (eller null)."),
+  prepMethod: z.string().nullable().optional().describe("Udfaset: brug prepSteps. Teksten vises kun som ét trin, når produktet ikke har trin."),
+  prepSteps: z
+    .array(
+      z
+        .object({
+          description: z.string().max(5000).describe("Hvad der skal gøres i trinnet. Må kun være tom, hvis trinnet har en video."),
+          minutes: z
+            .number()
+            .int()
+            .min(1)
+            .max(1440)
+            .nullable()
+            .describe("Tid i hele minutter for en hel batch (recipeYield), ikke for den bestilte mængde, eller null."),
+          videoStorageId: idStr
+            .nullable()
+            .describe("Storage-ID for trinnets video fra products.get, eller null. Nye videoer uploades i Prepplan eller på produktsiden."),
+        })
+        .strict(),
+    )
+    .max(50)
+    .optional()
+    .describe("Produktets trin i Prepplan i rækkefølge. Erstatter alle trin. Udelad for at beholde dem. Send ikke videoUrl med fra products.get."),
   prepCutoffPercent: z
     .number()
     .nullable()
@@ -3941,7 +3962,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     group: "prepPlan",
     title: "Hent Prepplan og levering",
     description:
-      "Henter Prepplan for en leverandørlokation og dag: bestillinger, produkter med mængde pr. lokation, afkrydsninger og pakninger med temperatur. date rykkes frem til den første prepdag (view 'prep') eller leveringsdag (view 'delivery') på eller efter datoen. Svaret viser den valgte dag i plan.date og leveringsdagen i plan.deliveryDate. Kontrollér plan.locationId: Er den ønskede lokation ikke tilgængelig som leverandør, vises den første tilgængelige i stedet.",
+      "Henter Prepplan for en leverandørlokation og dag: bestillinger, produkter i preprækkefølge med mængde pr. lokation, antal batches, ingredienser, trin, afkrydsninger og pakninger med temperatur. date rykkes frem til den første prepdag (view 'prep') eller leveringsdag (view 'delivery') på eller efter datoen. Svaret viser den valgte dag i plan.date og leveringsdagen i plan.deliveryDate. Kontrollér plan.locationId: Er den ønskede lokation ikke tilgængelig som leverandør, vises den første tilgængelige i stedet.",
     convexKind: "query",
     effect: "read",
     ref: api.prepPlans.get,

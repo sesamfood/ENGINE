@@ -2,17 +2,20 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { dateKey, parseDateKey } from "../lib/date";
+import { orderUnitRule } from "../lib/internal-order-units";
 import {
   planWeekdays,
   stepWeekday,
   weekdayOnOrAfter,
 } from "../lib/prep-days";
 import {
+  requireCatalogManager,
   requireLocationAccess,
   requirePermission,
   requireTransferManager,
   type OrganizationAuth,
 } from "./lib/auth";
+import { loadPrepSteps, prepStepValidator } from "./lib/prepSteps";
 import { normalizeStock } from "./lib/stock";
 import { resolveTimeZone } from "./lib/timeZone";
 import {
@@ -30,6 +33,7 @@ const MAX_RECIPE_ROWS = 200;
 const MAX_PRODUCT_UNITS = 50;
 const MAX_RECIPE_DEPTH = 20;
 const MAX_CHECKS = 2000;
+const MAX_PREP_ORDER = 500;
 const MIN_TEMPERATURE = -100;
 const MAX_TEMPERATURE = 100;
 
@@ -65,6 +69,11 @@ const itemValidator = v.object({
   ),
   // Null shows the largest unit the total fills.
   displayUnitId: v.union(v.id("units"), v.null()),
+  // Units locations can be allowed to order the Produkt in from this supplier;
+  // empty when it has one unit or isn't offered.
+  orderUnits: v.array(
+    v.object({ unitId: v.id("units"), name: v.string(), enabled: v.boolean() }),
+  ),
   total: v.number(),
   stores: v.array(
     v.object({
@@ -84,7 +93,17 @@ const itemValidator = v.object({
   leadTimeHours: v.union(v.number(), v.null()),
   // Set for temperature tracked Produkter, which need a temperature to be packed.
   maxTemperatureCelsius: v.union(v.number(), v.null()),
-  method: v.union(v.string(), v.null()),
+  // How many batches the total takes. Null without a saved batch size (recipe
+  // yield), or when the total can't be converted to it.
+  batch: v.union(
+    v.object({
+      count: v.number(),
+      quantity: v.number(),
+      unit: v.object({ name: v.string(), pluralName: v.optional(v.string()) }),
+    }),
+    v.null(),
+  ),
+  steps: v.array(prepStepValidator.omit("videoStorageId")),
   // Null when the recipe can't be scaled to the ordered unit.
   ingredients: v.union(v.array(ingredientValidator), v.null()),
   checked: v.union(
@@ -136,6 +155,8 @@ export const get = query({
             }),
           ),
           items: v.array(itemValidator),
+          // Whether the items follow a saved order instead of the automatic one.
+          customOrder: v.boolean(),
           unavailableLineCount: v.number(),
         }),
       ),
@@ -164,6 +185,7 @@ export const get = query({
             return location?.organizationId === organizationId
               ? {
                   location,
+                  row,
                   supplier: {
                     locationId: row.locationId,
                     locationName: location.name,
@@ -189,7 +211,8 @@ export const get = query({
         (entry) => entry.supplier.locationId === args.locationId,
       ) ?? supplierEntries[0];
     if (!selectedEntry) return { suppliers, plan: null };
-    const { supplier, location: supplierLocation } = selectedEntry;
+    const { supplier, location: supplierLocation, row: supplierRow } =
+      selectedEntry;
 
     const timeZone = await resolveTimeZone(
       ctx,
@@ -212,7 +235,13 @@ export const get = query({
     const deliveryDate = weekdayOnOrAfter(date, supplier.deliveryWeekdays);
     const [{ orders, items, unavailableLineCount }, checks, packings] =
       await Promise.all([
-        loadPlan(ctx, organizationId, supplier.locationId, deliveryDate),
+        loadPlan(
+          ctx,
+          organizationId,
+          supplier.locationId,
+          deliveryDate,
+          supplierRow,
+        ),
         ctx.db
           .query("prepPlanChecks")
           .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
@@ -301,6 +330,7 @@ export const get = query({
               : null,
           };
         }),
+        customOrder: Boolean(supplierRow.prepProductOrder?.length),
         unavailableLineCount,
       },
     };
@@ -550,15 +580,20 @@ async function loadPlan(
   organizationId: string,
   locationId: Id<"locations">,
   date: string,
+  supplier: Doc<"internalSuppliers">,
 ) {
   const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
-  return { orders, ...(await buildItems(ctx, organizationId, orders)) };
+  return {
+    orders,
+    ...(await buildItems(ctx, organizationId, orders, supplier)),
+  };
 }
 
 async function buildItems(
   ctx: QueryCtx,
   organizationId: string,
   orders: Doc<"orders">[],
+  supplier: Doc<"internalSuppliers">,
 ) {
   const products = new Map<Id<"products">, Doc<"products"> | null>();
   const getProduct = async (id: Id<"products">) => {
@@ -663,10 +698,8 @@ async function buildItems(
     (await getUnit(id))?.name ?? fallback;
 
   const productUnitsByProduct = new Map<Id<"products">, Doc<"productUnits">[]>();
-  // Units the total can be shown in, only for totals summed in the default unit.
-  const displayUnits = async (item: Item) => {
-    const { product } = item;
-    if (item.unitId !== product.defaultUnitId) return [];
+  // The Produkt's units, default first.
+  const listUnits = async (product: Doc<"products">) => {
     let rows = productUnitsByProduct.get(product._id);
     if (!rows) {
       rows = await ctx.db
@@ -691,8 +724,10 @@ async function buildItems(
         factorToDefault: row.factorToDefault,
       });
     }
-    return units.length > 1 ? units : [];
+    return units;
   };
+  const offered = new Set(supplier.productIds);
+  const unitEnabled = orderUnitRule(supplier);
 
   type Item = {
     product: Doc<"products">;
@@ -830,18 +865,16 @@ async function buildItems(
     components.set(item.product._id, seen);
   }
 
-  const ordered = prepOrder([...items.values()], (item, other) =>
-    Boolean(components.get(other.product._id)?.has(item.product._id)),
+  const usedBy = (item: Item, other: Item) =>
+    Boolean(components.get(other.product._id)?.has(item.product._id));
+  const ordered = applyPrepOrder(
+    prepOrder([...items.values()], usedBy),
+    supplier.prepProductOrder ?? [],
+    usedBy,
   );
 
-  // 5. Prefetch displayUnits, recipe ingredient products, and recipe units in parallel.
-  const displayUnitProductIds = [
-    ...new Set(
-      ordered
-        .filter((item) => item.unitId === item.product.defaultUnitId)
-        .map((item) => item.product._id),
-    ),
-  ];
+  // 5. Prefetch product units, recipe ingredient products, and recipe units in parallel.
+  const itemProductIds = [...new Set(ordered.map((item) => item.product._id))];
   const recipeIngredientProductIds = new Set<Id<"products">>();
   const recipeUnitIds = new Set<Id<"units">>();
   for (const rows of recipes.values()) {
@@ -852,7 +885,7 @@ async function buildItems(
   }
   await Promise.all([
     Promise.all(
-      displayUnitProductIds.map(async (productId) => {
+      itemProductIds.map(async (productId) => {
         const rows = await ctx.db
           .query("productUnits")
           .withIndex("by_organizationId_and_productId", (q) =>
@@ -869,7 +902,7 @@ async function buildItems(
     prefetchUnits(recipeUnitIds),
   ]);
 
-  // 6. Prefetch displayUnit unit docs and recipe yield / ingredient conversion factors.
+  // 6. Prefetch product unit docs and recipe yield / ingredient conversion factors.
   const extraUnitIds = new Set<Id<"units">>();
   for (const rows of productUnitsByProduct.values()) {
     for (const row of rows) {
@@ -910,10 +943,14 @@ async function buildItems(
   const result = await Promise.all(
     ordered.map(async (item) => {
       const { product } = item;
-      const [units, ingredients] = await Promise.all([
-        displayUnits(item),
+      const [productUnits, ingredients, steps] = await Promise.all([
+        listUnits(product),
         scaledIngredients(item),
+        loadPrepSteps(ctx, product),
       ]);
+      const choosable = productUnits.length > 1 ? productUnits : [];
+      // The total can only be converted when it is summed in the default unit.
+      const units = item.unitId === product.defaultUnitId ? choosable : [];
       return {
         productId: product._id,
         productName: product.name,
@@ -923,6 +960,13 @@ async function buildItems(
         displayUnitId:
           units.find((unit) => unit.unitId === product.prepDisplayUnitId)
             ?.unitId ?? null,
+        orderUnits: offered.has(product._id)
+          ? choosable.map(({ unitId, name }) => ({
+              unitId,
+              name,
+              enabled: unitEnabled(product._id, unitId),
+            }))
+          : [],
         total: normalizeStock(item.total),
         stores: [...item.stores]
           .map(([locationId, store]) => ({
@@ -933,12 +977,32 @@ async function buildItems(
           .sort((a, b) => a.locationName.localeCompare(b.locationName, "da")),
         leadTimeHours: product.prepLeadTimeHours ?? null,
         maxTemperatureCelsius: product.maxTemperatureCelsius ?? null,
-        method: product.prepMethod ?? null,
+        batch: await batches(item),
+        steps: steps.map(({ description, minutes, videoUrl }) => ({
+          description,
+          minutes,
+          videoUrl,
+        })),
         ingredients,
       };
     }),
   );
   return { items: result, unavailableLineCount };
+
+  async function batches({ product, unitId, total }: Item) {
+    const { recipeYield } = product;
+    if (!recipeYield || unitId !== product.defaultUnitId) return null;
+    const [unit, factor] = await Promise.all([
+      getUnit(recipeYield.unitId),
+      factorToDefault(product, recipeYield.unitId),
+    ]);
+    if (!unit || factor === null) return null;
+    return {
+      count: normalizeStock(total / (recipeYield.quantity * factor)),
+      quantity: recipeYield.quantity,
+      unit: { name: unit.name, pluralName: unit.pluralName },
+    };
+  }
 
   async function scaledIngredients(item: Item) {
     const { product } = item;
@@ -1021,6 +1085,28 @@ function prepOrder<T extends { product: Doc<"products"> }>(
     result.push(next);
     remaining.splice(remaining.indexOf(next), 1);
   }
+  return result;
+}
+
+// The standing order first. A product it doesn't know keeps its automatic place,
+// but still comes after its components and before the products that use it.
+function applyPrepOrder<T extends { product: Doc<"products"> }>(
+  automatic: T[],
+  order: Id<"products">[],
+  usedBy: (item: T, other: T) => boolean,
+) {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const result = automatic
+    .filter((item) => rank.has(item.product._id))
+    .sort((a, b) => rank.get(a.product._id)! - rank.get(b.product._id)!);
+  automatic.forEach((item, index) => {
+    if (rank.has(item.product._id)) return;
+    const previous = index ? result.indexOf(automatic[index - 1]) + 1 : 0;
+    const first = result.findLastIndex((other) => usedBy(other, item)) + 1;
+    const user = result.findIndex((other) => usedBy(item, other));
+    const last = user < 0 ? result.length : user;
+    result.splice(Math.max(first, Math.min(previous, last)), 0, item);
+  });
   return result;
 }
 
@@ -1117,11 +1203,7 @@ export const setDisplayUnit = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { organizationId } = await requirePermission(
-      ctx,
-      "prepplan.use",
-      PAGE,
-    );
+    const { organizationId } = await requireCatalogManager(ctx);
     const product = await ctx.db.get("products", args.productId);
     if (product?.organizationId !== organizationId) {
       throw new ConvexError("Produktet blev ikke fundet");
@@ -1141,6 +1223,60 @@ export const setDisplayUnit = mutation({
     }
     await ctx.db.patch("products", product._id, {
       prepDisplayUnitId: args.unitId ?? undefined,
+    });
+    return null;
+  },
+});
+
+// Saves the standing order the supplier's products are prepped in. An empty list
+// returns to the automatic order.
+export const setPrepOrder = mutation({
+  args: {
+    locationId: v.id("locations"),
+    // The products on the open day. Saved products that aren't on it keep their place.
+    productIds: v.array(v.id("products")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requirePermission(ctx, "prepplan.use", PAGE);
+    requireLocationAccess(auth, args.locationId);
+    const { organizationId } = auth;
+    const supplier = await getInternalSupplier(
+      ctx,
+      organizationId,
+      args.locationId,
+    );
+    if (!supplier || supplier.active === false) {
+      throw new ConvexError("Prepplanen er ikke længere tilgængelig");
+    }
+    const ids = [...new Set(args.productIds)];
+    if (!ids.length) {
+      await ctx.db.patch("internalSuppliers", supplier._id, {
+        prepProductOrder: undefined,
+      });
+      return null;
+    }
+    const all = new Set([...(supplier.prepProductOrder ?? []), ...ids]);
+    if (all.size > MAX_PREP_ORDER) {
+      throw new ConvexError("Der er for mange produkter i rækkefølgen");
+    }
+    const products = await Promise.all(
+      [...all].map((id) => ctx.db.get("products", id)),
+    );
+    const existing = new Set(
+      products.flatMap((product) =>
+        product?.organizationId === organizationId ? [product._id] : [],
+      ),
+    );
+    if (ids.some((id) => !existing.has(id))) {
+      throw new ConvexError("Produktet blev ikke fundet");
+    }
+    const visible = new Set(ids);
+    let index = 0;
+    await ctx.db.patch("internalSuppliers", supplier._id, {
+      prepProductOrder: [...all]
+        .filter((id) => existing.has(id))
+        .map((id) => (visible.has(id) ? ids[index++] : id)),
     });
     return null;
   },

@@ -15,6 +15,7 @@ export function SortableListRow({
   id,
   label,
   disabled = false,
+  complete = false,
   position,
   description,
   children,
@@ -26,6 +27,7 @@ export function SortableListRow({
   id: string;
   label: string;
   disabled?: boolean;
+  complete?: boolean;
   position?: number;
   description?: string;
   children?: ReactNode;
@@ -55,6 +57,7 @@ export function SortableListRow({
       }
       className={cn(
         "flex min-h-14 items-center gap-2 rounded-lg border bg-background p-1 transition-card duration-150 has-[[data-drag-handle]:focus-visible]:border-ring has-[[data-drag-handle]:focus-visible]:ring-3 has-[[data-drag-handle]:focus-visible]:ring-ring/50",
+        complete && "border-success/30 bg-success/5",
         transform && "transform-(--drag-transform)",
         transition && "transition-drag!",
         isDragging && "z-1 opacity-30",
