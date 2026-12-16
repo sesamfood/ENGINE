@@ -40,6 +40,7 @@ import type { FoodSafetyPage } from "@/convex/lib/foodSafetySettings";
 const pages: { id: FoodSafetyPage; label: string }[] = [
   { id: "foodSafety.today", label: "Opgaver" },
   { id: "foodSafety.overview", label: "Oversigt" },
+  { id: "foodSafety.traceability", label: "Sporbarhed" },
   { id: "foodSafety.documentation", label: "Dokumentation" },
   { id: "foodSafety.allergens", label: "Allergener" },
   { id: "foodSafety.guidance", label: "Vejledning" },

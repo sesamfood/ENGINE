@@ -827,6 +827,13 @@ export async function requireGoodsReceiptRegistrar(ctx: AuthContext) {
   return auth;
 }
 
+// Kiosk accounts also need the permission itself, not only the page.
+export async function requireGoodsReceiptApprover(ctx: AuthContext) {
+  const auth = await requirePermission(ctx, "goodsReceipts.approve");
+  await requireKioskDestination(ctx, auth, "goodsReceipts.register");
+  return auth;
+}
+
 export async function requireInvoiceManager(
   ctx: AuthContext,
   page: KioskDestinationId | readonly KioskDestinationId[] = "invoices.new",

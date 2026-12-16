@@ -20,6 +20,7 @@ export const kioskDestinations = [
   { id: "waste.report", route: "/waste/report", label: "Waste-rapport", feature: "waste" },
   { id: "foodSafety.today", route: "/food-safety", label: "Dagens kontroller", feature: "foodSafety" },
   { id: "foodSafety.overview", route: "/food-safety/overview", label: "Food safety-oversigt", feature: "foodSafety" },
+  { id: "foodSafety.traceability", route: "/food-safety/traceability", label: "Sporbarhed", feature: "foodSafety" },
   { id: "foodSafety.documentation", route: "/food-safety/documentation", label: "Kontroldokumentation", feature: "foodSafety" },
   { id: "foodSafety.allergens", route: "/food-safety/allergens", label: "Allergener", feature: "foodSafety" },
   { id: "foodSafety.guidance", route: "/food-safety/guidance", label: "Vejledning", feature: "foodSafety" },

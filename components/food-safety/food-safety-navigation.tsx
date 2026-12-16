@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenIcon, ClipboardCheckIcon, FileCheck2Icon, ListChecksIcon, WheatIcon } from "lucide-react";
+import { BookOpenIcon, ClipboardCheckIcon, FileCheck2Icon, ListChecksIcon, TruckIcon, WheatIcon } from "lucide-react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -22,6 +22,7 @@ export function FoodSafetyNavigation() {
   const sections = [
     { id: "foodSafety.today", href: "/food-safety", label: "Opgaver", icon: ClipboardCheckIcon, allowed: canToday },
     { id: "foodSafety.overview", href: "/food-safety/overview", label: "Oversigt", icon: ListChecksIcon, allowed: canOverview },
+    { id: "foodSafety.traceability", href: "/food-safety/traceability", label: "Sporbarhed", icon: TruckIcon, allowed: canOverview },
     { id: "foodSafety.documentation", href: "/food-safety/documentation", label: "Dokumentation", icon: FileCheck2Icon, allowed: canDocumentation },
     { id: "foodSafety.allergens", href: "/food-safety/allergens", label: "Allergener", icon: WheatIcon, allowed: canAny },
     { id: "foodSafety.guidance", href: "/food-safety/guidance", label: "Vejledning", icon: BookOpenIcon, allowed: canAny },

@@ -26,7 +26,8 @@ import {
   listLocationActiveProductCatalog,
 } from "./lib/productCatalog";
 import { addStock, normalizeStock } from "./lib/stock";
-import { transferAggregates } from "./lib/transferAggregates";
+import { compareWithOrder, receivedDiffers } from "./lib/receiptLines";
+import { requireTemperature, transferAggregates } from "./lib/transferAggregates";
 
 const MAX_TRANSFER_ITEMS = 200;
 const MAX_MANUAL_RECEIPT_ITEMS = 200;
@@ -56,6 +57,8 @@ const pendingTransferValidator = v.object({
   comment: v.union(v.string(), v.null()),
   itemCount: v.number(),
   totalQuantity: v.number(),
+  // The sender sent something else than the internal order asked for.
+  sentQuantityChanged: v.boolean(),
 });
 
 const receiptItemValidator = v.object({
@@ -67,6 +70,10 @@ const receiptItemValidator = v.object({
   unitName: v.string(),
   quantity: v.number(),
   factorToDefault: v.number(),
+  orderedQuantity: v.union(v.number(), v.null()),
+  // Set for temperature tracked Produkter, which the receiver must measure too.
+  maxTemperatureCelsius: v.union(v.number(), v.null()),
+  sentTemperatureCelsius: v.union(v.number(), v.null()),
 });
 
 const receiptDetailValidator = v.union(
@@ -213,6 +220,7 @@ async function resolveCatalogReceiptItems({
     quantity: number;
     factorToDefault: number;
     defaultQuantity: number;
+    maxTemperatureCelsius?: number;
   }> = [];
 
   for (const item of items) {
@@ -260,6 +268,7 @@ async function resolveCatalogReceiptItems({
       quantity,
       factorToDefault: productUnit.factorToDefault,
       defaultQuantity,
+      maxTemperatureCelsius: product.maxTemperatureCelsius,
     });
   }
 
@@ -365,6 +374,45 @@ async function resolveTransferReceiptItems({
   return resolvedItems;
 }
 
+// The receiver follows the sender's rules: every received temperature tracked
+// Produkt needs a measurement, and one above the maximum needs a comment.
+function receiverTemperatures(
+  items: readonly {
+    productId: Id<"products">;
+    productName: string;
+    quantity: number;
+    maxTemperatureCelsius?: number;
+  }[],
+  inputs: readonly { productId: Id<"products">; temperatureCelsius: number }[],
+  comment: string | undefined,
+) {
+  const temperatures = new Map<Id<"products">, number>();
+  for (const { productId, temperatureCelsius } of inputs) {
+    if (temperatures.has(productId)) {
+      throw new ConvexError("Et produkt må kun have én temperaturmåling");
+    }
+    if (!items.some((item) => item.productId === productId)) {
+      throw new ConvexError("En temperaturmåling tilhører ikke transferen");
+    }
+    requireTemperature(temperatureCelsius);
+    temperatures.set(productId, temperatureCelsius);
+  }
+  for (const item of items) {
+    const maximum = item.maxTemperatureCelsius;
+    if (maximum === undefined || item.quantity === 0) continue;
+    const measured = temperatures.get(item.productId);
+    if (measured === undefined) {
+      throw new ConvexError(
+        `Mål temperaturen for ${item.productName}. Genindlæs siden, hvis feltet mangler`,
+      );
+    }
+    if (measured > maximum && !comment) {
+      throw new ConvexError("Tilføj en kommentar til temperaturafvigelsen");
+    }
+  }
+  return temperatures;
+}
+
 async function locationNames(ctx: QueryCtx, transfers: Doc<"transfers">[]) {
   const locationIds = [
     ...new Set(
@@ -398,6 +446,7 @@ function pendingTransfer(
     comment: transfer.comment ?? null,
     itemCount: transfer.itemCount ?? 0,
     totalQuantity: transfer.totalQuantity ?? 0,
+    sentQuantityChanged: transfer.sentQuantityChanged === true,
   };
 }
 
@@ -406,8 +455,10 @@ export const listPendingTransfers = query({
   returns: v.object({
     transfers: v.array(
       pendingTransferValidator.extend({
-        // Transfers without an internal order can be accepted as sent.
+        // Transfers without an internal order can be accepted as sent,
+        // unless the receiver has to measure a temperature.
         quick: v.boolean(),
+        needsTemperature: v.boolean(),
         items: v.array(
           v.object({
             id: v.id("transferItems"),
@@ -456,6 +507,10 @@ export const listPendingTransfers = query({
         return {
           ...pendingTransfer(transfer, names),
           quick,
+          needsTemperature: items.some(
+            (item) =>
+              item.maxTemperatureCelsius !== undefined && item.quantity > 0,
+          ),
           items: items.map((item) => ({
             id: item._id,
             productName: item.productName,
@@ -577,6 +632,9 @@ export const getTransferReceipt = query({
             unitName: item.unitName,
             quantity: item.quantity,
             factorToDefault: item.factorToDefault,
+            orderedQuantity: item.orderedQuantity ?? null,
+            maxTemperatureCelsius: item.maxTemperatureCelsius ?? null,
+            sentTemperatureCelsius: item.temperatureCelsius ?? null,
           };
         }),
       },
@@ -615,6 +673,15 @@ export const registerTransferReceipt = mutation({
     transferId: v.id("transfers"),
     items: v.array(receiptItemInputValidator),
     additionalItems: v.optional(v.array(catalogReceiptItemInputValidator)),
+    // Measured by the receiver, one per Produkt.
+    productTemperatures: v.optional(
+      v.array(
+        v.object({
+          productId: v.id("products"),
+          temperatureCelsius: v.number(),
+        }),
+      ),
+    ),
     comment: v.optional(v.string()),
     deliveryNoteStorageId: v.optional(v.id("_storage")),
   },
@@ -684,6 +751,15 @@ export const registerTransferReceipt = mutation({
       throw new ConvexError("Kommentaren må højst være 500 tegn");
     }
 
+    const temperatures = receiverTemperatures(
+      [
+        ...receivedItems.map(({ item, quantity }) => ({ ...item, quantity })),
+        ...resolvedAdditionalItems,
+      ],
+      args.productTemperatures ?? [],
+      comment,
+    );
+
     if (args.deliveryNoteStorageId) {
       const settings = await settingsFor(ctx, organizationId);
       if (!settings.transferDeliveryNotePhotoEnabled) {
@@ -732,10 +808,22 @@ export const registerTransferReceipt = mutation({
         receivedUnitId: unitId,
         receivedUnitName: unitName,
         receivedFactorToDefault: factorToDefault,
+        receivedTemperatureCelsius: temperatures.get(item.productId),
       });
     }
 
-    for (const item of resolvedAdditionalItems) {
+    // A Produkt the sender left out can still have been ordered.
+    const sentProductIds = new Set(currentItems.map((item) => item.productId));
+    const comparison =
+      transfer.orderId && resolvedAdditionalItems.length
+        ? await compareWithOrder(
+            ctx,
+            organizationId,
+            transfer.orderId,
+            resolvedAdditionalItems,
+          )
+        : null;
+    for (const [index, item] of resolvedAdditionalItems.entries()) {
       await addStock(
         ctx,
         organizationId,
@@ -765,6 +853,16 @@ export const registerTransferReceipt = mutation({
         receivedUnitId: item.unitId,
         receivedUnitName: item.unitName,
         receivedFactorToDefault: item.factorToDefault,
+        receivedTemperatureCelsius: temperatures.get(item.productId),
+        maxTemperatureCelsius: item.maxTemperatureCelsius,
+        addedAtReceipt: true,
+        ...(comparison
+          ? {
+              orderedQuantity: sentProductIds.has(item.productId)
+                ? 0
+                : comparison.orderedQuantities[index],
+            }
+          : {}),
       });
     }
 
@@ -776,7 +874,24 @@ export const registerTransferReceipt = mutation({
       receiptRegisteredByName: userName,
       receiptComment: comment,
       deliveryNoteStorageId: args.deliveryNoteStorageId,
+      receivedQuantityChanged:
+        resolvedAdditionalItems.length > 0 ||
+        receivedItems.some(({ item, quantity, factorToDefault }) =>
+          receivedDiffers({
+            ...item,
+            receivedQuantity: quantity,
+            receivedFactorToDefault: factorToDefault,
+          }),
+        ),
     } satisfies Partial<Doc<"transfers">>;
+
+    await ctx.db.insert("receiptApprovals", {
+      organizationId,
+      locationId: transfer.toLocationId,
+      transferId: transfer._id,
+      receivedAt,
+      status: "pending",
+    });
 
     if (resolvedAdditionalItems.length === 0) {
       await ctx.db.patch("transfers", transfer._id, receiptUpdate);
@@ -947,6 +1062,9 @@ export const createManualReceipt = mutation({
 
     await requireOtherFeaturesUnlocked(ctx, organizationId, location._id);
 
+    const comparison = order
+      ? await compareWithOrder(ctx, organizationId, order._id, resolvedItems)
+      : null;
     const manualGoodsReceiptId = await ctx.db.insert("manualGoodsReceipts", {
       organizationId,
       locationId: location._id,
@@ -959,6 +1077,14 @@ export const createManualReceipt = mutation({
       deliveryNoteStorageId: args.deliveryNoteStorageId,
       itemCount: resolvedItems.length,
       ...(order ? { orderId: order._id } : {}),
+      ...(comparison ? { quantityChanged: comparison.changed } : {}),
+    });
+    await ctx.db.insert("receiptApprovals", {
+      organizationId,
+      locationId: location._id,
+      manualGoodsReceiptId,
+      receivedAt: args.receivedAt,
+      status: "pending",
     });
     if (order) {
       await ctx.db.patch("orders", order._id, {
@@ -967,7 +1093,7 @@ export const createManualReceipt = mutation({
       });
     }
 
-    for (const item of resolvedItems) {
+    for (const [index, item] of resolvedItems.entries()) {
       await addStock(
         ctx,
         organizationId,
@@ -979,7 +1105,16 @@ export const createManualReceipt = mutation({
       await ctx.db.insert("manualGoodsReceiptItems", {
         organizationId,
         manualGoodsReceiptId,
-        ...item,
+        productId: item.productId,
+        productName: item.productName,
+        unitId: item.unitId,
+        unitName: item.unitName,
+        quantity: item.quantity,
+        factorToDefault: item.factorToDefault,
+        defaultQuantity: item.defaultQuantity,
+        ...(comparison
+          ? { orderedQuantity: comparison.orderedQuantities[index] }
+          : {}),
       });
     }
 

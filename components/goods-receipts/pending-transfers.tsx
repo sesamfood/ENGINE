@@ -37,6 +37,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { CardGridSkeleton } from "@/components/page-skeletons";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
@@ -248,6 +249,9 @@ export function PendingTransfers() {
                     <CardDescription>
                       {dateTimeFormatter.format(transfer.transferredAt)}
                     </CardDescription>
+                    {transfer.sentQuantityChanged ? (
+                      <QuantityChangedBadge />
+                    ) : null}
                     <CardAction>
                       <Badge variant="secondary">Transfer</Badge>
                     </CardAction>
@@ -328,25 +332,30 @@ function QuickTransferCard({ transfer }: { transfer: PendingTransfer }) {
         <Link
           href={`/goods-receipts/${transfer.id}`}
           className={cn(
-            buttonVariants({ variant: "outline", size: "lg" }),
+            buttonVariants({
+              variant: transfer.needsTemperature ? "default" : "outline",
+              size: "lg",
+            }),
             "min-h-11",
           )}
         >
-          Åbn
+          {transfer.needsTemperature ? "Mål temperatur" : "Åbn"}
         </Link>
-        <Button
-          size="lg"
-          className="min-h-11"
-          disabled={accepting}
-          onClick={() => void accept()}
-        >
-          {accepting ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <CheckIcon data-icon="inline-start" />
-          )}
-          Acceptér
-        </Button>
+        {transfer.needsTemperature ? null : (
+          <Button
+            size="lg"
+            className="min-h-11"
+            disabled={accepting}
+            onClick={() => void accept()}
+          >
+            {accepting ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <CheckIcon data-icon="inline-start" />
+            )}
+            Acceptér
+          </Button>
+        )}
       </CardFooter>
     </Card>
   );

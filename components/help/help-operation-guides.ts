@@ -512,7 +512,7 @@ export const operationFeatures: HelpFeature[] = [
             id: "om",
             title: "Sådan fungerer Transfer",
             paragraphs: [
-              "Afsenderen opretter transferen. Modtageren registrerer de faktiske mængder under Varemodtagelse. Først da flyttes mængderne på lageret. Transfers uden bestilling vises under Hurtig modtagelse, hvor de kan accepteres, som de blev sendt, uden at blive åbnet.",
+              "Afsenderen opretter transferen. Modtageren registrerer de faktiske mængder under Varemodtagelse. Først da flyttes mængderne på lageret. Transfers uden bestilling vises under Hurtig modtagelse, hvor de kan accepteres, som de blev sendt, uden at blive åbnet. Skal modtageren måle en temperatur, skal transferen åbnes.",
             ],
           },
           {
@@ -556,6 +556,16 @@ export const operationFeatures: HelpFeature[] = [
             bullets: [
               "Temperatur er påkrævet for produkter med Maksimal temperatur. Angiv højst én decimal.",
               "Overstiger målingen maksimum, skal du skrive en kommentar og bekræfte afvigelsen.",
+              "Modtageren måler temperaturen igen ved varemodtagelsen.",
+            ],
+          },
+          {
+            id: "bestilling",
+            title: "Fra en bestilling",
+            bullets: [
+              "Pakkes bestillingen under Prepplan → Levering, kan antallet ændres med + og − for hvert produkt. Transferen oprettes med de pakkede mængder.",
+              "Angiv 0, hvis et bestilt produkt ikke sendes.",
+              "Bestillingen får det røde mærke Antal ændret, når det sendte eller modtagne antal afviger.",
             ],
           },
         ],
@@ -583,7 +593,7 @@ export const operationFeatures: HelpFeature[] = [
             title: "Find en transfer",
             steps: [
               "Vælg Fra dato og Til dato i Transferhistorik.",
-              "Åbn transferen for at se afsender, modtager, temperaturer og status. Efter modtagelse vises både sendt og modtaget mængde.",
+              "Åbn transferen for at se afsender, modtager, temperaturer og status. Efter modtagelse vises både sendt og modtaget mængde og temperatur, og om varemodtagelsen er godkendt.",
             ],
           },
           {
@@ -737,14 +747,14 @@ export const operationFeatures: HelpFeature[] = [
             id: "om",
             title: "Sådan fungerer Varemodtagelse",
             paragraphs: [
-              "Åbn en afventende transfer, når leveringen kommer fra en anden Lokation. Åbn en afventende bestilling, når leveringen kommer fra en leverandør. Produkterne fra bestillingen er udfyldt, så du kun retter afvigelser. Brug Manuel varemodtagelse til alle andre leveringer. En registreret varemodtagelse kan ikke redigeres.",
+              "Åbn en afventende transfer, når leveringen kommer fra en anden Lokation. Åbn en afventende bestilling, når leveringen kommer fra en leverandør. Produkterne fra bestillingen er udfyldt, så du kun retter afvigelser. Brug Manuel varemodtagelse til alle andre leveringer. En registreret varemodtagelse kan ikke redigeres. Den afventer derefter godkendelse under Godkend.",
             ],
           },
           {
             id: "foer-du-starter",
             title: "Før du starter",
             bullets: [
-              "Rollen skal kunne registrere varemodtagelser på lokationen.",
+              "Rollen skal kunne registrere varemodtagelser på lokationen. Godkendelse er en separat rettighed.",
               "Produkterne skal have enheder, så leverandørens pakninger kan omregnes.",
               "Under Administration → Varemodtagelse vælger du, om modtagelse af transfers skal have et felt til billede af følgesedlen. Manuel varemodtagelse har altid feltet.",
             ],
@@ -765,6 +775,7 @@ export const operationFeatures: HelpFeature[] = [
             steps: [
               "Vælg Lokation under Varemodtagelse, og åbn den afventende transfer.",
               "Angiv den modtagne mængde for hver linje. Alt modtaget udfylder de sendte mængder. Angiv 0 for en manglende linje.",
+              "Mål og angiv Modtagetemperatur for produkter med Maksimal temperatur. Er målingen over maksimum, skal du skrive en kommentar.",
               "Tilføj ekstra produkter, hvis leveringen indeholder mere end transferen. Tilføj eventuelt kommentar og billede af følgesedlen.",
             ],
             screenshot: {
@@ -817,6 +828,34 @@ export const operationFeatures: HelpFeature[] = [
         ],
         relatedLinks: [
           { href: "/help/waste/daarlig-levering", label: "Dokumentér en dårlig levering" },
+        ],
+      },
+      {
+        slug: "godkend",
+        label: "Godkend varemodtagelser",
+        summary:
+          "Gennemgå modtagne transfers og varemodtagelser, og godkend dem.",
+        appHref: "/goods-receipts/approvals",
+        appLinkLabel: "Åbn Godkend",
+        sections: [
+          {
+            id: "godkend",
+            title: "Gennemgå og godkend",
+            steps: [
+              "Åbn Varemodtagelse → Godkend, og vælg Lokation. Tallet på fanen viser, hvor mange der afventer.",
+              "Kontrollér mængder, temperaturer og kommentarer. Ændrede mængder og temperaturer over maksimum er røde.",
+              "Vælg Godkend.",
+            ],
+            bullets: [
+              "Godkendelse kræver rettigheden Godkende modtagne transfers og varemodtagelser. Som standard har Administrator og Manager den.",
+              "Brugere med rettigheden får en besked, når de logger på, hvis noget afventer godkendelse på deres lokationer.",
+              "Lageret opdateres ved modtagelsen, ikke ved godkendelsen.",
+              "Godkendte varemodtagelser vises under Food safety → Sporbarhed.",
+            ],
+          },
+        ],
+        relatedLinks: [
+          { href: "/help/egenkontrol/sporbarhed", label: "Sporbarhed" },
         ],
       },
     ],
@@ -1221,7 +1260,7 @@ export const operationFeatures: HelpFeature[] = [
             id: "om",
             title: "Sådan fungerer Food safety",
             paragraphs: [
-              "En kontrol beskriver opgaven, felterne og grænserne. Tidsplanen bestemmer, hvornår den vises under Opgaver. Afvigelser følges op og godkendes under Oversigt. Dokumentation samler perioden i PDF eller CSV. Vejledning linker til myndighedernes vejledning om risici og HACCP.",
+              "En kontrol beskriver opgaven, felterne og grænserne. Tidsplanen bestemmer, hvornår den vises under Opgaver. Afvigelser følges op og godkendes under Oversigt. Sporbarhed viser godkendte transfers og varemodtagelser. Dokumentation samler perioden i PDF eller CSV. Vejledning linker til myndighedernes vejledning om risici og HACCP.",
             ],
           },
           {
@@ -1335,6 +1374,31 @@ export const operationFeatures: HelpFeature[] = [
         ],
       },
       {
+        slug: "sporbarhed",
+        label: "Sporbarhed for modtagne varer",
+        summary:
+          "Se datoer, temperaturer og produkter for godkendte transfers og varemodtagelser.",
+        appHref: "/food-safety/traceability",
+        appLinkLabel: "Åbn Sporbarhed",
+        sections: [
+          {
+            id: "find",
+            title: "Find en modtagelse",
+            steps: [
+              "Åbn Food safety → Sporbarhed. Vælg modtagende Lokation og en periode på højst et år.",
+              "Se, hvornår varerne blev sendt, modtaget og godkendt, og af hvem. Hver produktlinje viser mængder og de målte temperaturer.",
+            ],
+            bullets: [
+              "En modtagelse vises først, når den er godkendt under Varemodtagelse.",
+              "Manuelle varemodtagelser har ingen temperaturmåling.",
+            ],
+          },
+        ],
+        relatedLinks: [
+          { href: "/help/varemodtagelse/godkend", label: "Godkend varemodtagelser" },
+        ],
+      },
+      {
         slug: "dokumentation",
         label: "Hent dokumentation",
         summary:
@@ -1426,6 +1490,7 @@ export const operationFeatures: HelpFeature[] = [
               "Vælg Afgiv bestilling, og bekræft. Alle mængder over nul medtages, højst 500 produkter.",
               "Ved en intern bestilling kan du tilføje en kommentar, når du bekræfter. Den vises for Lokationen, der skal sende produkterne.",
               "Find bestillingen i Bestillingshistorik. Vælg periode under Afgivet i perioden.",
+              "Et rødt mærke, Antal ændret, viser, at afsender eller modtager har ændret mængden. Når transferen er oprettet, viser bestillingen de ændrede mængder.",
               "Bestillingen afventer nu modtagelse under Varemodtagelse på samme Lokation.",
               "Eksportér CSV henter én bestilling eller alle bestillinger i perioden.",
             ],

@@ -105,6 +105,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
+import { QuantityInput } from "@/components/quantity-input";
 import {
   Select,
   SelectContent,
@@ -135,6 +137,8 @@ import { authClient } from "@/lib/auth-client";
 import type { Id } from "@/convex/_generated/dataModel";
 import { addDays, dateTimeFormatter, parseDateKey } from "@/lib/date";
 import { stepWeekday } from "@/lib/prep-days";
+import { parseQuantity } from "@/lib/quantity-input";
+import { formatTemperature, parseTemperature } from "@/lib/temperature";
 import { useLastDefined } from "@/lib/use-last-defined";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { formatStockQuantity, unitNameFor } from "@/lib/unit-system";
@@ -1422,8 +1426,13 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
                   data-icon="inline-start"
                   className="text-muted-foreground"
                 />
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {location.locationName}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="truncate font-medium">
+                    {location.locationName}
+                  </span>
+                  {lines.some(({ store }) => isQuantityChanged(store)) ? (
+                    <QuantityChangedBadge />
+                  ) : null}
                 </span>
                 {done ? (
                   <Badge variant="success">
@@ -1487,17 +1496,22 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
   );
 }
 
-const temperatureFormatter = new Intl.NumberFormat("da-DK", {
-  maximumFractionDigits: 1,
-});
+// The unit quantities are packed in: the ordered one, else the plan's own.
+function packUnit(item: Item, store: Store) {
+  return (
+    item.units.find((unit) => unit.unitId === store.orderedUnitId) ?? {
+      name: item.unitName,
+      factorToDefault: 1,
+    }
+  );
+}
 
-// "4,5" or "-18"; null when empty, undefined when invalid.
-function parseTemperature(value: string) {
-  const normalized = value.trim().replace(",", ".");
-  if (!normalized) return null;
-  if (!/^-?\d+(?:\.\d)?$/u.test(normalized)) return undefined;
-  const parsed = Number(normalized);
-  return parsed >= -100 && parsed <= 100 ? parsed : undefined;
+function toPackUnit(value: number, unit: { factorToDefault: number }) {
+  return Math.round((value / unit.factorToDefault) * 1e6) / 1e6;
+}
+
+function isQuantityChanged(store: Store) {
+  return store.packed !== null && store.packed.quantity !== store.quantity;
 }
 
 // A product for one location. Entering a temperature also marks it packed.
@@ -1515,16 +1529,40 @@ function PackLine({
   const setPacked = useMutation(api.prepPlans.setPacked);
   const saved = store.packed?.temperatureCelsius ?? null;
   const [draft, setDraft] = useState(
-    saved === null ? "" : temperatureFormatter.format(saved),
+    saved === null ? "" : formatTemperature(saved),
   );
   const [pending, setPending] = useState(false);
+  const unit = packUnit(item, store);
+  const ordered = toPackUnit(store.quantity, unit);
+  // Null follows the saved quantity.
+  const [quantityDraft, setQuantityDraft] = useState<string | null>(null);
+  const quantityValue =
+    quantityDraft ??
+    String(
+      toPackUnit(store.packed?.quantity ?? store.quantity, unit),
+    ).replace(".", ",");
+  const amount = parseQuantity(quantityValue);
+  const open = plan.orders.some(
+    (order) => order.locationId === store.locationId && !order.transferred,
+  );
   const parsed = parseTemperature(draft);
   const id = `pack-${store.locationId}-${itemKey(item)}`;
   const maximum = item.maxTemperatureCelsius;
   const deviation =
     maximum !== null && typeof parsed === "number" && parsed > maximum;
+  // Nothing is sent, so there is nothing to measure.
+  const needsTemperature = maximum !== null && amount !== 0;
 
-  async function save(packed: boolean, temperatureCelsius: number | null) {
+  async function save(
+    packed: boolean,
+    temperatureCelsius: number | null,
+    value = quantityValue,
+  ) {
+    const nextAmount = parseQuantity(value);
+    if (packed && nextAmount === null) {
+      toast.error(`Angiv en mængde for ${item.productName}`);
+      return;
+    }
     setPending(true);
     try {
       await setPacked({
@@ -1534,11 +1572,17 @@ function PackLine({
         productId: item.productId,
         unitId: item.unitId,
         quantity: store.quantity,
+        // Sent only for a deliberate change, so an untouched line stays as ordered.
+        ...(packed && nextAmount !== null && nextAmount !== ordered
+          ? { packedQuantity: nextAmount * unit.factorToDefault }
+          : {}),
         packed,
         ...(temperatureCelsius !== null ? { temperatureCelsius } : {}),
       });
+      if (packed) setQuantityDraft((now) => (now === value ? null : now));
       onPacked(packed);
     } catch (error) {
+      if (store.packed) setQuantityDraft(null);
       toast.error(getUserErrorMessage(error, "Produktet kunne ikke gemmes"));
     } finally {
       setPending(false);
@@ -1549,8 +1593,8 @@ function PackLine({
     if (parsed === undefined || parsed === saved) return;
     if (parsed === null) {
       // A temperature tracked Produkt can't stay packed without one.
-      if (maximum !== null && store.packed) {
-        setDraft(temperatureFormatter.format(saved!));
+      if (needsTemperature && store.packed) {
+        setDraft(saved === null ? "" : formatTemperature(saved));
         return;
       }
       // Clearing the temperature keeps a packed product packed.
@@ -1559,14 +1603,23 @@ function PackLine({
     void save(true, parsed);
   }
 
+  function changeQuantity(value: string) {
+    setQuantityDraft(value);
+    const next = parseQuantity(value);
+    if (!store.packed || next === null) return;
+    // Raised from zero without a temperature, so it has to be packed again.
+    const unpack = maximum !== null && next > 0 && saved === null;
+    void save(!unpack, unpack ? null : saved, value);
+  }
+
   return (
-    <li className="flex min-h-14 items-center gap-3 px-3 py-2">
+    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
       <Checkbox
         id={id}
         checked={Boolean(store.packed)}
         disabled={
           pending ||
-          (!store.packed && maximum !== null && typeof parsed !== "number")
+          (!store.packed && needsTemperature && typeof parsed !== "number")
         }
         onCheckedChange={(checked) =>
           void save(
@@ -1577,14 +1630,20 @@ function PackLine({
         aria-label={`${item.productName} er pakket`}
         className="size-7 [&_svg]:size-5!"
       />
-      <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
+      <label htmlFor={id} className="flex min-w-40 flex-1 flex-col">
         <span className={store.packed ? "line-through" : undefined}>
           {item.productName}
         </span>
         <span className="text-sm font-medium text-muted-foreground tabular-nums">
           {itemQuantity(item, store.quantity)}
         </span>
-        {maximum !== null ? (
+        {amount !== null && amount !== ordered ? (
+          <span className="text-sm font-medium text-destructive tabular-nums">
+            Ændret fra {quantity(ordered, unitNameFor(unit, ordered))} til{" "}
+            {quantity(amount, unitNameFor(unit, amount))}
+          </span>
+        ) : null}
+        {needsTemperature ? (
           <span
             className={
               deviation
@@ -1593,29 +1652,39 @@ function PackLine({
             }
           >
             {deviation
-              ? `Over maks. ${temperatureFormatter.format(maximum)} °C`
-              : `Temperatur påkrævet · maks. ${temperatureFormatter.format(maximum)} °C`}
+              ? `Over maks. ${formatTemperature(maximum)} °C`
+              : `Temperatur påkrævet · maks. ${formatTemperature(maximum)} °C`}
           </span>
         ) : null}
       </label>
-      <InputGroup className="h-11 w-24 shrink-0">
-        <InputGroupInput
-          type="text"
-          inputMode="decimal"
-          value={draft}
-          disabled={pending}
-          aria-label={`Temperatur for ${item.productName}`}
-          aria-invalid={parsed === undefined || deviation}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") commit();
-          }}
+      <div className="flex grow items-center justify-end gap-3 sm:grow-0">
+        <QuantityInput
+          label={`Mængde af ${item.productName} i ${unit.name}`}
+          value={quantityValue}
+          disabled={!open}
+          invalid={amount === null}
+          className="w-40 shrink-0"
+          onValueChange={changeQuantity}
         />
-        <InputGroupAddon align="inline-end">
-          <InputGroupText>°C</InputGroupText>
-        </InputGroupAddon>
-      </InputGroup>
+        <InputGroup className="h-11 w-24 shrink-0">
+          <InputGroupInput
+            type="text"
+            inputMode="decimal"
+            value={draft}
+            disabled={pending}
+            aria-label={`Temperatur for ${item.productName}`}
+            aria-invalid={parsed === undefined || deviation}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") commit();
+            }}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupText>°C</InputGroupText>
+          </InputGroupAddon>
+        </InputGroup>
+      </div>
     </li>
   );
 }
@@ -1661,7 +1730,7 @@ function CreateTransfersDialog({
         temperature != null &&
         temperature > item.maxTemperatureCelsius
         ? [
-            `${item.productName} ${temperatureFormatter.format(temperature)} °C (maks. ${temperatureFormatter.format(item.maxTemperatureCelsius)} °C)`,
+            `${item.productName} ${formatTemperature(temperature)} °C (maks. ${formatTemperature(item.maxTemperatureCelsius)} °C)`,
           ]
         : [];
     });
@@ -1718,7 +1787,7 @@ function CreateTransfersDialog({
               ? "en transfer"
               : `${openLocations.length} transfers`}{" "}
             til {openLocations.map(([, name]) => name).join(", ")} med de
-            bestilte mængder og de målte temperaturer.
+            pakkede mængder og de målte temperaturer.
           </DialogDescription>
         </DialogHeader>
         <form

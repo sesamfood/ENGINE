@@ -169,6 +169,7 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "expenses.view": "expenses",
   "expenses.settings": null,
   "goodsReceipts.register": "goodsReceipts",
+  "goodsReceipts.approve": "goodsReceipts",
   "goodsReceipts.settings": null,
   "staffFood.register": "staffFood",
   "staffFood.report": "staffFood",
