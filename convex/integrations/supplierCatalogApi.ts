@@ -9,7 +9,6 @@ import {
 import { hasPermission } from "../../lib/auth-permissions";
 import { recordAudit } from "../lib/audit";
 import {
-  requireKioskDestination,
   requireLocationAccess,
   requirePermission,
 } from "../lib/auth";
@@ -430,8 +429,11 @@ export function catalogLinkFunctions(provider: CatalogProvider) {
       v.null(),
     ),
     handler: async (ctx, args) => {
-      const auth = await requirePermission(ctx, "ordering.plan");
-      await requireKioskDestination(ctx, auth, "ordering.new");
+      const auth = await requirePermission(
+        ctx,
+        "ordering.plan",
+        "ordering.new",
+      );
       requireLocationAccess(auth, args.locationId);
       const supplierId = await getCatalogSupplierId(
         ctx,

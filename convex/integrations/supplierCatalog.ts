@@ -1,4 +1,5 @@
 import { ConvexError, v, type Infer } from "convex/values";
+import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 import { hasPermission } from "../../lib/auth-permissions";
@@ -283,13 +284,18 @@ export async function requireCatalogReader(
   provider: CatalogProvider,
 ) {
   const auth = await requireOrganization(ctx);
+  if (auth.kioskModeEnabled) {
+    await ctx.runQuery(internal.ordering.checkOrderingAccess, {});
+    return auth;
+  }
   const canOrder =
-    !auth.kioskModeEnabled &&
     !auth.disabledFeatures.has("ordering") &&
     hasPermission(auth.role, auth.permissions, "ordering.plan");
-  const canManage =
-    !auth.kioskModeEnabled &&
-    hasPermission(auth.role, auth.permissions, "integrations.manage");
+  const canManage = hasPermission(
+    auth.role,
+    auth.permissions,
+    "integrations.manage",
+  );
   if (!canOrder && !canManage) {
     throw new ConvexError(
       `Du har ikke adgang til ${catalogProviders[provider].name}-kataloget`,

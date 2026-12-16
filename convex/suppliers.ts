@@ -56,13 +56,12 @@ export const list = query({
   handler: async (ctx) => {
     const auth = await requireOrganization(ctx);
     if (
+      !(await requireKioskDestination(ctx, auth, "ordering.new")) &&
       !hasPermission(auth.role, auth.permissions, "ordering.plan") &&
-      (auth.kioskModeEnabled ||
-        !hasPermission(auth.role, auth.permissions, "organization.settings"))
+      !hasPermission(auth.role, auth.permissions, "organization.settings")
     ) {
       throw new ConvexError("Du har ikke adgang");
     }
-    await requireKioskDestination(ctx, auth, ["ordering.new", "ordering.history"]);
     const [suppliers, providers, sendsToAbCatering] = await Promise.all([
       ctx.db
         .query("suppliers")

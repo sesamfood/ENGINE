@@ -334,8 +334,12 @@ export function useKioskPage(page: KioskDestinationId) {
   );
 }
 
-export function usePermission(permissionId: PermissionId) {
+// Pass the page when the server does: in kiosk mode an enabled page grants access by itself.
+export function usePermission(permissionId: PermissionId, page?: KioskDestinationId) {
   const access = useContext(AccessContext);
+  if (page && access?.kiosk?.kioskModeEnabled) {
+    return Boolean(access.kiosk.settings?.enabledPages.includes(page));
+  }
   return Boolean(access?.permissions.includes(permissionId));
 }
 
