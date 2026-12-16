@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { dateKey, parseDateKey } from "../lib/date";
+import { orderUnitRule } from "../lib/internal-order-units";
 import {
   planWeekdays,
   stepWeekday,
@@ -67,6 +68,11 @@ const itemValidator = v.object({
   ),
   // Null shows the largest unit the total fills.
   displayUnitId: v.union(v.id("units"), v.null()),
+  // Units locations can be allowed to order the Produkt in from this supplier;
+  // empty when it has one unit or isn't offered.
+  orderUnits: v.array(
+    v.object({ unitId: v.id("units"), name: v.string(), enabled: v.boolean() }),
+  ),
   total: v.number(),
   stores: v.array(
     v.object({
@@ -178,7 +184,7 @@ export const get = query({
             return location?.organizationId === organizationId
               ? {
                   location,
-                  prepProductOrder: row.prepProductOrder ?? [],
+                  row,
                   supplier: {
                     locationId: row.locationId,
                     locationName: location.name,
@@ -204,7 +210,7 @@ export const get = query({
         (entry) => entry.supplier.locationId === args.locationId,
       ) ?? supplierEntries[0];
     if (!selectedEntry) return { suppliers, plan: null };
-    const { supplier, location: supplierLocation, prepProductOrder } =
+    const { supplier, location: supplierLocation, row: supplierRow } =
       selectedEntry;
 
     const timeZone = await resolveTimeZone(
@@ -233,7 +239,7 @@ export const get = query({
           organizationId,
           supplier.locationId,
           deliveryDate,
-          prepProductOrder,
+          supplierRow,
         ),
         ctx.db
           .query("prepPlanChecks")
@@ -323,7 +329,7 @@ export const get = query({
               : null,
           };
         }),
-        customOrder: prepProductOrder.length > 0,
+        customOrder: Boolean(supplierRow.prepProductOrder?.length),
         unavailableLineCount,
       },
     };
@@ -573,12 +579,12 @@ async function loadPlan(
   organizationId: string,
   locationId: Id<"locations">,
   date: string,
-  prepProductOrder: Id<"products">[],
+  supplier: Doc<"internalSuppliers">,
 ) {
   const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
   return {
     orders,
-    ...(await buildItems(ctx, organizationId, orders, prepProductOrder)),
+    ...(await buildItems(ctx, organizationId, orders, supplier)),
   };
 }
 
@@ -586,7 +592,7 @@ async function buildItems(
   ctx: QueryCtx,
   organizationId: string,
   orders: Doc<"orders">[],
-  prepProductOrder: Id<"products">[],
+  supplier: Doc<"internalSuppliers">,
 ) {
   const products = new Map<Id<"products">, Doc<"products"> | null>();
   const getProduct = async (id: Id<"products">) => {
@@ -691,10 +697,8 @@ async function buildItems(
     (await getUnit(id))?.name ?? fallback;
 
   const productUnitsByProduct = new Map<Id<"products">, Doc<"productUnits">[]>();
-  // Units the total can be shown in, only for totals summed in the default unit.
-  const displayUnits = async (item: Item) => {
-    const { product } = item;
-    if (item.unitId !== product.defaultUnitId) return [];
+  // The Produkt's units, default first.
+  const listUnits = async (product: Doc<"products">) => {
     let rows = productUnitsByProduct.get(product._id);
     if (!rows) {
       rows = await ctx.db
@@ -719,8 +723,10 @@ async function buildItems(
         factorToDefault: row.factorToDefault,
       });
     }
-    return units.length > 1 ? units : [];
+    return units;
   };
+  const offered = new Set(supplier.productIds);
+  const unitEnabled = orderUnitRule(supplier);
 
   type Item = {
     product: Doc<"products">;
@@ -862,18 +868,12 @@ async function buildItems(
     Boolean(components.get(other.product._id)?.has(item.product._id));
   const ordered = applyPrepOrder(
     prepOrder([...items.values()], usedBy),
-    prepProductOrder,
+    supplier.prepProductOrder ?? [],
     usedBy,
   );
 
-  // 5. Prefetch displayUnits, recipe ingredient products, and recipe units in parallel.
-  const displayUnitProductIds = [
-    ...new Set(
-      ordered
-        .filter((item) => item.unitId === item.product.defaultUnitId)
-        .map((item) => item.product._id),
-    ),
-  ];
+  // 5. Prefetch product units, recipe ingredient products, and recipe units in parallel.
+  const itemProductIds = [...new Set(ordered.map((item) => item.product._id))];
   const recipeIngredientProductIds = new Set<Id<"products">>();
   const recipeUnitIds = new Set<Id<"units">>();
   for (const rows of recipes.values()) {
@@ -884,7 +884,7 @@ async function buildItems(
   }
   await Promise.all([
     Promise.all(
-      displayUnitProductIds.map(async (productId) => {
+      itemProductIds.map(async (productId) => {
         const rows = await ctx.db
           .query("productUnits")
           .withIndex("by_organizationId_and_productId", (q) =>
@@ -901,7 +901,7 @@ async function buildItems(
     prefetchUnits(recipeUnitIds),
   ]);
 
-  // 6. Prefetch displayUnit unit docs and recipe yield / ingredient conversion factors.
+  // 6. Prefetch product unit docs and recipe yield / ingredient conversion factors.
   const extraUnitIds = new Set<Id<"units">>();
   for (const rows of productUnitsByProduct.values()) {
     for (const row of rows) {
@@ -942,11 +942,14 @@ async function buildItems(
   const result = await Promise.all(
     ordered.map(async (item) => {
       const { product } = item;
-      const [units, ingredients, steps] = await Promise.all([
-        displayUnits(item),
+      const [productUnits, ingredients, steps] = await Promise.all([
+        listUnits(product),
         scaledIngredients(item),
         loadPrepSteps(ctx, product),
       ]);
+      const choosable = productUnits.length > 1 ? productUnits : [];
+      // The total can only be converted when it is summed in the default unit.
+      const units = item.unitId === product.defaultUnitId ? choosable : [];
       return {
         productId: product._id,
         productName: product.name,
@@ -956,6 +959,13 @@ async function buildItems(
         displayUnitId:
           units.find((unit) => unit.unitId === product.prepDisplayUnitId)
             ?.unitId ?? null,
+        orderUnits: offered.has(product._id)
+          ? choosable.map(({ unitId, name }) => ({
+              unitId,
+              name,
+              enabled: unitEnabled(product._id, unitId),
+            }))
+          : [],
         total: normalizeStock(item.total),
         stores: [...item.stores]
           .map(([locationId, store]) => ({

@@ -30,6 +30,7 @@ import {
   ListChecksIcon,
   MessageSquareIcon,
   PencilIcon,
+  RulerIcon,
   TimerIcon,
   TriangleAlertIcon,
   TruckIcon,
@@ -90,11 +91,17 @@ import {
 } from "@/components/ui/empty";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
@@ -612,6 +619,7 @@ export function PrepPlan({ view }: { view: View }) {
       ) : (
         <StepItem
           item={items[currentStep]}
+          locationId={plan.locationId}
           index={currentStep}
           count={items.length}
           pending={pending.has(itemKey(items[currentStep]))}
@@ -713,62 +721,6 @@ function Stores({ item }: { item: Item }) {
   );
 }
 
-function TotalQuantity({ item, large }: { item: Item; large?: boolean }) {
-  const setDisplayUnit = useMutation(api.prepPlans.setDisplayUnit);
-  const label = itemQuantity(item, item.total);
-  const text = (
-    <span
-      className={`${large ? "text-2xl" : "text-xl"} font-semibold tabular-nums`}
-    >
-      {label}
-    </span>
-  );
-  if (!item.units.length) {
-    return <div className="flex min-h-11 items-center">{text}</div>;
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            className="-ml-3 h-auto min-h-11 sm:-mr-2.5 sm:ml-0"
-            aria-label={`${label}. Vælg enhed for ${item.productName}`}
-          />
-        }
-      >
-        {text}
-        <ChevronDownIcon data-icon="inline-end" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuRadioGroup
-          value={item.displayUnitId ?? "auto"}
-          onValueChange={(value) => {
-            const unit = item.units.find((row) => row.unitId === value);
-            setDisplayUnit({
-              productId: item.productId,
-              unitId: unit?.unitId ?? null,
-            }).catch((error) =>
-              toast.error(
-                getUserErrorMessage(error, "Enheden kunne ikke gemmes"),
-              ),
-            );
-          }}
-        >
-          <DropdownMenuLabel>Vis mængde i</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="auto">Automatisk</DropdownMenuRadioItem>
-          {item.units.map((unit) => (
-            <DropdownMenuRadioItem key={unit.unitId} value={unit.unitId}>
-              {unit.name}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function LeadTime({ hours }: { hours: number | null }) {
   if (!hours) return null;
   return (
@@ -797,7 +749,14 @@ function BatchTime({ item }: { item: Item }) {
 function Quantity({ item, large }: { item: Item; large?: boolean }) {
   return (
     <div className="flex shrink-0 flex-col items-start sm:items-end">
-      <TotalQuantity item={item} large={large} />
+      <span
+        className={cn(
+          "flex min-h-11 items-center font-semibold tabular-nums",
+          large ? "text-2xl" : "text-xl",
+        )}
+      >
+        {itemQuantity(item, item.total)}
+      </span>
       {item.batch ? (
         <span className="text-sm text-muted-foreground tabular-nums">
           {batchLabel(item.batch)}
@@ -817,14 +776,25 @@ function CheckedBy({ item }: { item: Item }) {
   );
 }
 
-// The edits change the shared product, so the menu needs catalog.manage.
-function EditMenu({
+function ItemMenu({
   item,
+  locationId,
   onEdit,
 }: {
   item: Item;
-  onEdit: (section: PrepSection) => void;
+  locationId: Id<"locations">;
+  onEdit?: (section: PrepSection) => void;
 }) {
+  const kiosk = useKiosk();
+  // Same rule as requireOrganizationAdmin: order units are a supplier setting.
+  const canEditOrderUnits =
+    usePermission("organization.settings") && !kiosk?.kioskModeEnabled;
+  const orderUnits = canEditOrderUnits ? item.orderUnits : [];
+  const hasUnits = item.units.length > 0 || orderUnits.length > 0;
+  if (!onEdit && !hasUnits) return null;
+  const units = (
+    <UnitItems item={item} orderUnits={orderUnits} locationId={locationId} />
+  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -833,37 +803,131 @@ function EditMenu({
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={`Redigér ${item.productName}`}
+            aria-label={`${onEdit ? "Redigér" : "Enheder for"} ${item.productName}`}
           />
         }
       >
         <EllipsisVerticalIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuItem
-          className="min-h-11"
-          onClick={() => onEdit("ingredients")}
-        >
-          <PencilIcon />
-          Redigér ingredienser
-        </DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11" onClick={() => onEdit("steps")}>
-          <ListChecksIcon />
-          Redigér fremgangsmåde
-        </DropdownMenuItem>
+        {onEdit ? (
+          <>
+            <DropdownMenuItem
+              className="min-h-11"
+              onClick={() => onEdit("ingredients")}
+            >
+              <PencilIcon />
+              Redigér ingredienser
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="min-h-11"
+              onClick={() => onEdit("steps")}
+            >
+              <ListChecksIcon />
+              Redigér fremgangsmåde
+            </DropdownMenuItem>
+            {hasUnits ? (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="min-h-11">
+                  <RulerIcon />
+                  Enheder
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="min-w-56">
+                  {units}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ) : null}
+          </>
+        ) : (
+          units
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-// Name, details, quantity and edit menu, shared by the overview and the single product.
+// The unit the amount is shown in, and the units locations can order in.
+function UnitItems({
+  item,
+  orderUnits,
+  locationId,
+}: {
+  item: Item;
+  orderUnits: Item["orderUnits"];
+  locationId: Id<"locations">;
+}) {
+  const setDisplayUnit = useMutation(api.prepPlans.setDisplayUnit);
+  const setUnitEnabled = useMutation(api.internalOrders.setProductUnitEnabled);
+  const onError = (error: unknown) =>
+    toast.error(getUserErrorMessage(error, "Enheden kunne ikke gemmes"));
+  return (
+    <>
+      {item.units.length ? (
+        <DropdownMenuRadioGroup
+          value={item.displayUnitId ?? "auto"}
+          onValueChange={(value) => {
+            const unit = item.units.find((row) => row.unitId === value);
+            setDisplayUnit({
+              productId: item.productId,
+              unitId: unit?.unitId ?? null,
+            }).catch(onError);
+          }}
+        >
+          <DropdownMenuLabel>Vis mængde i</DropdownMenuLabel>
+          <DropdownMenuRadioItem value="auto" className="min-h-11">
+            Automatisk
+          </DropdownMenuRadioItem>
+          {item.units.map((unit) => (
+            <DropdownMenuRadioItem
+              key={unit.unitId}
+              value={unit.unitId}
+              className="min-h-11"
+            >
+              {unit.name}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      ) : null}
+      {item.units.length && orderUnits.length ? (
+        <DropdownMenuSeparator />
+      ) : null}
+      {orderUnits.length ? (
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Kan bestilles i</DropdownMenuLabel>
+          {orderUnits.map((unit) => (
+            <DropdownMenuCheckboxItem
+              key={unit.unitId}
+              className="min-h-11"
+              closeOnClick={false}
+              checked={unit.enabled}
+              onCheckedChange={(enabled) => {
+                setUnitEnabled({
+                  locationId,
+                  productId: item.productId,
+                  unitId: unit.unitId,
+                  enabled,
+                }).catch(onError);
+              }}
+            >
+              {unit.name}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuGroup>
+      ) : null}
+    </>
+  );
+}
+
+// Name, details, quantity and menu, shared by the overview and the single product.
 function ItemSummary({
   item,
+  locationId,
   large,
   onEdit,
   children,
 }: {
   item: Item;
+  locationId: Id<"locations">;
   large?: boolean;
   onEdit?: (section: PrepSection) => void;
   children: ReactNode;
@@ -881,7 +945,7 @@ function ItemSummary({
         </div>
         <Quantity item={item} large={large} />
       </div>
-      {onEdit ? <EditMenu item={item} onEdit={onEdit} /> : null}
+      <ItemMenu item={item} locationId={locationId} onEdit={onEdit} />
     </div>
   );
 }
@@ -994,6 +1058,7 @@ function PrepList({
           >
             <OverviewItem
               item={item}
+              locationId={plan.locationId}
               pending={pending.has(itemKey(item))}
               onToggle={(checked) => onToggle(item, checked)}
               onOpen={() => onOpen(index)}
@@ -1010,12 +1075,14 @@ function PrepList({
 
 function OverviewItem({
   item,
+  locationId,
   pending,
   onToggle,
   onOpen,
   onEdit,
 }: {
   item: Item;
+  locationId: Id<"locations">;
   pending: boolean;
   onToggle: (checked: boolean) => void;
   onOpen: () => void;
@@ -1032,7 +1099,7 @@ function OverviewItem({
         className="mt-2 size-7 [&_svg]:size-5!"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <ItemSummary item={item} onEdit={onEdit}>
+        <ItemSummary item={item} locationId={locationId} onEdit={onEdit}>
           <button
             type="button"
             onClick={onOpen}
@@ -1051,6 +1118,7 @@ function OverviewItem({
 
 function StepItem({
   item,
+  locationId,
   index,
   count,
   pending,
@@ -1058,6 +1126,7 @@ function StepItem({
   onEdit,
 }: {
   item: Item;
+  locationId: Id<"locations">;
   index: number;
   count: number;
   pending: boolean;
@@ -1070,7 +1139,12 @@ function StepItem({
         <CardDescription>
           Produkt {index + 1} af {count}
         </CardDescription>
-        <ItemSummary item={item} large onEdit={onEdit}>
+        <ItemSummary
+          item={item}
+          locationId={locationId}
+          large
+          onEdit={onEdit}
+        >
           <h2 className="flex min-h-11 items-center text-2xl font-semibold">
             {item.productName}
           </h2>

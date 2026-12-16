@@ -5,6 +5,7 @@ import {
   planWeekdays,
   validPrepDayChoices,
 } from "../lib/prep-days";
+import { orderUnitRule } from "../lib/internal-order-units";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -305,6 +306,68 @@ export const saveSupplier = mutation({
       entityId: id,
       locationId: args.locationId,
       summary: `Intern leverandør gemt med ${productIds.length} Produkter og ${args.allLocations ? "alle" : orderingLocationIds.length} lokationer`,
+    });
+    return null;
+  },
+});
+
+// Allows or blocks ordering one Produkt in one unit. Used from the Prepplan;
+// saveSupplier replaces all of them at once.
+export const setProductUnitEnabled = mutation({
+  args: {
+    locationId: v.id("locations"),
+    productId: v.id("products"),
+    unitId: v.id("units"),
+    enabled: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { locationId, productId, unitId, enabled }) => {
+    const auth = await requireOrganizationAdmin(ctx);
+    const { organizationId } = auth;
+    const [supplier, product] = await Promise.all([
+      getInternalSupplier(ctx, organizationId, locationId),
+      ctx.db.get("products", productId),
+    ]);
+    if (
+      !supplier?.productIds.includes(productId) ||
+      product?.organizationId !== organizationId
+    ) {
+      throw new ConvexError("Produktet kan ikke bestilles her. Opdatér siden.");
+    }
+    const unitIds = new Set([
+      product.defaultUnitId,
+      ...(await listProductUnitOptions(ctx, product)).map((unit) => unit.id),
+    ]);
+    if (!unitIds.has(unitId)) {
+      throw new ConvexError("Enheden findes ikke på produktet");
+    }
+    const unitOverrides = (supplier.unitOverrides ?? []).filter(
+      (item) => item.productId !== productId || item.unitId !== unitId,
+    );
+    // Only differences from the supplier-wide setting are stored.
+    if (enabled === Boolean(supplier.disabledUnitIds?.includes(unitId))) {
+      unitOverrides.push({ productId, unitId, enabled });
+    }
+    const unitEnabled = orderUnitRule({ ...supplier, unitOverrides });
+    if (![...unitIds].some((id) => unitEnabled(productId, id))) {
+      throw new ConvexError("Produktet skal kunne bestilles i mindst én enhed");
+    }
+    if (
+      (supplier.disabledUnitIds?.length ?? 0) + unitOverrides.length >
+      MAX_UNIT_SETTINGS
+    ) {
+      throw new ConvexError("Der er tilpasset for mange enheder");
+    }
+    await ctx.db.patch("internalSuppliers", supplier._id, {
+      unitOverrides,
+      updatedAt: Date.now(),
+    });
+    await recordAudit(ctx, auth, {
+      action: "internalOrders.supplierSaved",
+      entityTable: "internalSuppliers",
+      entityId: supplier._id,
+      locationId,
+      summary: `Bestillingsenheder for ${product.name} blev ændret`,
     });
     return null;
   },
