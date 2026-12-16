@@ -44,6 +44,11 @@ import {
   resolveLocationFilter,
 } from "./lib/auth";
 import { recordAudit } from "./lib/audit";
+import {
+  orderChangeReader,
+  orderDelivery,
+  orderDeliveryValidator,
+} from "./lib/orderChanges";
 import { requireOtherFeaturesUnlocked } from "./lib/countLock";
 import { resolveLocationCurrency } from "./lib/masterData";
 import { addStock, normalizeStock } from "./lib/stock";
@@ -597,6 +602,8 @@ const historyDetailValidator = historySummaryValidator.extend({
   locationId: v.id("locations"),
   receiptUrl: v.union(v.string(), v.null()),
   rows: v.array(orderRowValidator),
+  // What was sent and received. Null until a Transfer or receipt exists.
+  delivery: orderDeliveryValidator,
 });
 
 async function requireInternalSupplier(
@@ -1417,7 +1424,9 @@ export const listHistory = query({
     range: v.optional(v.object({ fromDate: v.string(), toDate: v.string() })),
     paginationOpts: paginationOptsValidator,
   },
-  returns: paginationResultValidator(historySummaryValidator),
+  returns: paginationResultValidator(
+    historySummaryValidator.extend({ quantityChanged: v.boolean() }),
+  ),
   handler: async (ctx, args) => {
     const { organizationId } = await requirePlanner(ctx, args.locationId);
     let range: { from: number; to: number } | undefined;
@@ -1449,7 +1458,16 @@ export const listHistory = query({
       })
       .order("desc")
       .paginate(args.paginationOpts);
-    return { ...result, page: result.page.map(historySummary) };
+    const quantityChanged = orderChangeReader(ctx);
+    return {
+      ...result,
+      page: await Promise.all(
+        result.page.map(async (order) => ({
+          ...historySummary(order),
+          quantityChanged: await quantityChanged(order),
+        })),
+      ),
+    };
   },
 });
 
@@ -1471,6 +1489,7 @@ async function readHistory(ctx: QueryCtx, orderId: Id<"orders">) {
     ...historySummary(order),
     locationId: order.locationId,
     receiptUrl,
+    delivery: await orderDelivery(ctx, order),
     rows: lines.map(
       ({
         productId,

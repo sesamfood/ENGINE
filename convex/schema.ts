@@ -1413,6 +1413,11 @@ export default defineSchema({
     dashboardSummaryTimeZone: v.optional(v.string()),
     // Set when the Transfer fulfils an internal order.
     orderId: v.optional(v.id("orders")),
+    // Whether the sent quantities differ from the order. Missing without an
+    // order, and on transfers from before quantities were compared.
+    sentQuantityChanged: v.optional(v.boolean()),
+    // Whether the received quantities differ from the sent ones.
+    receivedQuantityChanged: v.optional(v.boolean()),
   })
     .index("by_organizationId_and_transferredAt", [
       "organizationId",
@@ -1467,6 +1472,11 @@ export default defineSchema({
     receivedUnitId: v.optional(v.id("units")),
     receivedUnitName: v.optional(v.string()),
     receivedFactorToDefault: v.optional(v.number()),
+    receivedTemperatureCelsius: v.optional(v.number()),
+    // What the internal order asked for, in unitId. Zero for a Produkt that wasn't ordered.
+    orderedQuantity: v.optional(v.number()),
+    // The receiver added the Produkt; the sender never registered it.
+    addedAtReceipt: v.optional(v.boolean()),
   }).index("by_organizationId_and_transferId", [
     "organizationId",
     "transferId",
@@ -1484,6 +1494,8 @@ export default defineSchema({
     deliveryNoteStorageId: v.optional(v.id("_storage")),
     itemCount: v.number(),
     orderId: v.optional(v.id("orders")),
+    // Whether the received quantities differ from the order's.
+    quantityChanged: v.optional(v.boolean()),
   })
     .index("by_organizationId_and_locationId_and_receivedAt", [
       "organizationId",
@@ -1502,10 +1514,35 @@ export default defineSchema({
     quantity: v.number(),
     factorToDefault: v.number(),
     defaultQuantity: v.number(),
+    orderedQuantity: v.optional(v.number()),
   }).index("by_organizationId_and_manualGoodsReceiptId", [
     "organizationId",
     "manualGoodsReceiptId",
   ]),
+
+  // One row per received Transfer or manual goods receipt. Receipts registered
+  // before approval existed have no row and never need one.
+  receiptApprovals: defineTable({
+    organizationId: v.string(),
+    // The receiving location.
+    locationId: v.id("locations"),
+    // Exactly one of these is set.
+    transferId: v.optional(v.id("transfers")),
+    manualGoodsReceiptId: v.optional(v.id("manualGoodsReceipts")),
+    receivedAt: v.number(),
+    status: v.union(v.literal("pending"), v.literal("approved")),
+    approvedAt: v.optional(v.number()),
+    approvedBy: v.optional(v.string()),
+    approvedByName: v.optional(v.string()),
+  })
+    .index("by_organizationId_and_status_and_locationId_and_receivedAt", [
+      "organizationId",
+      "status",
+      "locationId",
+      "receivedAt",
+    ])
+    .index("by_transferId", ["transferId"])
+    .index("by_manualGoodsReceiptId", ["manualGoodsReceiptId"]),
 
   dateLabelSettings: defineTable({
     organizationId: v.string(),
@@ -1582,6 +1619,8 @@ export default defineSchema({
     unitId: v.id("units"),
     // The quantity it was packed for. A changed quantity reopens it.
     quantity: v.number(),
+    // What was loaded, when it deliberately differs from the order.
+    packedQuantity: v.optional(v.number()),
     temperatureCelsius: v.optional(v.number()),
     packedAt: v.number(),
     packedBy: v.string(),

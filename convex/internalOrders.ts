@@ -15,6 +15,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { recordAudit } from "./lib/audit";
+import { orderChangeReader } from "./lib/orderChanges";
 import { listProductUnitOptions } from "./lib/productUnits";
 import {
   forecastSettings,
@@ -433,7 +434,15 @@ const openOrderValidator = v.object({
 // Null when internal orders are not in use, so the Transfer page can hide the tab.
 export const listOpenOrders = query({
   args: {},
-  returns: v.union(v.array(openOrderValidator), v.null()),
+  returns: v.union(
+    v.array(
+      openOrderValidator.extend({
+        // Someone changed a quantity while loading the order.
+        quantityChanged: v.boolean(),
+      }),
+    ),
+    v.null(),
+  ),
   handler: async (ctx) => {
     const auth = await requireTransferManager(ctx, "transfers.new");
     if (auth.disabledFeatures.has("ordering")) return null;
@@ -476,10 +485,12 @@ export const listOpenOrders = query({
       return null;
     }
     orders.sort((left, right) => left.createdAt - right.createdAt);
+    const quantityChanged = orderChangeReader(ctx);
     return await Promise.all(
-      orders
-        .slice(0, MAX_OPEN_ORDERS)
-        .map((order) => openOrderSummary(ctx, order)),
+      orders.slice(0, MAX_OPEN_ORDERS).map(async (order) => ({
+        ...(await openOrderSummary(ctx, order)),
+        quantityChanged: await quantityChanged(order),
+      })),
     );
   },
 });

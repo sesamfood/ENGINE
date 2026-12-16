@@ -7,10 +7,14 @@ import { QuantityInput } from "@/components/quantity-input";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 
 import { ReceiptProductLine, type ReceiptLine } from "./receipt-product-line";
+import { ReceiptTemperatureField } from "./receipt-temperature-field";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
 
 import { PhotoField } from "@/components/photo-field";
 
 import { parseQuantity } from "@/lib/quantity-input";
+
+import { parseTemperature } from "@/lib/temperature";
 
 import { uploadToStorage } from "@/lib/upload-to-storage";
 
@@ -147,6 +151,8 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
   );
   const [unitIds, setUnitIds] = useState(() => initialUnitIds(transfer.items));
   const [additionalLines, setAdditionalLines] = useState<ReceiptLine[]>([]);
+  // Measured temperature per Produkt, however many units it was sent in.
+  const [temperatures, setTemperatures] = useState<Record<string, string>>({});
   const [comment, setComment] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -157,6 +163,43 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
     item,
     quantity: parseQuantity(quantities[item.id] ?? ""),
   }));
+  // Received Produkter with a maximum, each measured on its first received line.
+  const measured = new Map<
+    Id<"products">,
+    { key: string; productName: string; maximum: number; sent: number | null }
+  >();
+  for (const { item, quantity } of received) {
+    if (
+      quantity === null ||
+      quantity === 0 ||
+      item.maxTemperatureCelsius === null ||
+      measured.has(item.productId)
+    ) {
+      continue;
+    }
+    measured.set(item.productId, {
+      key: item.id,
+      productName: item.productName,
+      maximum: item.maxTemperatureCelsius,
+      sent: item.sentTemperatureCelsius,
+    });
+  }
+  for (const line of additionalLines) {
+    const maximum = products.find(
+      (product) => product.id === line.productId,
+    )?.maxTemperatureCelsius;
+    if (maximum === undefined || measured.has(line.productId)) continue;
+    measured.set(line.productId, {
+      key: line.key,
+      productName: line.productName,
+      maximum,
+      sent: null,
+    });
+  }
+  const temperatureDeviations = [...measured].filter(
+    ([productId, { maximum }]) =>
+      (parseTemperature(temperatures[productId] ?? "") ?? -Infinity) > maximum,
+  ).length;
   // Units each line holds, grouped by product, so a row's taken units are a lookup.
   const unitUsesByProduct = useMemo(() => {
     const byProduct = new Map<
@@ -216,7 +259,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
     received.filter(({ quantity }) => quantity !== null && quantity > 0)
       .length + additionalReceivedLineCount;
   const missingLineCount = received.filter(
-    ({ quantity }) => quantity === 0,
+    ({ item, quantity }) => quantity === 0 && item.quantity > 0,
   ).length;
   const deviationCount =
     received.filter(({ item, quantity }) => {
@@ -406,6 +449,18 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
         next[line.key] = "Angiv en mængde større end nul";
       }
     }
+    for (const [productId] of measured) {
+      const temperature = parseTemperature(temperatures[productId] ?? "");
+      if (typeof temperature !== "number") {
+        next[`temperature-${productId}`] =
+          temperature === null
+            ? "Mål temperaturen"
+            : "Angiv en temperatur mellem -100 og 100 med højst én decimal";
+      }
+    }
+    if (temperatureDeviations > 0 && !comment.trim()) {
+      next.comment = "Tilføj en kommentar til temperaturafvigelsen";
+    }
     if (comment.trim().length > MAX_COMMENT_LENGTH) {
       next.comment = "Kommentaren må højst være 500 tegn";
     }
@@ -414,6 +469,29 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
     }
     setErrors(next);
     return Object.keys(next).length === 0;
+  }
+
+  function temperatureField(productId: Id<"products">, lineKey: string) {
+    const product = measured.get(productId);
+    if (product?.key !== lineKey) return null;
+    return (
+      <ReceiptTemperatureField
+        id={`goods-receipt-temperature-${lineKey}`}
+        productName={product.productName}
+        maximum={product.maximum}
+        sent={product.sent}
+        value={temperatures[productId] ?? ""}
+        error={errors[`temperature-${productId}`]}
+        onValueChange={(value) => {
+          setTemperatures((current) => ({ ...current, [productId]: value }));
+          setErrors((current) => {
+            const next = { ...current };
+            delete next[`temperature-${productId}`];
+            return next;
+          });
+        }}
+      />
+    );
   }
 
   function review() {
@@ -465,6 +543,12 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
         transferId: transfer.id,
         items,
         additionalItems,
+        productTemperatures: [...measured.keys()].flatMap((productId) => {
+          const temperature = parseTemperature(temperatures[productId] ?? "");
+          return typeof temperature === "number"
+            ? [{ productId, temperatureCelsius: temperature }]
+            : [];
+        }),
         ...(comment.trim() ? { comment: comment.trim() } : {}),
         ...(deliveryNoteStorageId ? { deliveryNoteStorageId } : {}),
       });
@@ -579,7 +663,12 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
             <CardHeader>
               <CardTitle>Overblik</CardTitle>
               <CardAction>
-                <Badge variant="secondary">Transfer</Badge>
+                <div className="flex flex-wrap justify-end gap-2">
+                  {transfer.sentQuantityChanged ? (
+                    <QuantityChangedBadge />
+                  ) : null}
+                  <Badge variant="secondary">Transfer</Badge>
+                </div>
               </CardAction>
             </CardHeader>
             <CardContent>
@@ -664,7 +753,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                     }));
                     return (
                       <Fragment key={item.id}>
-                        <li className="grid gap-4 py-4 xl:grid-cols-(--grid-cols-delivery-line) xl:items-center">
+                        <li className="grid gap-4 py-4 2xl:grid-cols-(--grid-cols-delivery-line) 2xl:items-center">
                           <div className="flex min-w-0 items-center gap-3">
                             {item.imageUrl ? (
                               <Image
@@ -687,7 +776,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-4 xl:contents">
+                          <div className="grid grid-cols-2 gap-4 2xl:contents">
                             <Field>
                               <FieldLabel
                                 htmlFor={`goods-receipt-unit-${item.id}`}
@@ -734,10 +823,20 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                                 {quantityFormatter.format(sent)}{" "}
                                 {selectedUnit.name}
                               </span>
+                              {item.orderedQuantity !== null &&
+                              item.orderedQuantity !== item.quantity ? (
+                                <span className="text-sm text-destructive tabular-nums">
+                                  Bestilt:{" "}
+                                  {quantityFormatter.format(
+                                    item.orderedQuantity,
+                                  )}{" "}
+                                  {item.unitName}
+                                </span>
+                              ) : null}
                             </Field>
                           </div>
 
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start xl:justify-end">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start 2xl:justify-end">
                             <Field
                               className="sm:w-auto"
                               data-invalid={Boolean(errors[item.id])}
@@ -782,6 +881,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                               Alt modtaget
                             </Button>
                           </div>
+                          {temperatureField(item.productId, item.id)}
                         </li>
                         {index < transfer.items.length - 1 ||
                         additionalLines.length > 0 ? (
@@ -809,7 +909,9 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                           }
                           onRemove={() => removeAdditionalLine(line.key)}
                           error={errors[line.key]}
-                        />
+                        >
+                          {temperatureField(line.productId, line.key)}
+                        </ReceiptProductLine>
                         {index < additionalLines.length - 1 ? (
                           <Separator />
                         ) : null}
@@ -839,7 +941,9 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
               <CardHeader>
                 <CardTitle>Kommentar</CardTitle>
                 <CardDescription>
-                  Tilføj eventuelt en kommentar til modtagelsen.
+                  {temperatureDeviations > 0
+                    ? "Påkrævet, fordi en temperatur er over maksimum."
+                    : "Tilføj eventuelt en kommentar til modtagelsen."}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -902,6 +1006,9 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
               {deviationCount > 0
                 ? `${deviationCount} produktlinje${deviationCount === 1 ? "" : "r"} afviger fra transferen. Kun de angivne mængder flyttes, og registreringen kan ikke redigeres bagefter.`
                 : "Alle produktlinjer matcher det sendte antal. Mængderne flyttes nu til modtagerlokationen, og registreringen kan ikke redigeres bagefter."}
+              {temperatureDeviations > 0
+                ? ` ${temperatureDeviations} temperatur${temperatureDeviations === 1 ? "" : "er"} er over maksimum.`
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

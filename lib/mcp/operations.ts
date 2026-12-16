@@ -4069,6 +4069,20 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     requiredPermissions: ["goodsReceipts.register"],
   },
   {
+    id: "goodsReceipts.listPendingApprovals",
+    group: "goodsReceipts",
+    title: "Hent varemodtagelser, der mangler godkendelse",
+    description:
+      "Henter en lokations modtagne transfers og manuelle varemodtagelser, som endnu ikke er godkendt, med bestilte, sendte og modtagne mængder og temperaturer (højst 25, ældste først).",
+    convexKind: "query",
+    effect: "read",
+    ref: api.receiptApprovals.listPending,
+    convexRefName: "api.receiptApprovals.listPending",
+    inputSchema: z.object({ locationId: locationField }).strict(),
+    feature: "goodsReceipts",
+    requiredPermissions: ["goodsReceipts.approve"],
+  },
+  {
     id: "waste.listRegistrations",
     group: "waste",
     title: "Hent Waste-registreringer (pagineret)",
@@ -4300,6 +4314,31 @@ export const OPERATIONS: readonly OperationDefinition[] = [
           .describe("historyNextRevision eller nextRevision fra forrige svar."),
       })
       .strict(),
+    feature: "foodSafety",
+    requiredPermissions: ["foodSafety.view"],
+  },
+  {
+    id: "foodSafety.listTraceability",
+    group: "foodSafety",
+    title: "Hent sporbarhed for modtagne varer (pagineret)",
+    description:
+      "Henter godkendte transfers og varemodtagelser på en modtagende lokation med datoer, temperaturer, produkter og mængder. Perioden gælder modtagelsesdatoen.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.receiptApprovals.listTraceability,
+    convexRefName: "api.receiptApprovals.listTraceability",
+    inputSchema: dateRangeSchema(366, {
+      locationId: locationField,
+      ...paginationFields,
+      numItems: z
+        .number()
+        .int()
+        .min(1)
+        .max(25)
+        .default(25)
+        .describe("Antal elementer pr. side (1–25, standard 25)."),
+    }),
+    buildArgs: (input) => withPagination(withDateKeys(input)),
     feature: "foodSafety",
     requiredPermissions: ["foodSafety.view"],
   },

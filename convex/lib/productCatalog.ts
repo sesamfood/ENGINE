@@ -36,6 +36,8 @@ export const activeProductCatalogValidator = v.object({
   categories: v.array(activeProductCategoryValidator),
   imageUrl: v.union(v.string(), v.null()),
   defaultUnitId: v.id("units"),
+  // Set for temperature tracked Produkter.
+  maxTemperatureCelsius: v.optional(v.number()),
   units: v.array(
     v.object({
       id: v.id("units"),
@@ -385,6 +387,7 @@ async function hydrateActiveProductCatalog(
       })),
       imageUrl: imageUrls[index],
       defaultUnitId: product.defaultUnitId,
+      maxTemperatureCelsius: product.maxTemperatureCelsius,
       units: productUnits[index].flatMap((row) => {
         const unit = unitsById.get(row.unitId);
         const container = row.containerId

@@ -18,6 +18,8 @@ import { toast } from "sonner";
 import { DatePicker } from "@/components/date-picker";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useLocationAccess, usePermission } from "@/components/app-shell";
+import { ReceiptLines } from "@/components/goods-receipts/receipt-lines";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
 import { LocationField } from "@/components/location-field";
 import {
   AlertDialog,
@@ -116,7 +118,13 @@ function formatPeriod(fromDate: string, toDate: string) {
   return `${dateFormatter.format(new Date(`${fromDate}T00:00:00Z`))} til ${dateFormatter.format(new Date(`${toDate}T00:00:00Z`))}`;
 }
 
-function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
+function OrderDetails({
+  orderId,
+  quantityChanged,
+}: {
+  orderId: Id<"orders">;
+  quantityChanged: boolean;
+}) {
   const order = useQuery(api.ordering.getHistory, { orderId });
   const convex = useConvex();
   const canExport = usePermission("ordering.export");
@@ -223,8 +231,11 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
     <>
       <DialogHeader>
         <DialogTitle>
-          {isSupermarket ? "Supermarkedsindkøb" : "Bestilling"} fra{" "}
-          {timestampFormatter.format(order.createdAt)}
+          <span className="mr-8 flex flex-wrap items-center gap-2">
+            {isSupermarket ? "Supermarkedsindkøb" : "Bestilling"} fra{" "}
+            {timestampFormatter.format(order.createdAt)}
+            {quantityChanged ? <QuantityChangedBadge /> : null}
+          </span>
         </DialogTitle>
         <DialogDescription>{order.locationName}</DialogDescription>
       </DialogHeader>
@@ -306,6 +317,18 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
                   : order.fulfillmentStatus === "cancelled"
                     ? "Annulleret"
                     : "Transfer oprettet"}
+              </dd>
+            </div>
+          ) : null}
+          {order.delivery?.received ? (
+            <div>
+              <dt className="text-muted-foreground">Varemodtagelse</dt>
+              <dd>
+                {order.delivery.approvalStatus === "approved"
+                  ? "Modtaget og godkendt"
+                  : order.delivery.approvalStatus === "pending"
+                    ? "Modtaget, afventer godkendelse"
+                    : "Modtaget"}
               </dd>
             </div>
           ) : null}
@@ -393,6 +416,18 @@ function OrderDetails({ orderId }: { orderId: Id<"orders"> }) {
               />
             </div>
           </div>
+        ) : null}
+        {order.delivery?.quantityChanged ? (
+          <section className="flex flex-col gap-1">
+            <h3 className="text-sm font-medium text-destructive">
+              Ændrede mængder
+            </h3>
+            <ReceiptLines
+              lines={order.delivery.lines.filter(
+                (line) => line.quantityChanged,
+              )}
+            />
+          </section>
         ) : null}
         <div className="shrink-0 overflow-hidden rounded-lg border">
           <Table>
@@ -583,7 +618,7 @@ function HistoryList({
                     key={order._id}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Åbn bestilling fra ${timestampFormatter.format(order.createdAt)}`}
+                    aria-label={`Åbn bestilling fra ${timestampFormatter.format(order.createdAt)}${order.quantityChanged ? " med ændret antal" : ""}`}
                     aria-haspopup="dialog"
                     appearance="selectable"
                     className="h-14 cursor-pointer"
@@ -596,7 +631,10 @@ function HistoryList({
                     }}
                   >
                     <TableCell>
-                      {timestampFormatter.format(order.createdAt)}
+                      <span className="flex flex-wrap items-center gap-2">
+                        {timestampFormatter.format(order.createdAt)}
+                        {order.quantityChanged ? <QuantityChangedBadge /> : null}
+                      </span>
                     </TableCell>
                     <TableCell>
                       {order.orderType === "supermarket"
@@ -644,7 +682,7 @@ function HistoryList({
                 <Card
                   role="button"
                   tabIndex={0}
-                  aria-label={`Åbn bestilling fra ${timestampFormatter.format(order.createdAt)}`}
+                  aria-label={`Åbn bestilling fra ${timestampFormatter.format(order.createdAt)}${order.quantityChanged ? " med ændret antal" : ""}`}
                   aria-haspopup="dialog"
                   appearance="menu"
                   className="cursor-pointer"
@@ -658,7 +696,10 @@ function HistoryList({
                 >
                   <CardHeader>
                     <CardTitle>
-                      {timestampFormatter.format(order.createdAt)}
+                      <span className="flex flex-wrap items-center gap-2">
+                        {timestampFormatter.format(order.createdAt)}
+                        {order.quantityChanged ? <QuantityChangedBadge /> : null}
+                      </span>
                     </CardTitle>
                     {order.fulfillmentStatus ||
                     order.orderType === "supermarket" ? (
@@ -725,7 +766,14 @@ function HistoryList({
       >
         <DialogContent className="max-h-(--spacing-dialog-dynamic) grid-rows-(--grid-rows-panel) sm:max-w-2xl">
           {selectedOrderId ? (
-            <OrderDetails key={selectedOrderId} orderId={selectedOrderId} />
+            <OrderDetails
+              key={selectedOrderId}
+              orderId={selectedOrderId}
+              quantityChanged={results.some(
+                (order) =>
+                  order._id === selectedOrderId && order.quantityChanged,
+              )}
+            />
           ) : (
             <DialogHeader>
               <DialogTitle>Bestilling</DialogTitle>

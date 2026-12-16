@@ -120,6 +120,10 @@ export type EditableTransfer = {
     maxTemperatureCelsius: number | null;
     receivedQuantity: number | null;
     receivedUnitName: string | null;
+    receivedTemperatureCelsius: number | null;
+    orderedQuantity: number | null;
+    addedAtReceipt: boolean;
+    receivedQuantityChanged: boolean;
   }>;
 };
 
@@ -283,6 +287,8 @@ export function TransferForm({
   );
   // A Transfer for an internal order keeps the order's locations.
   const locationsLocked = Boolean(order || transfer?.orderId);
+  // An ordered Produkt can stay on the Transfer with nothing sent.
+  const minQuantity = locationsLocked ? 0 : 1;
   const [responsibleUserId, setResponsibleUserId] = useState<string | null>(
     transfer?.responsibleUserId ?? null,
   );
@@ -704,7 +710,7 @@ export function TransferForm({
       nextErrors.transferredAt = "Angiv et gyldigt tidspunkt";
     }
     if (lines.length === 0) nextErrors.items = "Tilføj mindst ét produkt";
-    if (lines.some((line) => line.quantity <= 0)) {
+    if (lines.some((line) => line.quantity < minQuantity)) {
       nextErrors.items = "Mængden skal være større end nul";
     }
     if (lines.some(hasMissingUnit)) {
@@ -731,7 +737,11 @@ export function TransferForm({
           "Angiv en temperatur mellem -100 og 100 °C med højst én decimal";
         continue;
       }
-      if (state.maxTemperatureCelsius !== null && parsedTemperature === null) {
+      if (
+        state.maxTemperatureCelsius !== null &&
+        parsedTemperature === null &&
+        group.some((line) => line.quantity > 0)
+      ) {
         nextErrors[errorKey] = "Angiv en temperatur for dette produkt";
         continue;
       }
@@ -1250,6 +1260,7 @@ export function TransferForm({
                               unavailableUnitIds={usedUnitIds}
                               quantity={line.quantity}
                               integer
+                              min={minQuantity}
                               onUnitChange={(unitId) => {
                                 setLines((current) =>
                                   current.map((item) =>
@@ -1273,7 +1284,7 @@ export function TransferForm({
                                       ? {
                                           ...item,
                                           quantity: Math.max(
-                                            1,
+                                            minQuantity,
                                             Math.floor(next),
                                           ),
                                         }

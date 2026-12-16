@@ -146,6 +146,7 @@ import type * as lib_monthlyKpiValidators from "../lib/monthlyKpiValidators.js";
 import type * as lib_notion from "../lib/notion.js";
 import type * as lib_openStreetMap from "../lib/openStreetMap.js";
 import type * as lib_openingHours from "../lib/openingHours.js";
+import type * as lib_orderChanges from "../lib/orderChanges.js";
 import type * as lib_orderForecastSettings from "../lib/orderForecastSettings.js";
 import type * as lib_organizationTheme from "../lib/organizationTheme.js";
 import type * as lib_platformAuth from "../lib/platformAuth.js";
@@ -155,6 +156,7 @@ import type * as lib_productCategories from "../lib/productCategories.js";
 import type * as lib_productStock from "../lib/productStock.js";
 import type * as lib_productUnits from "../lib/productUnits.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_receiptLines from "../lib/receiptLines.js";
 import type * as lib_resend from "../lib/resend.js";
 import type * as lib_roleNames from "../lib/roleNames.js";
 import type * as lib_roles from "../lib/roles.js";
@@ -200,6 +202,7 @@ import type * as platform_testOrganizations from "../platform/testOrganizations.
 import type * as platformMembers from "../platformMembers.js";
 import type * as prepPlans from "../prepPlans.js";
 import type * as presence from "../presence.js";
+import type * as receiptApprovals from "../receiptApprovals.js";
 import type * as rest_catalog from "../rest/catalog.js";
 import type * as rest_employees from "../rest/employees.js";
 import type * as rest_lib from "../rest/lib.js";
@@ -370,6 +373,7 @@ declare const fullApi: ApiFromModules<{
   "lib/notion": typeof lib_notion;
   "lib/openStreetMap": typeof lib_openStreetMap;
   "lib/openingHours": typeof lib_openingHours;
+  "lib/orderChanges": typeof lib_orderChanges;
   "lib/orderForecastSettings": typeof lib_orderForecastSettings;
   "lib/organizationTheme": typeof lib_organizationTheme;
   "lib/platformAuth": typeof lib_platformAuth;
@@ -379,6 +383,7 @@ declare const fullApi: ApiFromModules<{
   "lib/productStock": typeof lib_productStock;
   "lib/productUnits": typeof lib_productUnits;
   "lib/rateLimits": typeof lib_rateLimits;
+  "lib/receiptLines": typeof lib_receiptLines;
   "lib/resend": typeof lib_resend;
   "lib/roleNames": typeof lib_roleNames;
   "lib/roles": typeof lib_roles;
@@ -424,6 +429,7 @@ declare const fullApi: ApiFromModules<{
   platformMembers: typeof platformMembers;
   prepPlans: typeof prepPlans;
   presence: typeof presence;
+  receiptApprovals: typeof receiptApprovals;
   "rest/catalog": typeof rest_catalog;
   "rest/employees": typeof rest_employees;
   "rest/lib": typeof rest_lib;

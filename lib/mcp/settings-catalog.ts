@@ -88,6 +88,7 @@ const productTypeIdsList = PRODUCT_TYPES.map((item) => item.value);
 export const FOOD_SAFETY_PAGES = [
   "foodSafety.today",
   "foodSafety.overview",
+  "foodSafety.traceability",
   "foodSafety.documentation",
   "foodSafety.allergens",
   "foodSafety.guidance",

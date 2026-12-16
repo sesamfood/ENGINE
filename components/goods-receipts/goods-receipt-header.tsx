@@ -96,7 +96,10 @@ export function GoodsReceiptHeader({
     const location = locations.find((item) => item.id === value);
     if (!location) return;
     setRegistrationLocation(organizationId, location.id);
-    if (pathname !== "/goods-receipts") {
+    if (
+      pathname !== "/goods-receipts" &&
+      pathname !== "/goods-receipts/approvals"
+    ) {
       router.push("/goods-receipts", { scroll: false });
     }
   }

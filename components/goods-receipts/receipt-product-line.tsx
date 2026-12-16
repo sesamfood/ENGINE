@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PackageIcon } from "lucide-react";
 import Image from "next/image";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 export type ReceiptLine = {
   key: string;
@@ -20,8 +20,9 @@ export type ReceiptLine = {
 
 export function ReceiptProductLine({
   line,
+  children,
   ...controls
-}: { line: ReceiptLine } & Omit<
+}: { line: ReceiptLine; children?: ReactNode } & Omit<
   ComponentProps<typeof ProductUnitLine>,
   "lineKey" | "productName" | "units" | "unitId" | "quantity"
 >) {
@@ -56,6 +57,7 @@ export function ReceiptProductLine({
         quantity={line.quantity}
         {...controls}
       />
+      {children}
     </li>
   );
 }

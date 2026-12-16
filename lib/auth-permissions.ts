@@ -132,6 +132,10 @@ export const permissionCatalog = [
         label: "Registrere varemodtagelser",
       },
       {
+        id: "goodsReceipts.approve",
+        label: "Godkende modtagne transfers og varemodtagelser",
+      },
+      {
         id: "goodsReceipts.settings",
         label: "Administrere indstillinger for varemodtagelse",
       },

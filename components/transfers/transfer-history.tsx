@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import { DatePicker } from "@/components/date-picker";
 import { useDelayedLoading } from "@/components/catalog/use-delayed-loading";
 import { usePermission } from "@/components/app-shell";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
 import {
   TransferForm,
   type EditableTransfer,
@@ -106,12 +107,21 @@ type TransferListRow = {
   totalQuantity: number;
   hasTemperatureDeviation: boolean;
   receiptStatus: "pending" | "registered" | null;
+  sentQuantityChanged: boolean;
+  receivedQuantityChanged: boolean;
 };
 
 type TransferDetail = EditableTransfer & {
   fromLocationName: string;
   toLocationName: string;
   responsibleName: string;
+  sentQuantityChanged: boolean;
+  receivedQuantityChanged: boolean;
+  approval: {
+    status: "pending" | "approved";
+    approvedAt: number | null;
+    approvedByName: string | null;
+  } | null;
 };
 
 type ExportRow = {
@@ -673,7 +683,7 @@ export function TransferHistory() {
                   key={transfer.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Åbn transfer fra ${transfer.fromLocationName} til ${transfer.toLocationName}${transfer.hasTemperatureDeviation ? " med temperaturafvigelse" : ""}`}
+                  aria-label={`Åbn transfer fra ${transfer.fromLocationName} til ${transfer.toLocationName}${transfer.hasTemperatureDeviation ? " med temperaturafvigelse" : ""}${transfer.sentQuantityChanged || transfer.receivedQuantityChanged ? ", antal ændret" : ""}`}
                   appearance="selectable"
                   className="cursor-pointer"
                   onClick={() => openTransfer(transfer.id)}
@@ -707,6 +717,10 @@ export function TransferHistory() {
                       <span>
                         {dateTimeFormatter.format(transfer.transferredAt)}
                       </span>
+                      {transfer.sentQuantityChanged ||
+                      transfer.receivedQuantityChanged ? (
+                        <QuantityChangedBadge />
+                      ) : null}
                     </span>
                   </TableCell>
                   <TableCell>{transfer.fromLocationName}</TableCell>
@@ -870,7 +884,13 @@ export function TransferHistory() {
         >
           <DialogHeader>
             <DialogTitle>
-              {isEditing ? "Redigér transfer" : "Transfer"}
+              <span className="flex flex-wrap items-center gap-2">
+                {isEditing ? "Redigér transfer" : "Transfer"}
+                {transferDetail?.sentQuantityChanged ||
+                transferDetail?.receivedQuantityChanged ? (
+                  <QuantityChangedBadge />
+                ) : null}
+              </span>
             </DialogTitle>
             <DialogDescription>
               {transferDetail
@@ -903,7 +923,7 @@ export function TransferHistory() {
           ) : null}
 
           {transferDetail && !isEditing ? (
-            <div className="flex flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-4">
               <dl className="grid gap-2 text-sm sm:grid-cols-2">
                 <div>
                   <dt className="text-muted-foreground">Ansvarlig</dt>
@@ -941,6 +961,16 @@ export function TransferHistory() {
                     </dd>
                   </div>
                 ) : null}
+                {transferDetail.approval ? (
+                  <div>
+                    <dt className="text-muted-foreground">Godkendelse</dt>
+                    <dd className="font-medium">
+                      {transferDetail.approval.approvedAt !== null
+                        ? `Godkendt ${dateTimeFormatter.format(transferDetail.approval.approvedAt)} af ${transferDetail.approval.approvedByName}`
+                        : "Afventer"}
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
               <div className="overflow-hidden rounded-xl border">
                 <Table>
@@ -948,11 +978,21 @@ export function TransferHistory() {
                     <TableRow>
                       <TableHead>Produkt</TableHead>
                       <TableHead>Enhed</TableHead>
+                      {transferDetail.orderId ? (
+                        <TableHead className="text-right">Bestilt</TableHead>
+                      ) : null}
                       <TableHead className="text-right">Sendt</TableHead>
                       {transferDetail.receiptStatus === "registered" ? (
                         <TableHead className="text-right">Modtaget</TableHead>
                       ) : null}
-                      <TableHead className="text-right">Temperatur</TableHead>
+                      <TableHead className="text-right">
+                        Temperatur sendt
+                      </TableHead>
+                      {transferDetail.receiptStatus === "registered" ? (
+                        <TableHead className="text-right">
+                          Temperatur modtaget
+                        </TableHead>
+                      ) : null}
                       <TableHead className="text-right">
                         Maks. temperatur
                       </TableHead>
@@ -988,16 +1028,37 @@ export function TransferHistory() {
                             </div>
                           </TableCell>
                           <TableCell>{item.unitName}</TableCell>
+                          {transferDetail.orderId ? (
+                            <TableCell appearance="numeric" className="text-right">
+                              {item.orderedQuantity ?? "–"}
+                            </TableCell>
+                          ) : null}
                           <TableCell appearance="numeric" className="text-right">
-                            {item.quantity}
+                            <span
+                              className={cn(
+                                item.orderedQuantity !== null &&
+                                  !item.addedAtReceipt &&
+                                  item.orderedQuantity !== item.quantity &&
+                                  "text-destructive",
+                              )}
+                            >
+                              {item.addedAtReceipt ? 0 : item.quantity}
+                            </span>
                           </TableCell>
                           {transferDetail.receiptStatus === "registered" ? (
                             <TableCell appearance="numeric" className="text-right">
-                              {item.receivedQuantity ?? 0}
-                              {item.receivedUnitName &&
-                              item.receivedUnitName !== item.unitName
-                                ? ` ${item.receivedUnitName}`
-                                : null}
+                              <span
+                                className={cn(
+                                  item.receivedQuantityChanged &&
+                                    "text-destructive",
+                                )}
+                              >
+                                {item.receivedQuantity ?? 0}
+                                {item.receivedUnitName &&
+                                item.receivedUnitName !== item.unitName
+                                  ? ` ${item.receivedUnitName}`
+                                  : null}
+                              </span>
                             </TableCell>
                           ) : null}
                           <TableCell appearance="numeric" className="text-right">
@@ -1015,6 +1076,22 @@ export function TransferHistory() {
                               ) : null}
                             </span>
                           </TableCell>
+                          {transferDetail.receiptStatus === "registered" ? (
+                            <TableCell appearance="numeric" className="text-right">
+                              <span
+                                className={cn(
+                                  item.receivedTemperatureCelsius !== null &&
+                                    maximum !== null &&
+                                    item.receivedTemperatureCelsius > maximum &&
+                                    "text-warning",
+                                )}
+                              >
+                                {item.receivedTemperatureCelsius === null
+                                  ? "Ikke registreret"
+                                  : `${formatTemperature(item.receivedTemperatureCelsius)} °C`}
+                              </span>
+                            </TableCell>
+                          ) : null}
                           <TableCell appearance="numeric" className="text-right">
                             {maximum === null
                               ? "Ikke angivet"

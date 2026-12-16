@@ -14,6 +14,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
+import { QuantityChangedBadge } from "@/components/quantity-changed-badge";
 import { TransferForm } from "@/components/transfers/transfer-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -187,6 +188,7 @@ export function InternalOrders({
                     {dateTimeFormatter.format(item.createdAt)} ·{" "}
                     {item.createdByName}
                   </CardDescription>
+                  {item.quantityChanged ? <QuantityChangedBadge /> : null}
                   <CardAction>
                     <Badge variant="secondary">{item.itemCount} Produkter</Badge>
                   </CardAction>

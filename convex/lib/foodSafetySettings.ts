@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 export const foodSafetyPageValidator = v.union(
   v.literal("foodSafety.today"),
   v.literal("foodSafety.overview"),
+  v.literal("foodSafety.traceability"),
   v.literal("foodSafety.documentation"),
   v.literal("foodSafety.allergens"),
   v.literal("foodSafety.guidance"),

@@ -20,7 +20,8 @@ import {
   dashboardSummaryTimeZone,
   reconcileDashboardSummary,
 } from "./lib/dashboardSummaries";
-import { transferAggregates } from "./lib/transferAggregates";
+import { compareWithOrder, receivedDiffers } from "./lib/receiptLines";
+import { requireTemperature, transferAggregates } from "./lib/transferAggregates";
 import { requestDashboardSummaryRebuild } from "./dashboardSummaries";
 import { requireOpenOrder } from "./internalOrders";
 import { preserveStorageOwnership } from "./lib/storageOwnership";
@@ -93,10 +94,21 @@ const transferHeaderValidator = v.object({
     v.literal("registered"),
     v.null(),
   ),
+  sentQuantityChanged: v.boolean(),
+  receivedQuantityChanged: v.boolean(),
 });
 
 const transferDetailValidator = transferHeaderValidator.extend({
   orderId: v.union(v.id("orders"), v.null()),
+  // Null when the receipt is missing or from before approval existed.
+  approval: v.union(
+    v.object({
+      status: v.union(v.literal("pending"), v.literal("approved")),
+      approvedAt: v.union(v.number(), v.null()),
+      approvedByName: v.union(v.string(), v.null()),
+    }),
+    v.null(),
+  ),
   fromLocationId: v.id("locations"),
   toLocationId: v.id("locations"),
   responsibleUserId: v.string(),
@@ -112,6 +124,10 @@ const transferDetailValidator = transferHeaderValidator.extend({
       maxTemperatureCelsius: v.union(v.number(), v.null()),
       receivedQuantity: v.union(v.number(), v.null()),
       receivedUnitName: v.union(v.string(), v.null()),
+      receivedTemperatureCelsius: v.union(v.number(), v.null()),
+      orderedQuantity: v.union(v.number(), v.null()),
+      addedAtReceipt: v.boolean(),
+      receivedQuantityChanged: v.boolean(),
     }),
   ),
 });
@@ -220,20 +236,9 @@ async function hydrateTransferHeader(
     comment: transfer.comment ?? null,
     ...aggregates,
     receiptStatus: transfer.receiptStatus ?? null,
+    sentQuantityChanged: transfer.sentQuantityChanged === true,
+    receivedQuantityChanged: transfer.receivedQuantityChanged === true,
   };
-}
-
-function requireTemperature(value: number) {
-  if (
-    !Number.isFinite(value) ||
-    value < -100 ||
-    value > 100 ||
-    !Number.isInteger(value * 10)
-  ) {
-    throw new ConvexError(
-      "Temperaturen skal være mellem -100 og 100 med højst én decimal",
-    );
-  }
 }
 
 async function resolveResponsibleName(
@@ -321,6 +326,8 @@ async function prepareTransfer(
   args: TransferInput,
   existingTransfer?: Doc<"transfers">,
   existingItems: Doc<"transferItems">[] = [],
+  // An ordered Produkt that wasn't loaded stays on the Transfer with quantity 0.
+  fulfilsOrder = false,
 ) {
   if (args.fromLocationId === args.toLocationId) {
     throw new ConvexError("Fra- og til-lokation skal være forskellige");
@@ -421,7 +428,11 @@ async function prepareTransfer(
   }> = [];
 
   for (const item of args.items) {
-    if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+    if (
+      !Number.isFinite(item.quantity) ||
+      item.quantity < 0 ||
+      (item.quantity === 0 && !fulfilsOrder)
+    ) {
       throw new ConvexError("Mængden skal være større end nul");
     }
     const pairKey = `${item.productId}:${item.unitId}`;
@@ -485,6 +496,8 @@ async function prepareTransfer(
 
   const temperaturesByProduct = new Map<Id<"products">, TemperatureSnapshot>();
   for (const item of resolvedItems) {
+    // Nothing was sent, so there is nothing to measure.
+    if (item.quantity === 0) continue;
     temperaturesByProduct.set(item.productId, {
       temperatureCelsius: item.temperatureCelsius,
       maxTemperatureCelsius: item.maxTemperatureCelsius,
@@ -636,9 +649,15 @@ export async function insertTransfer(
     ctx,
     organizationId,
     args,
+    undefined,
+    undefined,
+    order !== null,
   );
   const summaryTimeZone = await dashboardSummaryTimeZone(ctx, organizationId);
   const aggregates = transferAggregates(resolvedItems);
+  const comparison = order
+    ? await compareWithOrder(ctx, organizationId, order._id, resolvedItems)
+    : null;
   // Every Transfer waits for a goods receipt, unless goods receipts are
   // turned off and nothing could accept it. Internal orders always wait.
   const receiptRequired =
@@ -657,6 +676,7 @@ export async function insertTransfer(
     ...aggregates,
     dashboardSummaryTimeZone: summaryTimeZone,
     ...(order ? { orderId: order._id } : {}),
+    ...(comparison ? { sentQuantityChanged: comparison.changed } : {}),
   });
   if (order) {
     await ctx.db.patch("orders", order._id, {
@@ -678,7 +698,7 @@ export async function insertTransfer(
     );
   }
 
-  for (const item of resolvedItems) {
+  for (const [index, item] of resolvedItems.entries()) {
     await ctx.db.insert("transferItems", {
       organizationId,
       transferId,
@@ -690,6 +710,7 @@ export async function insertTransfer(
       factorToDefault: item.factorToDefault,
       temperatureCelsius: item.temperatureCelsius,
       maxTemperatureCelsius: item.maxTemperatureCelsius,
+      orderedQuantity: comparison?.orderedQuantities[index],
     });
   }
 
@@ -761,7 +782,16 @@ export const updateTransfer = mutation({
       args,
       transfer,
       existingItems,
+      transfer.orderId !== undefined,
     );
+    const comparison = transfer.orderId
+      ? await compareWithOrder(
+          ctx,
+          organizationId,
+          transfer.orderId,
+          resolvedItems,
+        )
+      : null;
     const summaryTimeZone = await dashboardSummaryTimeZone(ctx, organizationId);
     const aggregates = transferAggregates(resolvedItems);
 
@@ -798,11 +828,12 @@ export const updateTransfer = mutation({
       transferredAt: args.transferredAt,
       ...aggregates,
       dashboardSummaryTimeZone: summaryTimeZone,
+      ...(comparison ? { sentQuantityChanged: comparison.changed } : {}),
     });
     for (const item of existingItems) {
       await ctx.db.delete("transferItems", item._id);
     }
-    for (const item of resolvedItems) {
+    for (const [index, item] of resolvedItems.entries()) {
       await ctx.db.insert("transferItems", {
         organizationId,
         transferId: transfer._id,
@@ -814,6 +845,7 @@ export const updateTransfer = mutation({
         factorToDefault: item.factorToDefault,
         temperatureCelsius: item.temperatureCelsius,
         maxTemperatureCelsius: item.maxTemperatureCelsius,
+        orderedQuantity: comparison?.orderedQuantities[index],
       });
     }
 
@@ -1016,13 +1048,22 @@ export const getTransfer = query({
         q.eq("organizationId", organizationId).eq("transferId", transfer._id),
       )
       .take(MAX_TRANSFER_ITEMS);
-    const [items, header] = await Promise.all([
+    const [items, header, approval] = await Promise.all([
       itemsQuery,
       hydrateTransferHeader(ctx, transfer, itemsQuery),
+      ctx.db
+        .query("receiptApprovals")
+        .withIndex("by_transferId", (q) => q.eq("transferId", transfer._id))
+        .unique(),
     ]);
     return {
       ...header,
       orderId: transfer.orderId ?? null,
+      approval: approval && {
+        status: approval.status,
+        approvedAt: approval.approvedAt ?? null,
+        approvedByName: approval.approvedByName ?? null,
+      },
       fromLocationId: transfer.fromLocationId,
       toLocationId: transfer.toLocationId,
       responsibleUserId: transfer.responsibleUserId,
@@ -1037,6 +1078,10 @@ export const getTransfer = query({
         maxTemperatureCelsius: item.maxTemperatureCelsius ?? null,
         receivedQuantity: item.receivedQuantity ?? null,
         receivedUnitName: item.receivedUnitName ?? null,
+        receivedTemperatureCelsius: item.receivedTemperatureCelsius ?? null,
+        orderedQuantity: item.orderedQuantity ?? null,
+        addedAtReceipt: item.addedAtReceipt === true,
+        receivedQuantityChanged: receivedDiffers(item),
       })),
     };
   },

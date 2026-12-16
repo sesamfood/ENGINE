@@ -37,8 +37,9 @@ import {
   SunIcon,
   ChefHatIcon,
 } from "lucide-react";
-import { useConvexAuth, useMutation } from "convex/react";
+import { useConvex, useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
+import type { FunctionReturnType } from "convex/server";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
@@ -77,6 +78,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -131,6 +133,7 @@ import { clearLocalDrafts } from "@/lib/local-draft";
 import { useLastDefined } from "@/lib/use-last-defined";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
+import { setRegistrationLocation } from "@/lib/waste-prefs";
 import { featureForPath, featureLabels, type FeatureId } from "@/lib/features";
 import { OrganizationTheme } from "@/components/organization/organization-theme";
 import { kioskDestinationMatches, type KioskDestinationId } from "@/lib/kiosk";
@@ -250,6 +253,8 @@ const KioskDayContext = createContext<KioskDayState | null>(null);
 
 export const KIOSK_DAY_PATH = "/day-tasks";
 const END_OF_DAY_DISMISSED_KEY = "engine.kiosk-day.dismissed";
+
+const APPROVAL_PROMPT_KEY = "engine.receipt-approvals.prompted";
 
 const KIOSK_WAKE_LOCK_KEY = "engine.kiosk.keep-screen-on";
 
@@ -932,6 +937,89 @@ function KioskDayPrompts() {
           <AlertDialogAction size="lg" render={<Link href={KIOSK_DAY_PATH} />} nativeButton={false}>
             Gå til lukning
           </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+// Tells approvers about received goods waiting for them, once per login and tab.
+function ReceiptApprovalPrompt() {
+  const convex = useConvex();
+  const router = useRouter();
+  const access = useAccess();
+  const countLocked = useContext(FeatureLockContext);
+  const { data: session } = authClient.useSession();
+  const organizationId = useActiveOrganization().data?.id;
+  const [waiting, setWaiting] = useState<FunctionReturnType<
+    typeof api.receiptApprovals.getSummary
+  > | null>(null);
+  const loginId = session?.session.id;
+  const promptKey =
+    access &&
+    loginId &&
+    organizationId &&
+    !countLocked &&
+    !access.kiosk?.isKioskAccount &&
+    access.permissions.includes("goodsReceipts.approve") &&
+    !access.disabledFeatures.includes("goodsReceipts")
+      ? `${loginId}:${organizationId}`
+      : null;
+
+  useEffect(() => {
+    if (!promptKey) return;
+    if (window.sessionStorage.getItem(APPROVAL_PROMPT_KEY) === promptKey) return;
+    let cancelled = false;
+    void convex
+      .query(api.receiptApprovals.getSummary, {})
+      .then((summary) => {
+        if (cancelled) return;
+        window.sessionStorage.setItem(APPROVAL_PROMPT_KEY, promptKey);
+        if (summary.length) setWaiting(summary);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [convex, promptKey]);
+
+  if (!waiting || !organizationId) return null;
+  const total = waiting.reduce((sum, row) => sum + row.count, 0);
+
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && setWaiting(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {total === 1
+              ? "1 varemodtagelse mangler godkendelse"
+              : `${total} varemodtagelser mangler godkendelse`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            Vælg en lokation for at gennemgå og godkende.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <ul className="-m-1 flex max-h-72 flex-col gap-2 overflow-y-auto p-1">
+          {waiting.map((row) => (
+            <li key={row.locationId}>
+              <Button
+                variant="outline"
+                size="lg"
+                className="min-h-11 w-full justify-between"
+                onClick={() => {
+                  setRegistrationLocation(organizationId, row.locationId);
+                  setWaiting(null);
+                  router.push("/goods-receipts/approvals");
+                }}
+              >
+                <span className="truncate">{row.locationName}</span>
+                <Badge>{row.count}</Badge>
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <AlertDialogFooter>
+          <AlertDialogCancel size="lg">Senere</AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -2000,6 +2088,7 @@ export function AppShell({
                         )}
                       >
                         <KioskDayPrompts />
+                        <ReceiptApprovalPrompt />
                         <FeatureRouteBoundary>{children}</FeatureRouteBoundary>
                       </div>
                     </SidebarInset>

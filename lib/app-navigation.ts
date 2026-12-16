@@ -56,6 +56,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
   finance: [{ href: "/finance", permission: "finance.view" }],
   goodsReceipts: [
     { href: "/goods-receipts", permission: "goodsReceipts.register" },
+    { href: "/goods-receipts/approvals", permission: "goodsReceipts.approve" },
   ],
   waste: [
     { href: "/waste", permission: "waste.register" },

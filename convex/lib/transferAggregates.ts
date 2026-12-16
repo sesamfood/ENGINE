@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 
 export function transferAggregates(
@@ -16,4 +17,17 @@ export function transferAggregates(
         item.temperatureCelsius > item.maxTemperatureCelsius,
     ),
   };
+}
+
+export function requireTemperature(value: number) {
+  if (
+    !Number.isFinite(value) ||
+    value < -100 ||
+    value > 100 ||
+    !Number.isInteger(value * 10)
+  ) {
+    throw new ConvexError(
+      "Temperaturen skal være mellem -100 og 100 med højst én decimal",
+    );
+  }
 }

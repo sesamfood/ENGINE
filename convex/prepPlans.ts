@@ -80,8 +80,12 @@ const itemValidator = v.object({
       locationId: v.id("locations"),
       locationName: v.string(),
       quantity: v.number(),
+      // The unit it was ordered in; null when ordered in several.
+      orderedUnitId: v.union(v.id("units"), v.null()),
       packed: v.union(
         v.object({
+          // What was loaded; differs from quantity after a deliberate change.
+          quantity: v.number(),
           temperatureCelsius: v.union(v.number(), v.null()),
           packedByName: v.string(),
           packedAt: v.number(),
@@ -317,6 +321,7 @@ export const get = query({
                 packed:
                   row?.quantity === store.quantity
                     ? {
+                        quantity: row.packedQuantity ?? row.quantity,
                         temperatureCelsius: row.temperatureCelsius ?? null,
                         packedByName: row.packedByName,
                         packedAt: row.packedAt,
@@ -393,11 +398,11 @@ async function loadPlanTargetItem(
   deliveryLocationId?: Id<"locations">,
 ) {
   if (!product || product.organizationId !== organizationId) {
-    return { total: null, storeQuantity: null };
+    return { total: null, storeQuantity: null, storeOpen: false };
   }
   const orders = await loadPlanOrders(ctx, organizationId, locationId, date);
   if (!orders.length) {
-    return { total: null, storeQuantity: null };
+    return { total: null, storeQuantity: null, storeOpen: false };
   }
   const linesByOrder = await fetchOrderLines(ctx, organizationId, orders);
   const nonDefaultUnitIds = new Set<Id<"units">>();
@@ -458,8 +463,23 @@ async function loadPlanTargetItem(
   return {
     total: matched ? normalizeStock(total) : null,
     storeQuantity: storeMatched ? normalizeStock(storeTotal) : null,
+    // Whether the ordering location still waits for a Transfer.
+    storeOpen: orders.some(
+      (order) =>
+        order.locationId === deliveryLocationId &&
+        order.fulfillmentStatus === "open",
+    ),
   };
 }
+
+// How an order line counts in the plan: its Produkt and the unit it is totalled in.
+type PlanLine = {
+  key: string;
+  unitId: Id<"units">;
+  quantity: number;
+  // Null when the line can't be converted, so it is totalled in its own unit.
+  factor: number | null;
+};
 
 // Lightweight plan loader for createTransfers: computes per-store totals without
 // loading displayUnits, recipes, or scaledIngredients, and preserves fetched orderLines.
@@ -536,6 +556,7 @@ async function loadPlanTotals(
       stores: Map<Id<"locations">, number>;
     }
   >();
+  const planLines = new Map<Id<"orderLines">, PlanLine>();
   for (let i = 0; i < orders.length; i += 1) {
     const order = orders[i];
     for (const line of linesByOrder[i]) {
@@ -550,6 +571,7 @@ async function loadPlanTotals(
       const unitId = factor === null ? line.unitId : product.defaultUnitId;
       const quantity = factor === null ? line.quantity : line.quantity * factor;
       const key = `${product._id}:${unitId}`;
+      planLines.set(line._id, { key, unitId, quantity, factor });
       let item = items.get(key);
       if (!item) {
         item = { productId: product._id, unitId, stores: new Map() };
@@ -564,6 +586,7 @@ async function loadPlanTotals(
   return {
     orders,
     orderLinesByOrderId,
+    planLines,
     items: [...items.values()].map((item) => ({
       productId: item.productId,
       unitId: item.unitId,
@@ -734,7 +757,14 @@ async function buildItems(
     unitId: Id<"units">;
     unitName: string;
     total: number;
-    stores: Map<Id<"locations">, { locationName: string; quantity: number }>;
+    stores: Map<
+      Id<"locations">,
+      {
+        locationName: string;
+        quantity: number;
+        orderedUnitId: Id<"units"> | null;
+      }
+    >;
   };
 
   // 1. Batch all orderLines across orders.
@@ -801,8 +831,10 @@ async function buildItems(
       const store = item.stores.get(order.locationId) ?? {
         locationName: order.locationName,
         quantity: 0,
+        orderedUnitId: line.unitId,
       };
       store.quantity += quantity;
+      if (store.orderedUnitId !== line.unitId) store.orderedUnitId = null;
       item.stores.set(order.locationId, store);
     }
   }
@@ -973,6 +1005,7 @@ async function buildItems(
             locationId,
             locationName: store.locationName,
             quantity: normalizeStock(store.quantity),
+            orderedUnitId: store.orderedUnitId,
           }))
           .sort((a, b) => a.locationName.localeCompare(b.locationName, "da")),
         leadTimeHours: product.prepLeadTimeHours ?? null,
@@ -1329,7 +1362,10 @@ export const setPacked = mutation({
     deliveryLocationId: v.id("locations"),
     productId: v.id("products"),
     unitId: v.id("units"),
+    // The ordered quantity on the screen, so a change made from a stale one is rejected.
     quantity: v.number(),
+    // What is loaded instead, in the same unit. Zero when nothing is sent.
+    packedQuantity: v.optional(v.number()),
     packed: v.boolean(),
     temperatureCelsius: v.optional(v.number()),
   },
@@ -1351,6 +1387,13 @@ export const setPacked = mutation({
         `Temperaturen skal være mellem ${MIN_TEMPERATURE} og ${MAX_TEMPERATURE} °C`,
       );
     }
+    if (
+      args.packedQuantity !== undefined &&
+      !(Number.isFinite(args.packedQuantity) && args.packedQuantity >= 0)
+    ) {
+      throw new ConvexError("Mængden skal være 0 eller mere");
+    }
+    const packedQuantity = normalizeStock(args.packedQuantity ?? args.quantity);
     const { organizationId } = auth;
     const [supplier, product] = await Promise.all([
       getInternalSupplier(ctx, organizationId, args.locationId),
@@ -1386,6 +1429,16 @@ export const setPacked = mutation({
     }
     if (
       args.packed &&
+      packedQuantity !== args.quantity &&
+      !target.storeOpen
+    ) {
+      throw new ConvexError(
+        "Transferen er allerede oprettet. Ret mængden i Transferhistorik.",
+      );
+    }
+    if (
+      args.packed &&
+      packedQuantity > 0 &&
       temperature === undefined &&
       product?.maxTemperatureCelsius !== undefined
     ) {
@@ -1409,6 +1462,7 @@ export const setPacked = mutation({
       productId: args.productId,
       unitId: args.unitId,
       quantity: args.quantity,
+      ...(packedQuantity !== args.quantity ? { packedQuantity } : {}),
       ...(temperature !== undefined ? { temperatureCelsius: temperature } : {}),
       packedAt: Date.now(),
       packedBy: auth.userIdentifier,
@@ -1417,6 +1471,51 @@ export const setPacked = mutation({
     return null;
   },
 });
+
+// Splits the changed quantities, packed per ordering location, over its orders.
+// The last open order takes the difference. Keyed by order and PlanLine key.
+function loadedQuantities(
+  orders: Doc<"orders">[],
+  orderLinesByOrderId: ReadonlyMap<Id<"orders">, Doc<"orderLines">[]>,
+  planLines: ReadonlyMap<Id<"orderLines">, PlanLine>,
+  packings: Doc<"prepPlanPackings">[],
+) {
+  const loaded = new Map<string, number>();
+  for (const row of packings) {
+    if (row.packedQuantity === undefined) continue;
+    const key = `${row.productId}:${row.unitId}`;
+    const amounts = orders.flatMap((order) => {
+      if (order.locationId !== row.deliveryLocationId) return [];
+      const ordered = (orderLinesByOrderId.get(order._id) ?? []).flatMap(
+        (line) => {
+          const plan = planLines.get(line._id);
+          return plan?.key === key ? [plan.quantity] : [];
+        },
+      );
+      return ordered.length
+        ? [{ order, quantity: ordered.reduce((sum, value) => sum + value, 0) }]
+        : [];
+    });
+    let rest = row.packedQuantity;
+    for (const { order, quantity } of amounts) {
+      if (order.fulfillmentStatus !== "open") rest -= quantity;
+    }
+    const open = amounts.filter(
+      ({ order }) => order.fulfillmentStatus === "open",
+    );
+    for (const [index, { order, quantity }] of open.entries()) {
+      const amount = normalizeStock(
+        Math.max(
+          0,
+          index === open.length - 1 ? rest : Math.min(quantity, rest),
+        ),
+      );
+      loaded.set(`${order._id}:${key}`, amount);
+      rest -= amount;
+    }
+  }
+  return loaded;
+}
 
 // Creates a Transfer for every open order on a fully packed delivery day.
 export const createTransfers = mutation({
@@ -1449,7 +1548,7 @@ export const createTransfers = mutation({
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
     const deliveryDate = deliveryDay(supplier, args.date);
-    const [{ orders, items, orderLinesByOrderId }, packings] = await Promise.all([
+    const [{ orders, items, orderLinesByOrderId, planLines }, packings] = await Promise.all([
       loadPlanTotals(ctx, organizationId, args.locationId, deliveryDate),
       ctx.db
         .query("prepPlanPackings")
@@ -1479,6 +1578,12 @@ export const createTransfers = mutation({
         }
       }
     }
+    const loaded = loadedQuantities(
+      orders,
+      orderLinesByOrderId,
+      planLines,
+      packings,
+    );
     const temperatures = new Map<string, number>();
     for (const row of packings) {
       if (row.temperatureCelsius === undefined) continue;
@@ -1501,14 +1606,40 @@ export const createTransfers = mutation({
       const resolved = await Promise.all(
         lines.flatMap(({ productId, unitId, ...line }) =>
           productId && unitId
-            ? [resolveOrderLine(ctx, auth, { ...line, productId, unitId })]
+            ? [
+                resolveOrderLine(ctx, auth, {
+                  ...line,
+                  productId,
+                  unitId,
+                }).then(({ item }) => ({ item, plan: planLines.get(line._id) })),
+              ]
             : [],
         ),
       );
-      // Archived Produkter can't be sent, as on the order's Transfer page.
-      const lineItems = resolved.flatMap((line) =>
-        line.item ? [line.item] : [],
-      );
+      const changedKeys = new Set<string>();
+      const lineItems = resolved.flatMap(({ item, plan }) => {
+        // Archived Produkter can't be sent, as on the order's Transfer page.
+        if (!item) return [];
+        const amount = plan && loaded.get(`${order._id}:${plan.key}`);
+        if (!plan || amount === undefined) return [item];
+        if (changedKeys.has(plan.key)) return [];
+        changedKeys.add(plan.key);
+        const lineCount = resolved.filter(
+          (line) => line.plan?.key === plan.key,
+        ).length;
+        // Keep the ordered unit while the loaded amount fills whole ones.
+        const inOrderedUnit = normalizeStock(amount / (plan.factor ?? 1));
+        return lineCount === 1 &&
+          (Number.isInteger(inOrderedUnit) || !Number.isInteger(item.quantity))
+          ? [{ ...item, quantity: inOrderedUnit }]
+          : [
+              {
+                ...item,
+                unitId: plan.factor === null ? item.unitId : plan.unitId,
+                quantity: amount,
+              },
+            ];
+      });
       if (!lineItems.length) continue;
       const products = new Map(
         lineItems.map((line) => [line.productId, line.maxTemperatureCelsius]),
@@ -1516,6 +1647,13 @@ export const createTransfers = mutation({
       const productTemperatures = [];
       const confirmedTemperatureDeviations = [];
       for (const [productId, maximum] of products) {
+        if (
+          lineItems.every(
+            (line) => line.productId !== productId || line.quantity === 0,
+          )
+        ) {
+          continue;
+        }
         const temperatureCelsius = temperatures.get(
           `${order.locationId}:${productId}`,
         );
