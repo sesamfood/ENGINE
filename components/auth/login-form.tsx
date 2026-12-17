@@ -77,6 +77,8 @@ export function LoginForm({
       if (result.error) {
         return loginError(result.error, identifier.includes("@"));
       }
+      // An OAuth login (MCP) continues to its consent page. Better Auth navigates.
+      if (result.data?.redirect) return;
 
       const userId = result.data?.user?.id;
       if (userId) {

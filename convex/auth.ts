@@ -4,6 +4,7 @@ import { requireActionCtx } from "@convex-dev/better-auth/utils";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { betterAuth, type BetterAuthOptions } from "better-auth/minimal";
 import { apiKey } from "@better-auth/api-key";
+import { oauthProvider } from "@better-auth/oauth-provider";
 import { organization } from "better-auth/plugins/organization";
 import { username } from "better-auth/plugins/username";
 import {
@@ -26,6 +27,10 @@ import {
   sendOrganizationInvitationEmail,
 } from "./lib/memberLifecycle";
 import { sendResendEmail } from "./lib/resend";
+import {
+  MCP_OAUTH_ACCESS_TOKEN_PREFIX,
+  MCP_OAUTH_SCOPES,
+} from "../lib/mcp/oauth";
 
 const siteUrl = process.env.SITE_URL!;
 const localLoopbackOrigin = siteUrl?.startsWith("http://localhost:")
@@ -606,6 +611,21 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           enabled: true,
           timeWindow: 60_000,
           maxRequests: 120,
+        },
+      }),
+      // OAuth login for MCP clients. Tokens are opaque and verified in mcpOAuth.ts.
+      oauthProvider({
+        loginPage: "/login",
+        consentPage: "/oauth/consent",
+        scopes: [...MCP_OAUTH_SCOPES],
+        validAudiences: [`${(siteUrl ?? "").replace(/\/$/, "")}/api/mcp`],
+        grantTypes: ["authorization_code", "refresh_token"],
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        disableJwtPlugin: true,
+        prefix: {
+          opaqueAccessToken: MCP_OAUTH_ACCESS_TOKEN_PREFIX,
+          refreshToken: "mcp_rt_",
         },
       }),
       convex({ authConfig }),

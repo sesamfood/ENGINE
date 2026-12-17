@@ -1,4 +1,5 @@
 import { ConvexHttpClient } from "convex/browser";
+import type { FunctionReturnType } from "convex/server";
 import type { z } from "zod";
 import { api } from "@/convex/_generated/api";
 import {
@@ -16,8 +17,10 @@ import {
 } from "./problems";
 import {
   signApiKeyServiceToken,
+  signOAuthServiceToken,
   signRestGatewayToken,
 } from "./service-token";
+import { MCP_OAUTH_ACCESS_TOKEN_PREFIX } from "@/lib/mcp/oauth";
 import { logApiRequest } from "./rest-request-logging";
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -106,11 +109,49 @@ function bearerKey(request: Request) {
   return match[1];
 }
 
-export async function authenticateApiKeyRequest(
+// Accepts an API key or an OAuth access token from an MCP client.
+export async function authenticateMcpRequest(
   request: Request,
   currentRequestId: string,
-) {
-  return await authenticate(request, currentRequestId);
+): Promise<{ client: ConvexHttpClient; principal?: VerifiedPrincipal }> {
+  const token = bearerKey(request);
+  if (!token.startsWith(MCP_OAUTH_ACCESS_TOKEN_PREFIX)) {
+    return await authenticate(request, currentRequestId);
+  }
+  let verified: FunctionReturnType<typeof api.mcpOAuth.verifyForMcpGateway>;
+  try {
+    const gatewayToken = await signRestGatewayToken(currentRequestId);
+    verified = await convexClient(gatewayToken).query(
+      api.mcpOAuth.verifyForMcpGateway,
+      { token },
+    );
+  } catch {
+    apiProblem({
+      status: 503,
+      code: "authentication_unavailable",
+      title: "Authentication unavailable",
+      detail: "OAuth authentication is temporarily unavailable.",
+    });
+  }
+  if (!verified.valid) {
+    apiProblem({
+      status: 401,
+      code: "invalid_token",
+      title: "Invalid access token",
+      detail: "The access token is invalid or expired.",
+      headers: { "WWW-Authenticate": 'Bearer error="invalid_token"' },
+    });
+  }
+  return {
+    client: convexClient(
+      await signOAuthServiceToken({
+        tokenId: verified.tokenId,
+        userId: verified.userId,
+        organizationId: verified.organizationId,
+        requestId: currentRequestId,
+      }),
+    ),
+  };
 }
 
 async function authenticate(request: Request, currentRequestId: string) {

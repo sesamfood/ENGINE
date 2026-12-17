@@ -109,6 +109,18 @@ export async function signApiKeyServiceToken(input: {
   });
 }
 
+export async function signOAuthServiceToken(input: {
+  tokenId: string;
+  userId: string;
+  organizationId: string;
+  requestId: string;
+}) {
+  return await signServiceToken(`oauth:${input.tokenId}`, {
+    principalKind: "oauth",
+    ...input,
+  });
+}
+
 async function publicJwk(pem: string, keyId: string): Promise<JWK> {
   const key = await importSPKI(normalizePem(pem), "RS256");
   return {

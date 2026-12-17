@@ -153,7 +153,9 @@ async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
   if (!identity) throw new ConvexError("Du er ikke logget ind");
 
   if (isApiKeyIdentity(identity)) {
-    return await getApiKeyOrganization(ctx, identity);
+    return identity.principalKind === "oauth"
+      ? await getOAuthOrganization(ctx, identity)
+      : await getApiKeyOrganization(ctx, identity);
   }
 
   const adapter = getDatabaseAdapter(ctx);
@@ -347,8 +349,111 @@ type ServiceIdentity = {
   principalKind?: unknown;
   apiKeyId?: unknown;
   organizationId?: unknown;
+  userId?: unknown;
+  tokenId?: unknown;
   requestId?: unknown;
 };
+
+function serviceRequestId(identity: ServiceIdentity) {
+  return typeof identity.requestId === "string" && identity.requestId.length <= 100
+    ? identity.requestId
+    : null;
+}
+
+// An MCP client signed in with OAuth acts as the user, with the user's role and
+// locations. The MCP route has already checked the access token.
+async function getOAuthOrganization(
+  ctx: QueryCtx | MutationCtx,
+  identity: ServiceIdentity,
+) {
+  const { userId, organizationId, tokenId } = identity;
+  if (
+    typeof userId !== "string" ||
+    typeof organizationId !== "string" ||
+    typeof tokenId !== "string" ||
+    userId.length > 200 ||
+    organizationId.length > 200 ||
+    tokenId.length > 200
+  ) {
+    throw new ConvexError("Ingen aktiv organisation");
+  }
+  const adapter = getDatabaseAdapter(ctx);
+  const [member, user] = await Promise.all([
+    adapter.findOne<AuthMember>({
+      model: "member",
+      where: [
+        { field: "organizationId", value: organizationId },
+        { field: "userId", value: userId },
+      ],
+    }),
+    adapter.findOne<{ name?: string | null; email?: string | null }>({
+      model: "user",
+      where: [{ field: "id", value: userId }],
+    }),
+  ]);
+  if (!member || member.kioskLocationId) {
+    throw new ConvexError("Ingen aktiv organisation");
+  }
+  const [organizationAccess, testOrganization, configured, roleConfig, locationAccess] =
+    await Promise.all([
+      getOrganizationAccess(ctx, organizationId),
+      getTestOrganization(ctx, organizationId),
+      ctx.db
+        .query("rolePermissions")
+        .withIndex("by_organizationId_and_role", (q) =>
+          q.eq("organizationId", organizationId).eq("role", member.role),
+        )
+        .unique(),
+      ctx.db
+        .query("roles")
+        .withIndex("by_organizationId_and_key", (q) =>
+          q.eq("organizationId", organizationId).eq("key", member.role),
+        )
+        .unique(),
+      ctx.db
+        .query("memberLocationAccess")
+        .withIndex("by_organizationId_and_userId", (q) =>
+          q.eq("organizationId", organizationId).eq("userId", userId),
+        )
+        .unique(),
+    ]);
+  if (organizationAccess.suspended) {
+    throw new ConvexError("Organisationen er suspenderet");
+  }
+  if (testOrganization) throw new ConvexError("Ingen aktiv organisation");
+
+  return {
+    organizationId,
+    role: member.role,
+    granularity: roleConfig?.granularity ?? "detail",
+    permissions: new Set<string>(
+      permissionsForRole(member.role, configured?.permissions),
+    ),
+    locationScope: await resolveStoredLocationScope(
+      ctx,
+      organizationId,
+      locationAccess,
+      null,
+    ),
+    disabledFeatures: organizationAccess.disabledFeatures,
+    entitlements: organizationAccess.entitlements,
+    principalKind: "user" as const,
+    supportGrantId: null,
+    readOnly: false,
+    apiKeyId: null,
+    userId,
+    // Not a Better Auth session. Gives per-connection anonymization and
+    // matches no kiosk session or PIN unlock.
+    sessionId: `oauth:${tokenId}`,
+    isKioskAccount: false,
+    kioskModeEnabled: false,
+    kioskLocationId: null,
+    // Same identifier as the user's own app session, so records match.
+    userIdentifier: `${process.env.CONVEX_SITE_URL}|${userId}`,
+    userName: user?.name?.trim() || user?.email || "Ukendt bruger",
+    requestId: serviceRequestId(identity),
+  };
+}
 
 async function getApiKeyOrganization(
   ctx: QueryCtx | MutationCtx,
@@ -445,10 +550,7 @@ async function getApiKeyOrganization(
     kioskLocationId: null,
     userIdentifier: identity.tokenIdentifier,
     userName: policy.name,
-    requestId:
-      typeof identity.requestId === "string" && identity.requestId.length <= 100
-        ? identity.requestId
-        : null,
+    requestId: serviceRequestId(identity),
   };
 }
 

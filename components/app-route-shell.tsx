@@ -21,6 +21,7 @@ const shelllessRoutes = [
   "/share",
   "/help",
   "/platform",
+  "/oauth",
 ];
 
 // Only these may reuse the last organization's colors. Shared dashboards and
@@ -32,6 +33,7 @@ const storedThemeRoutes = [
   "/reset-password",
   "/verify-email",
   "/help",
+  "/oauth",
 ];
 
 function matchesRoute(routes: string[], pathname: string | null) {
