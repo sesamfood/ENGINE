@@ -13,6 +13,8 @@ export type EconomicCredentials = {
 };
 
 const identifier = z.number().int().positive().max(2_147_483_647);
+// Unnumbered entries carry voucher number 0.
+const voucherNumber = z.number().int().nonnegative().max(2_147_483_647);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/).transform((value) => value.slice(0, 10));
 const amount = z.number().finite();
 const page = <T extends z.ZodType>(item: T) => z.object({
@@ -46,7 +48,7 @@ const journalEntrySchema = z.object({
   exchangeRate: z.number().positive().optional(),
   account: z.object({ accountNumber: identifier }).optional(),
   supplier: z.object({ supplierNumber: identifier }).optional(),
-  voucher: z.object({ voucherNumber: identifier }).optional(),
+  voucher: z.object({ voucherNumber }).optional(),
 });
 const currencyCode = z.string().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase());
 const bookedEntrySchema = z.object({
@@ -60,12 +62,13 @@ const bookedEntrySchema = z.object({
   currency: currencyCode.optional(),
   account: z.object({ accountNumber: identifier }).optional(),
   vatAccount: z.object({ vatCode: z.string().max(20).transform((value) => value.trim()) }).optional(),
-  voucherNumber: identifier.optional(),
+  voucherNumber: voucherNumber.optional(),
   supplier: z.object({ supplierNumber: identifier }).optional(),
   customer: z.object({ customerNumber: identifier }).optional(),
 });
 const draftEntrySchema = journalEntrySchema.extend({
   entryType: z.string().max(100),
+  amountDefaultCurrency: amount.optional(),
   currency: z.object({ code: currencyCode }).optional(),
   contraAccount: z.object({ accountNumber: identifier }).optional(),
   customer: z.object({ customerNumber: identifier }).optional(),
@@ -132,10 +135,16 @@ export function listEconomicJournals(credentials: EconomicCredentials) {
 }
 
 const minor = (value: number) => Math.round(value * 100);
+// Convex arrays hold at most 8,192 items.
+const MAX_ENTRIES = 8_000;
+function requireEntryLimit(count: number, hint: string) {
+  if (count > MAX_ENTRIES) throw new ConvexError(`Der er over ${MAX_ENTRIES} posteringer. ${hint}`);
+}
 
 // Draft entries in a journal (kassekladde). Amounts in minor units.
 export async function listEconomicJournalEntries(credentials: EconomicCredentials, journalNumber: number) {
   const entries = await list(credentials, `/journals/${journalNumber}/entries`, draftEntrySchema);
+  requireEntryLimit(entries.length, "Kassekladden er for stor til at hente på én gang.");
   const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
   return entries.map((entry) => ({
     journalEntryNumber: entry.journalEntryNumber ?? null,
@@ -143,7 +152,7 @@ export async function listEconomicJournalEntries(credentials: EconomicCredential
     date: entry.date,
     dueDate: entry.dueDate ?? null,
     text: entry.text ?? "",
-    voucherNumber: entry.voucher?.voucherNumber ?? null,
+    voucherNumber: entry.voucher?.voucherNumber || null,
     accountNumber: entry.account?.accountNumber ?? null,
     contraAccountNumber: entry.contraAccount?.accountNumber ?? null,
     supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
@@ -151,7 +160,7 @@ export async function listEconomicJournalEntries(credentials: EconomicCredential
     currency: entry.currency?.code ?? null,
     amount: minor(entry.amount),
     // exchangeRate is per 100 units.
-    amountInBaseCurrency: Math.round(entry.amount * (entry.exchangeRate ?? 100)),
+    amountInBaseCurrency: entry.amountDefaultCurrency === undefined ? Math.round(entry.amount * (entry.exchangeRate ?? 100)) : minor(entry.amountDefaultCurrency),
   })).sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -162,6 +171,7 @@ export async function listEconomicBookedEntries(credentials: EconomicCredentials
     credentials, `/accounting-years/${encodeURIComponent(year.year)}/entries`, bookedEntrySchema,
     `date$gte:${fromDate}$and:date$lte:${toDate}`,
   )))).flat();
+  requireEntryLimit(entries.length, "Vælg en kortere periode.");
   const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
   return entries.map((entry) => ({
     entryNumber: entry.entryNumber,
@@ -169,9 +179,9 @@ export async function listEconomicBookedEntries(credentials: EconomicCredentials
     date: entry.date,
     dueDate: entry.dueDate ?? null,
     text: entry.text ?? "",
-    voucherNumber: entry.voucherNumber ?? null,
+    voucherNumber: entry.voucherNumber || null,
     accountNumber: entry.account?.accountNumber ?? null,
-    vatCode: entry.vatAccount?.vatCode ?? null,
+    vatCode: entry.vatAccount?.vatCode || null,
     supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
     customerNumber: entry.customer?.customerNumber ?? null,
     currency: entry.currency ?? null,
@@ -222,7 +232,7 @@ async function bankJournalEntries(credentials: EconomicCredentials, journalNumbe
     date: entry.date,
     dueDate: entry.dueDate ?? null,
     text: entry.text ?? "",
-    voucherNumber: entry.voucher?.voucherNumber ?? null,
+    voucherNumber: entry.voucher?.voucherNumber || null,
     accountNumber: entry.account?.accountNumber ?? null,
     supplierNumber: entry.supplier?.supplierNumber ?? null,
     // Journal amounts are in the entry currency, and exchangeRate is per 100 units. Minor units in base currency.

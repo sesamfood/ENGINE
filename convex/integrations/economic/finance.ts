@@ -1,6 +1,6 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { hasPermission } from "../../../lib/auth-permissions";
-import { dateKey } from "../../../lib/date";
+import { dateKey, inclusiveDateRangeDays } from "../../../lib/date";
 import { internal } from "../../_generated/api";
 import { action, internalMutation, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { ensureOrganizationCredentialKey } from "../credentials";
@@ -17,6 +17,7 @@ async function requireFinanceReader(ctx: QueryCtx | MutationCtx | ActionCtx, per
   const auth = await requirePermission(ctx, permission);
   if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
   requireAllLocationAccess(auth);
+  if (auth.granularity !== "detail") throw new ConvexError("Økonomi kræver adgang til detaljerede data");
   await requireIntegrationEnabled(ctx, auth.organizationId, "economic");
   return auth;
 }
@@ -126,10 +127,7 @@ export const setManualBankBalance = mutation({
   },
 });
 
-const entriesContextValidator = v.object({
-  credentials: v.object({ appSecretToken: v.string(), agreementGrantToken: v.string() }),
-  journalNumber: v.union(v.number(), v.null()),
-});
+const entriesContextValidator = readContextValidator.pick("credentials", "journalNumber");
 
 export const getEntriesContext = internalMutation({
   args: {},
@@ -160,7 +158,7 @@ export const listJournalEntries = action({
     const context: Infer<typeof entriesContextValidator> = await ctx.runMutation(internal.economicFinance.getEntriesContext, {});
     const journalNumber = args.journalNumber ?? context.journalNumber;
     if (journalNumber === null) throw new ConvexError("Angiv en kassekladde. Der er ikke valgt en kassekladde for Økonomi.");
-    if (!Number.isSafeInteger(journalNumber) || journalNumber <= 0) throw new ConvexError("Kassekladden skal være et positivt heltal");
+    if (!Number.isSafeInteger(journalNumber) || journalNumber <= 0 || journalNumber > 2_147_483_647) throw new ConvexError("Kassekladden skal være et positivt heltal");
     return { journalNumber, entries: await listEconomicJournalEntries(context.credentials, journalNumber) };
   },
 });
@@ -173,14 +171,13 @@ const bookedEntryRowValidator = v.object({
 });
 
 const MAX_BOOKED_ENTRY_DAYS = 92;
-const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 
 export const listBookedEntries = action({
   args: { fromDate: v.string(), toDate: v.string() },
   returns: v.array(bookedEntryRowValidator),
   handler: async (ctx, args): Promise<Array<Infer<typeof bookedEntryRowValidator>>> => {
-    if (!isDate(args.fromDate) || !isDate(args.toDate)) throw new ConvexError("Datoer skal have formatet ÅÅÅÅ-MM-DD");
-    const days = (Date.parse(args.toDate) - Date.parse(args.fromDate)) / 86_400_000 + 1;
+    const days = inclusiveDateRangeDays(args.fromDate, args.toDate);
+    if (Number.isNaN(days)) throw new ConvexError("Datoer skal have formatet ÅÅÅÅ-MM-DD");
     if (days < 1 || days > MAX_BOOKED_ENTRY_DAYS) throw new ConvexError(`Perioden skal være mellem 1 og ${MAX_BOOKED_ENTRY_DAYS} dage`);
     const context: Infer<typeof entriesContextValidator> = await ctx.runMutation(internal.economicFinance.getEntriesContext, {});
     return listEconomicBookedEntries(context.credentials, args.fromDate, args.toDate);

@@ -3836,7 +3836,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     group: "integrations.economic",
     title: "Hent posteringer i en e-conomic-kassekladde",
     description:
-      "Henter de ikke-bogførte posteringer i en kassekladde direkte fra e-conomic. Udelad journalNumber for at bruge kassekladden, der er valgt for Økonomi; find andre numre med economic.listJournals. Beløb er i øre (minor units): amount i posteringens valuta (currency), amountInBaseCurrency i aftalens grundvaluta. Datoer er YYYY-MM-DD.",
+      "Henter de ikke-bogførte posteringer i en kassekladde direkte fra e-conomic. Udelad journalNumber for at bruge kassekladden, der er valgt for Økonomi; andre numre kan findes med economic.listJournals, som kræver tilladelsen integrations.manage. Beløb er i øre (minor units): amount i posteringens valuta (currency), amountInBaseCurrency i aftalens grundvaluta. Datoer er YYYY-MM-DD.",
     convexKind: "action",
     effect: "read",
     ref: api.economicFinance.listJournalEntries,
