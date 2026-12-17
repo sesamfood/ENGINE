@@ -2258,8 +2258,10 @@ const OrderingTableRow = memo(function OrderingTableRow({
         {internalSupplier ? (
           <div className="flex min-w-64 flex-col gap-2">
             {lines.map((line, index) => {
-              const unitName =
-                row.units.find((unit) => unit.id === line.unitId)?.name ?? "";
+              const lineUnit = row.units.find(
+                (unit) => unit.id === line.unitId,
+              );
+              const unitName = lineUnit?.name ?? "";
               const unitItems = row.units
                 .filter(
                   (unit) =>
@@ -2290,7 +2292,7 @@ const OrderingTableRow = memo(function OrderingTableRow({
                       id={`quantity-${row.id}-${index}`}
                       aria-label={`Bestil ${row.name} i ${unitName}`}
                       value={line.input}
-                      inputMode="decimal"
+                      inputMode={lineUnit?.fractions ? "decimal" : "numeric"}
                       className="h-11 w-24"
                       disabled={busy}
                       aria-invalid={line.quantity === null}
