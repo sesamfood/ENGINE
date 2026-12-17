@@ -1,3 +1,4 @@
+import { revokeOAuthGrants } from "./mcpOAuth";
 import {
   assertApiKeyRoleWithinCeiling,
   organizationRoleCatalog,
@@ -492,6 +493,7 @@ export const removeMemberLocationAccess = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     await deleteMemberLocationAccess(ctx, args.organizationId, args.userId);
+    await revokeOAuthGrants(ctx, args.userId);
     return null;
   },
 });
@@ -900,7 +902,11 @@ export const setMemberLocationAccess = mutation({
 async function requireApiKeyMemberManager(ctx: QueryCtx | MutationCtx) {
   const auth = await requireMemberManager(ctx);
   if (auth.principalKind !== "apiKey") {
-    throw new ConvexError("Handlingen kræver en API-nøgle");
+    throw new ConvexError(
+      auth.sessionId?.startsWith("oauth:")
+        ? "Brugere og invitationer administreres i appen under Administration → Brugere eller med en API-nøgle"
+        : "Handlingen kræver en API-nøgle",
+    );
   }
   return auth;
 }
@@ -1501,6 +1507,7 @@ export const removeMember = mutation({
         where: [{ field: "id", value: member.id }],
       });
       await deleteMemberLocationAccess(ctx, auth.organizationId, member.userId);
+      await revokeOAuthGrants(ctx, member.userId);
     }
     await recordAudit(ctx, auth, {
       action: "members.removed",

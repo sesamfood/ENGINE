@@ -4,6 +4,7 @@ import { requireActionCtx } from "@convex-dev/better-auth/utils";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { betterAuth, type BetterAuthOptions } from "better-auth/minimal";
 import { apiKey } from "@better-auth/api-key";
+import { oauthProvider } from "@better-auth/oauth-provider";
 import { organization } from "better-auth/plugins/organization";
 import { username } from "better-auth/plugins/username";
 import {
@@ -26,6 +27,10 @@ import {
   sendOrganizationInvitationEmail,
 } from "./lib/memberLifecycle";
 import { sendResendEmail } from "./lib/resend";
+import {
+  MCP_OAUTH_ACCESS_TOKEN_PREFIX,
+  MCP_OAUTH_SCOPES,
+} from "../lib/mcp/oauth";
 
 const siteUrl = process.env.SITE_URL!;
 const localLoopbackOrigin = siteUrl?.startsWith("http://localhost:")
@@ -266,6 +271,11 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       maxPasswordLength: 256,
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        await requireActionCtx(ctx).runMutation(internal.mcpOAuth.revokeUserGrants, {
+          userId: user.id,
+        });
+      },
       sendResetPassword: async ({ user, url }) => {
         const branding = await getUserEmailBranding(ctx, user.id);
         const email = createPasswordResetEmail(url, branding);
@@ -354,6 +364,15 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
     },
     hooks: {
       before: createAuthMiddleware(async (authCtx) => {
+        // A kiosk session must not hand an AI assistant the user's access.
+        if (authCtx.path?.startsWith("/oauth2/")) {
+          const session = await getSessionFromCtx(authCtx).catch(() => null);
+          if (session?.session.isKioskAccount || session?.session.kioskModeEnabled) {
+            throw new APIError("FORBIDDEN", {
+              message: "AI-assistenter kan ikke forbindes fra kiosktilstand",
+            });
+          }
+        }
         // A kiosk account is shared, so only its managers may change it.
         if (
           authCtx.path === "/update-user" ||
@@ -454,6 +473,16 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         }
       }),
       after: createAuthMiddleware(async (authCtx) => {
+        // A changed password ends approved MCP connections, like a reset does.
+        if (authCtx.path === "/change-password") {
+          const session = await getSessionFromCtx(authCtx).catch(() => null);
+          if (session) {
+            await requireActionCtx(ctx).runMutation(internal.mcpOAuth.revokeUserGrants, {
+              userId: session.user.id,
+            });
+          }
+          return;
+        }
         if (authCtx.path === "/organization/get-full-organization") {
           const organization: unknown = authCtx.context.returned;
           if (
@@ -606,6 +635,38 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           enabled: true,
           timeWindow: 60_000,
           maxRequests: 120,
+        },
+      }),
+      // OAuth login for MCP clients. Tokens are opaque and verified in mcpOAuth.ts.
+      oauthProvider({
+        loginPage: "/login",
+        consentPage: "/oauth/consent",
+        scopes: [...MCP_OAUTH_SCOPES],
+        validAudiences: [`${(siteUrl ?? "").replace(/\/$/, "")}/api/mcp`],
+        grantTypes: ["authorization_code", "refresh_token"],
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        disableJwtPlugin: true,
+        // Binds the consent and its tokens to the user's organization.
+        postLogin: {
+          page: "/oauth/consent",
+          shouldRedirect: () => false,
+          consentReferenceId: async ({ user }): Promise<string> => {
+            const organizationId: string | null = await requireActionCtx(ctx).runQuery(
+              internal.mcpOAuth.consentOrganizationId,
+              { userId: user.id },
+            );
+            if (!organizationId) {
+              throw new APIError("FORBIDDEN", {
+                message: "Din bruger skal tilhøre en organisation for at forbinde en AI-assistent",
+              });
+            }
+            return organizationId;
+          },
+        },
+        prefix: {
+          opaqueAccessToken: MCP_OAUTH_ACCESS_TOKEN_PREFIX,
+          refreshToken: "mcp_rt_",
         },
       }),
       convex({ authConfig }),

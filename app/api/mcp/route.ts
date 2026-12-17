@@ -1,5 +1,5 @@
 import {
-  authenticateApiKeyRequest,
+  authenticateMcpRequest,
   type VerifiedPrincipal,
 } from "@/lib/api/v1/executor";
 import {
@@ -8,6 +8,7 @@ import {
   problemResponse,
 } from "@/lib/api/v1/problems";
 import { handleMcpPayload } from "@/lib/mcp/server";
+import { mcpSiteOrigin } from "@/lib/mcp/oauth";
 
 const MAX_BODY_BYTES = 1_048_576;
 
@@ -16,7 +17,7 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
     "Content-Type, Authorization, Accept, Mcp-Session-Id, Mcp-Protocol-Version",
-  "Access-Control-Expose-Headers": "Mcp-Session-Id, X-Request-Id",
+  "Access-Control-Expose-Headers": "Mcp-Session-Id, X-Request-Id, WWW-Authenticate",
 };
 
 function responseHeaders(
@@ -117,7 +118,7 @@ async function readJsonBody(request: Request): Promise<string> {
 export async function POST(request: Request) {
   const requestId = createApiRequestId();
   try {
-    const { client, principal } = await authenticateApiKeyRequest(
+    const { client, principal } = await authenticateMcpRequest(
       request,
       requestId,
     );
@@ -140,6 +141,21 @@ export async function POST(request: Request) {
     });
     for (const [key, value] of Object.entries(CORS_HEADERS)) {
       response.headers.set(key, value);
+    }
+    if (response.status === 401) {
+      // Points MCP clients to the OAuth login (RFC 9728).
+      const challenge = response.headers.get("WWW-Authenticate") ?? "Bearer";
+      const metadataUrl = new URL(
+        "/.well-known/oauth-protected-resource/api/mcp",
+        mcpSiteOrigin(request),
+      );
+      response.headers.set(
+        "WWW-Authenticate",
+        `${challenge}, resource_metadata="${metadataUrl}"`.replace(
+          /^Bearer, /,
+          "Bearer ",
+        ),
+      );
     }
     return response;
   }

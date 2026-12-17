@@ -174,6 +174,7 @@ import type * as locationProducts from "../locationProducts.js";
 import type * as locationTargets from "../locationTargets.js";
 import type * as locations from "../locations.js";
 import type * as masterData from "../masterData.js";
+import type * as mcpOAuth from "../mcpOAuth.js";
 import type * as migrations from "../migrations.js";
 import type * as monthlyKpi from "../monthlyKpi.js";
 import type * as navigation from "../navigation.js";
@@ -401,6 +402,7 @@ declare const fullApi: ApiFromModules<{
   locationTargets: typeof locationTargets;
   locations: typeof locations;
   masterData: typeof masterData;
+  mcpOAuth: typeof mcpOAuth;
   migrations: typeof migrations;
   monthlyKpi: typeof monthlyKpi;
   navigation: typeof navigation;

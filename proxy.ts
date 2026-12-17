@@ -137,7 +137,7 @@ export default async function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/auth") ||
     pathname === "/api/mcp" ||
-    pathname === "/.well-known/rest-api-jwks.json"
+    pathname.startsWith("/.well-known/")
   ) {
     return NextResponse.next();
   }
@@ -156,8 +156,11 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  // A signed OAuth query on /login means the assistant asked for a fresh login.
+  const oauthLogin = pathname === "/login" && request.nextUrl.searchParams.has("sig");
   if (
     hasSessionCookie &&
+    !oauthLogin &&
     (pathname === "/login" || pathname === "/signup") &&
     (await isAuthenticated())
   ) {

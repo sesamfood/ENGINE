@@ -303,7 +303,7 @@ async function validatePolicy(
   };
 }
 
-function requireGatewayIdentity(identity: Awaited<ReturnType<ActionCtx["auth"]["getUserIdentity"]>>) {
+export function requireGatewayIdentity(identity: Awaited<ReturnType<ActionCtx["auth"]["getUserIdentity"]>>) {
   if (
     !identity ||
     !process.env.SITE_URL ||
