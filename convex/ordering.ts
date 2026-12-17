@@ -1,4 +1,4 @@
-import { orderUnitRule } from "../lib/internal-order-units";
+import { allowsFractions, orderUnitRule } from "../lib/internal-order-units";
 import { getOnlinePosOrganizationSettings } from "./integrations/onlinepos/lib/connections";
 import {
   catalogProviders,
@@ -148,7 +148,12 @@ const productValidator = v.object({
   unitName: v.string(),
   // All units the Produkt can be ordered in, default first. Used by internal orders.
   units: v.array(
-    v.object({ id: v.id("units"), name: v.string(), factor: v.number() }),
+    v.object({
+      id: v.id("units"),
+      name: v.string(),
+      factor: v.number(),
+      fractions: v.boolean(),
+    }),
   ),
   hasIngredients: v.boolean(),
   prepCutoffPercent: v.union(v.number(), v.null()),
@@ -249,7 +254,14 @@ export const listProducts = query({
             unitName: unit.name,
             units: [{ ...unit, factor: 1 }, ...units].flatMap((item) =>
               item?.organizationId === organizationId
-                ? [{ id: item._id, name: item.name, factor: item.factor }]
+                ? [
+                    {
+                      id: item._id,
+                      name: item.name,
+                      factor: item.factor,
+                      fractions: allowsFractions(item),
+                    },
+                  ]
                 : [],
             ),
             hasIngredients: ingredient !== null,
@@ -1172,6 +1184,15 @@ async function prepareOrder(
       const unit = await ctx.db.get("units", unitId);
       if (!unit || unit.organizationId !== organizationId)
         throw new ConvexError("Produktets enhed blev ikke fundet");
+      if (
+        internalSupplier &&
+        !Number.isInteger(line.quantity) &&
+        !allowsFractions(unit)
+      ) {
+        throw new ConvexError(
+          `Brug hele tal for ${product.name} i ${unit.name}`,
+        );
+      }
       return {
         productId: product._id,
         productName: product.name,
