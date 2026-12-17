@@ -182,6 +182,7 @@ type BaseOrderingRow = {
   name: string;
   imageUrl: string | null;
   category: string;
+  categoryId: Id<"categories">;
   unitId: Id<"units">;
   unitName: string;
   units: Array<{ id: Id<"units">; name: string; factor: number }>;
@@ -896,6 +897,7 @@ function Planner({
             name: product.name,
             imageUrl: product.imageUrl,
             category: product.category,
+            categoryId: product.categoryId,
             unitId: product.unitId,
             unitName: product.unitName,
             units: product.units,
@@ -1048,14 +1050,51 @@ function Planner({
   );
   const supplierCheck =
     sendsToApi && checkedOrder?.key === supplierCheckKey ? checkedOrder : null;
+  // The internal supplier's bottom categories go last, each under its own heading.
+  // A Produkt goes under the most specific chosen category it belongs to.
+  const bottomCategoryOf = useMemo(() => {
+    const byCategory = new Map<
+      Id<"categories">,
+      { id: Id<"categories">; name: string; size: number }
+    >();
+    for (const category of internalSupplier?.bottomCategories ?? []) {
+      const size = category.categoryIds.length;
+      for (const id of category.categoryIds) {
+        const current = byCategory.get(id);
+        if (!current || size < current.size) {
+          byCategory.set(id, { id: category.id, name: category.name, size });
+        }
+      }
+    }
+    return byCategory;
+  }, [internalSupplier]);
   const visible = useMemo(
     () =>
-      searchProducts(baseRows, search, (row) => ({
-        name: row.name,
-        categoryPath: row.category,
-      })),
-    [baseRows, search],
+      searchProducts(baseRows, search, (row) => {
+        const bottom = bottomCategoryOf.get(row.categoryId);
+        return {
+          name: row.name,
+          // The heading a bottom row is shown under also finds it.
+          categoryPath: bottom ? `${bottom.name} / ${row.category}` : row.category,
+        };
+      }),
+    [baseRows, bottomCategoryOf, search],
   );
+  const { mainRows, bottomSections } = useMemo(() => {
+    const sections = (internalSupplier?.bottomCategories ?? []).map(
+      (category) => ({ ...category, rows: [] as typeof visible }),
+    );
+    const main: typeof visible = [];
+    for (const row of visible) {
+      const id = bottomCategoryOf.get(row.categoryId)?.id;
+      const section = sections.find((item) => item.id === id);
+      (section?.rows ?? main).push(row);
+    }
+    return {
+      mainRows: main,
+      bottomSections: sections.filter((section) => section.rows.length),
+    };
+  }, [bottomCategoryOf, internalSupplier, visible]);
   const visibleCatalog = useMemo(
     () =>
       searchProducts(baseCatalogRows, search, (row) => ({
@@ -1422,6 +1461,46 @@ function Planner({
       />
     ) : null;
 
+  const orderingTable = (tableRows: typeof visible) => (
+    <div className="overflow-hidden rounded-xl border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Produkt</TableHead>
+            <TableHead>Lager</TableHead>
+            <TableHead className="whitespace-normal">Forventet forbrug</TableHead>
+            {catalogSupplier ? (
+              <TableHead className="whitespace-normal">Pris pr. pakke</TableHead>
+            ) : null}
+            <TableHead>Forslag</TableHead>
+            <TableHead className="w-32">Bestil</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tableRows.map((row) => (
+            <OrderingTableRow
+              key={row.id}
+              row={row}
+              override={overrides[row.key]}
+              rowUnitLines={unitLines[row.key]}
+              internalSupplier={isInternalSupplier}
+              catalogSupplier={catalogSupplier}
+              supplierCatalogName={supplierCatalog?.name ?? ""}
+              catalogLoaded={Boolean(catalog)}
+              applyPrepCutoff={applyPrepCutoff}
+              busy={busy}
+              editing={editing}
+              onOverrideChange={handleOverrideChange}
+              onOverrideReset={handleOverrideReset}
+              onUnitLinesChange={handleUnitLinesChange}
+              onUnitLinesReset={handleUnitLinesReset}
+            />
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+
   return (
     <>
       <AppPageHeader>{header}</AppPageHeader>
@@ -1751,45 +1830,26 @@ function Planner({
             </Empty>
           ) : (
             <>
-            {visible.length ? (
-            <div className="overflow-hidden rounded-xl border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Produkt</TableHead>
-                    <TableHead>Lager</TableHead>
-                    <TableHead className="whitespace-normal">Forventet forbrug</TableHead>
-                    {catalogSupplier ? (
-                      <TableHead className="whitespace-normal">Pris pr. pakke</TableHead>
-                    ) : null}
-                    <TableHead>Forslag</TableHead>
-                    <TableHead className="w-32">Bestil</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visible.map((row) => (
-                    <OrderingTableRow
-                      key={row.id}
-                      row={row}
-                      override={overrides[row.key]}
-                      rowUnitLines={unitLines[row.key]}
-                      internalSupplier={isInternalSupplier}
-                      catalogSupplier={catalogSupplier}
-                      supplierCatalogName={supplierCatalog?.name ?? ""}
-                      catalogLoaded={Boolean(catalog)}
-                      applyPrepCutoff={applyPrepCutoff}
-                      busy={busy}
-                      editing={editing}
-                      onOverrideChange={handleOverrideChange}
-                      onOverrideReset={handleOverrideReset}
-                      onUnitLinesChange={handleUnitLinesChange}
-                      onUnitLinesReset={handleUnitLinesReset}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            ) : null}
+            {mainRows.length ? orderingTable(mainRows) : null}
+            {bottomSections.map((section) => (
+              <section
+                key={section.id}
+                aria-labelledby={`ordering-section-${section.id}`}
+                className="flex flex-col gap-2"
+              >
+                <h2
+                  id={`ordering-section-${section.id}`}
+                  className="flex items-baseline gap-2 text-base font-semibold"
+                >
+                  {section.name}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {section.rows.length}{" "}
+                    {section.rows.length === 1 ? "produkt" : "produkter"}
+                  </span>
+                </h2>
+                {orderingTable(section.rows)}
+              </section>
+            ))}
             {visibleCatalog.length ? (
               <CatalogItemsTable
                 supplierName={supplier?.name ?? ""}
