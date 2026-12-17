@@ -33,7 +33,7 @@ import {
 } from "./settings-service";
 
 const SERVER_INSTRUCTIONS = [
-  "Denne MCP-server dækker hele Administration: både indstillingssektioner og administration af produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer. Den kan også læse den daglige drift: bestillinger, Prepplan, transfers, varemodtagelse, Waste, dårlige leveringer, Count og lager, svind, Food safety, Staff food, vagtplan, registrerede salg, udgifter, månedsrapport og Wolt-ordrer. Driftsdata kan kun læses, ikke ændres.",
+  "Denne MCP-server dækker hele Administration: både indstillingssektioner og administration af produkter, kategorier, enheder, beholdere, tilpasninger, lokationer, Count-områder, leverandører, Food safety-kontroller, Staff food-regler, kiosk, brugere, roller og integrationer. Den kan også læse den daglige drift: bestillinger, Prepplan, transfers, varemodtagelse, Waste, dårlige leveringer, Count og lager, svind, Food safety, Staff food, vagtplan, registrerede salg, udgifter, månedsrapport, Wolt-ordrer og posteringer fra e-conomic. Driftsdata kan kun læses, ikke ændres.",
   "1. Kald `list_settings` for indstillingssektioner og `list_operations` for operationer i Administration og daglig drift (filtrér med `group` eller `operation` for at få det fulde JSON-inputskema).",
   "2. Brug `guide_settings` for at få spørgsmål til brugeren, anbefalede standardværdier, begrænsninger og faldgruber for indstillingssektioner.",
   "3. Brug `read_data` til læseoperationer og `run_operation` til skriveoperationer. Kør `dryRun: true` på `update_settings`, `batch_setup_settings` eller `run_operation` for at validere større ændringer før de gemmes.",
