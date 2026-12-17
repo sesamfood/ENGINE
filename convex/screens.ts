@@ -1,6 +1,13 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
 import {
   requireAllLocationAccess,
   requirePermission,
@@ -28,6 +35,7 @@ import {
 const MAX_SCREENS = 100;
 const MAX_MEDIA = 500;
 const MAX_NAME_LENGTH = 100;
+const MAX_OLD_LINK_MS = 30 * 24 * 60 * 60 * 1000;
 
 const orientationValidator = v.union(v.literal("landscape"), v.literal("portrait"));
 const kindValidator = v.union(v.literal("image"), v.literal("video"));
@@ -109,6 +117,7 @@ export const overview = query({
         orientation: orientationValidator,
         token: v.string(),
         lastSeenAt: v.union(v.number(), v.null()),
+        oldLinkExpiresAt: v.union(v.number(), v.null()),
         playlist: v.array(playlistItemValidator),
       }),
     ),
@@ -147,6 +156,9 @@ export const overview = query({
           orientation: screen.orientation,
           token: screen.token,
           lastSeenAt: screen.lastSeenAt ?? null,
+          oldLinkExpiresAt: activePreviousToken(screen, Date.now())
+            ? (screen.previousTokenExpiresAt ?? null)
+            : null,
           playlist: screen.playlist.map((item) => ({
             mediaId: item.mediaId,
             seconds: item.seconds ?? null,
@@ -227,18 +239,74 @@ export const deleteScreen = mutation({
   },
 });
 
-// The old link stops working at once.
+function activePreviousToken(screen: Doc<"screens">, now: number) {
+  return screen.previousToken &&
+    screen.previousTokenExpiresAt !== undefined &&
+    screen.previousTokenExpiresAt > now
+    ? screen.previousToken
+    : null;
+}
+
+// The old link keeps working until oldLinkExpiresAt, or stops at once when it is null.
+// A screen keeps one old link: a newer change ends the one before.
 export const regenerateScreenLink = mutation({
+  args: {
+    screenId: v.id("screens"),
+    oldLinkExpiresAt: v.union(v.number(), v.null()),
+  },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    const auth = await requireScreenManager(ctx);
+    const screen = await getOwnScreen(ctx, auth, args.screenId);
+    const now = Date.now();
+    const expiresAt = args.oldLinkExpiresAt;
+    if (expiresAt !== null && (expiresAt <= now || expiresAt > now + MAX_OLD_LINK_MS)) {
+      throw new ConvexError("Det gamle link kan højst virke i 30 dage");
+    }
+    const token = randomSecret();
+    await ctx.db.patch("screens", screen._id, {
+      token,
+      previousToken: expiresAt === null ? undefined : screen.token,
+      previousTokenExpiresAt: expiresAt ?? undefined,
+      updatedAt: now,
+    });
+    if (expiresAt !== null) {
+      await ctx.scheduler.runAt(expiresAt, internal.screens.expireOldLink, {
+        screenId: screen._id,
+        token: screen.token,
+      });
+    }
+    return token;
+  },
+});
+
+export const endOldLink = mutation({
   args: { screenId: v.id("screens") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
     const screen = await getOwnScreen(ctx, auth, args.screenId);
     await ctx.db.patch("screens", screen._id, {
-      token: randomSecret(),
-      lastSeenAt: undefined,
+      previousToken: undefined,
+      previousTokenExpiresAt: undefined,
       updatedAt: Date.now(),
     });
+    return null;
+  },
+});
+
+// Clearing the token at expiry also updates players still open on the old link.
+export const expireOldLink = internalMutation({
+  args: { screenId: v.id("screens"), token: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const screen = await ctx.db.get("screens", args.screenId);
+    if (screen?.previousToken === args.token) {
+      await ctx.db.patch("screens", screen._id, {
+        previousToken: undefined,
+        previousTokenExpiresAt: undefined,
+      });
+    }
     return null;
   },
 });
@@ -353,11 +421,18 @@ export const deleteMedia = mutation({
 });
 
 async function getActiveScreen(ctx: QueryCtx | MutationCtx, token: string) {
-  const screen = await ctx.db
-    .query("screens")
-    .withIndex("by_token", (q) => q.eq("token", token))
-    .unique();
-  if (!screen) return null;
+  const screen =
+    (await ctx.db
+      .query("screens")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .unique()) ??
+    (await ctx.db
+      .query("screens")
+      .withIndex("by_previousToken", (q) => q.eq("previousToken", token))
+      .unique());
+  if (!screen || (screen.token !== token && !activePreviousToken(screen, Date.now()))) {
+    return null;
+  }
   const [entitlements, disabled] = await Promise.all([
     getEntitlements(ctx, screen.organizationId),
     getOrganizationDisabledFeatures(ctx, screen.organizationId),

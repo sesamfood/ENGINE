@@ -7,6 +7,7 @@ import {
   CopyIcon,
   EllipsisVerticalIcon,
   FilmIcon,
+  LinkIcon,
   ImageIcon,
   ListVideoIcon,
   MonitorIcon,
@@ -65,12 +66,21 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { compressImage } from "@/lib/compress-image";
+import { dateTimeFormatter } from "@/lib/date";
 import {
   MAX_SCREEN_IMAGE_BYTES,
   MAX_SCREEN_LONG_SIDE,
@@ -93,6 +103,18 @@ export const orientationLabels: Record<Orientation, string> = {
   landscape: "Liggende",
   portrait: "Stående",
 };
+
+// How long the old link keeps working after a new one is made, in milliseconds.
+const oldLinkOptions = [
+  { value: "0", label: "Stopper med det samme" },
+  { value: String(60 * 60 * 1000), label: "1 time mere" },
+  { value: String(24 * 60 * 60 * 1000), label: "24 timer mere" },
+  { value: String(7 * 24 * 60 * 60 * 1000), label: "7 dage mere" },
+];
+
+function formatExpiry(timestamp: number) {
+  return dateTimeFormatter("da-DK", { dateStyle: "medium", timeStyle: "short" }).format(timestamp);
+}
 
 export function screenLink(token: string) {
   return `${window.location.origin}/screen/${token}`;
@@ -174,9 +196,12 @@ export function ScreenSettings() {
   const [editing, setEditing] = useState<Screen | "new" | null>(null);
   const [deleting, setDeleting] = useState<Screen | null>(null);
   const [relinking, setRelinking] = useState<Screen | null>(null);
+  const [oldLinkLifetime, setOldLinkLifetime] = useState(oldLinkOptions[2].value);
+  const [endingOldLink, setEndingOldLink] = useState<Screen | null>(null);
   const [busy, setBusy] = useState(false);
   const deleteScreen = useMutation(api.screens.deleteScreen);
   const regenerateLink = useMutation(api.screens.regenerateScreenLink);
+  const endOldLink = useMutation(api.screens.endOldLink);
 
   if (!canManage) return null;
 
@@ -187,6 +212,7 @@ export function ScreenSettings() {
       toast.success(success);
       setDeleting(null);
       setRelinking(null);
+      setEndingOldLink(null);
     } catch (error) {
       toast.error(getUserErrorMessage(error, fallback));
     } finally {
@@ -245,6 +271,11 @@ export function ScreenSettings() {
                       {screen.locationName} · {orientationLabels[screen.orientation]} ·{" "}
                       {screen.playlist.length === 1 ? "1 medie" : `${screen.playlist.length} medier`}
                     </span>
+                    {screen.oldLinkExpiresAt ? (
+                      <span className="truncate text-sm text-muted-foreground">
+                        Gammelt link virker til {formatExpiry(screen.oldLinkExpiresAt)}
+                      </span>
+                    ) : null}
                   </div>
                   <ScreenStatus lastSeenAt={screen.lastSeenAt} now={now} />
                   <div className="flex items-center gap-1">
@@ -286,10 +317,22 @@ export function ScreenSettings() {
                             <PencilIcon />
                             Redigér
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="min-h-11" onClick={() => setRelinking(screen)}>
+                          <DropdownMenuItem
+                            className="min-h-11"
+                            onClick={() => {
+                              setOldLinkLifetime(oldLinkOptions[2].value);
+                              setRelinking(screen);
+                            }}
+                          >
                             <RefreshCwIcon />
                             Nyt link
                           </DropdownMenuItem>
+                          {screen.oldLinkExpiresAt ? (
+                            <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
+                              <LinkIcon />
+                              Stop gammelt link
+                            </DropdownMenuItem>
+                          ) : null}
                           <DropdownMenuItem
                             variant="destructive"
                             className="min-h-11"
@@ -353,10 +396,35 @@ export function ScreenSettings() {
           <AlertDialogHeader>
             <AlertDialogTitle>Lav nyt link?</AlertDialogTitle>
             <AlertDialogDescription>
-              Det gamle link til {relinking?.name} holder op med at virke med det samme. Skærmen skal
-              have det nye link, før den afspiller igen.
+              Det nye link til {relinking?.name} bliver kopieret. Skærme på det gamle link holder op med
+              at afspille, når det udløber.
+              {relinking?.oldLinkExpiresAt
+                ? " Det nuværende gamle link stopper med det samme."
+                : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Field data-disabled={busy}>
+            <FieldLabel htmlFor="screen-old-link">Gammelt link</FieldLabel>
+            <Select
+              items={oldLinkOptions}
+              value={oldLinkLifetime}
+              onValueChange={(value) => value && setOldLinkLifetime(value)}
+              disabled={busy}
+            >
+              <SelectTrigger id="screen-old-link" className="h-11! w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {oldLinkOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Annullér</AlertDialogCancel>
             <AlertDialogAction
@@ -364,7 +432,14 @@ export function ScreenSettings() {
               onClick={() =>
                 relinking &&
                 void run(
-                  () => regenerateLink({ screenId: relinking.id }),
+                  async () => {
+                    const lifetime = Number(oldLinkLifetime);
+                    const token = await regenerateLink({
+                      screenId: relinking.id,
+                      oldLinkExpiresAt: lifetime ? Date.now() + lifetime : null,
+                    });
+                    await copyLink(token);
+                  },
                   "Der er lavet et nyt link",
                   "Linket kunne ikke laves. Prøv igen.",
                 )
@@ -372,6 +447,39 @@ export function ScreenSettings() {
             >
               {busy ? <Spinner data-icon="inline-start" /> : null}
               Lav nyt link
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={endingOldLink !== null}
+        onOpenChange={(open) => !open && !busy && setEndingOldLink(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop gammelt link?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Skærme, der stadig bruger det gamle link til {endingOldLink?.name}, holder op med at
+              afspille med det samme.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Annullér</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() =>
+                endingOldLink &&
+                void run(
+                  () => endOldLink({ screenId: endingOldLink.id }),
+                  "Det gamle link er stoppet",
+                  "Linket kunne ikke stoppes. Prøv igen.",
+                )
+              }
+            >
+              {busy ? <Spinner data-icon="inline-start" /> : null}
+              Stop link
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

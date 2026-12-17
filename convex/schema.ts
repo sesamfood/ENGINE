@@ -361,6 +361,9 @@ export default defineSchema({
     name: v.string(),
     orientation: v.union(v.literal("landscape"), v.literal("portrait")),
     token: v.string(),
+    // The link before the last change keeps working until it expires.
+    previousToken: v.optional(v.string()),
+    previousTokenExpiresAt: v.optional(v.number()),
     playlist: v.array(
       v.object({
         mediaId: v.id("screenMedia"),
@@ -372,7 +375,8 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_organizationId", ["organizationId"])
-    .index("by_token", ["token"]),
+    .index("by_token", ["token"])
+    .index("by_previousToken", ["previousToken"]),
 
   screenMedia: defineTable({
     organizationId: v.string(),
