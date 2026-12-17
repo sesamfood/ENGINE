@@ -5,7 +5,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import {
   CheckIcon,
-  ChevronsDownIcon,
+  ArrowDownToLineIcon,
   PackageOpenIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -352,7 +352,7 @@ function SupplierCard({
   const [orderingDraft, setOrderingDraft] = useState<Set<string> | null>(null);
   const [productDraft, setProductDraft] = useState<Set<string> | null>(null);
   const [unitDraft, setUnitDraft] = useState<Set<string> | null>(null);
-  const [collapsedDraft, setCollapsedDraft] = useState<Set<string> | null>(
+  const [bottomDraft, setBottomDraft] = useState<Set<string> | null>(
     null,
   );
   const [overrideDraft, setOverrideDraft] = useState<Map<
@@ -374,8 +374,8 @@ function SupplierCard({
     orderingDraft ?? new Set<string>(saved?.orderingLocationIds);
   const productIds = productDraft ?? new Set<string>(saved?.productIds);
   const disabledUnitIds = unitDraft ?? new Set<string>(saved?.disabledUnitIds);
-  const collapsedCategoryIds =
-    collapsedDraft ?? new Set<string>(saved?.collapsedCategoryIds);
+  const bottomCategoryIds =
+    bottomDraft ?? new Set<string>(saved?.bottomCategoryIds);
   // Keys are `${productId}:${unitId}`; values say whether the unit is enabled.
   const unitOverrides =
     overrideDraft ??
@@ -418,7 +418,7 @@ function SupplierCard({
     orderingDraft !== null ||
     productDraft !== null ||
     unitDraft !== null ||
-    collapsedDraft !== null ||
+    bottomDraft !== null ||
     overrideDraft !== null ||
     windowDraft !== null ||
     deadlineDraft !== null ||
@@ -454,8 +454,8 @@ function SupplierCard({
           availableProducts.has(id),
         ) as Id<"products">[],
         // Deleted categories drop out on save.
-        collapsedCategoryIds: categories
-          .filter((category) => collapsedCategoryIds.has(category.id))
+        bottomCategoryIds: categories
+          .filter((category) => bottomCategoryIds.has(category.id))
           .map((category) => category.id),
         // Deleted units drop out on save.
         disabledUnitIds: units
@@ -493,7 +493,7 @@ function SupplierCard({
       setOrderingDraft(null);
       setProductDraft(null);
       setUnitDraft(null);
-      setCollapsedDraft(null);
+      setBottomDraft(null);
       setOverrideDraft(null);
       setForecastDraft(null);
       toast.success(`${name} er gemt`);
@@ -650,10 +650,10 @@ function SupplierCard({
           </Field>
           <Field data-disabled={busy}>
             <div className="flex items-center gap-1">
-              <FieldLabel>Vis nederst og foldet sammen</FieldLabel>
+              <FieldLabel>Vis nederst</FieldLabel>
               <HelpTooltip
-                label="Vis nederst og foldet sammen"
-                content="Produkter i disse kategorier og deres underkategorier vises nederst på bestillingen i en lukket sektion pr. kategori. Brug det til produkter, der ikke bestilles hver gang, fx emballage."
+                label="Vis nederst"
+                content="Produkter i disse kategorier og deres underkategorier vises nederst på bestillingen under en overskrift pr. kategori. Brug det til produkter, der ikke bestilles hver gang, fx emballage."
               />
             </div>
             <DropdownMenu>
@@ -668,30 +668,30 @@ function SupplierCard({
                   />
                 }
               >
-                <ChevronsDownIcon data-icon="inline-start" />
+                <ArrowDownToLineIcon data-icon="inline-start" />
                 Vælg kategorier
                 <Badge variant="secondary">
                   {
                     categories.filter((category) =>
-                      collapsedCategoryIds.has(category.id),
+                      bottomCategoryIds.has(category.id),
                     ).length
                   }
                 </Badge>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="min-w-56">
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel>Foldet sammen</DropdownMenuLabel>
+                  <DropdownMenuLabel>Vis nederst</DropdownMenuLabel>
                   {categories.map((category) => (
                     <DropdownMenuCheckboxItem
                       key={category.id}
                       className="min-h-11"
                       closeOnClick={false}
-                      checked={collapsedCategoryIds.has(category.id)}
+                      checked={bottomCategoryIds.has(category.id)}
                       onCheckedChange={(checked) => {
-                        const next = new Set(collapsedCategoryIds);
+                        const next = new Set(bottomCategoryIds);
                         if (checked) next.add(category.id);
                         else next.delete(category.id);
-                        setCollapsedDraft(next);
+                        setBottomDraft(next);
                       }}
                     >
                       {category.path}

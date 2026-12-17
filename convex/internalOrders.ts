@@ -95,7 +95,7 @@ export const getSettings = query({
         deliveryWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
         planDayChoices: v.number(),
-        collapsedCategoryIds: v.array(v.id("categories")),
+        bottomCategoryIds: v.array(v.id("categories")),
         ...forecastSettingsFields,
       }),
     ),
@@ -137,7 +137,7 @@ export const getSettings = query({
                 ...planWeekdays(supplier),
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
-                collapsedCategoryIds: supplier.collapsedCategoryIds ?? [],
+                bottomCategoryIds: supplier.bottomCategoryIds ?? [],
                 ...forecastSettings(supplier),
               },
             ]
@@ -162,7 +162,7 @@ export const saveSupplier = mutation({
     allowExtraOrders: v.optional(v.boolean()),
     planDayChoices: v.optional(v.number()),
     // Optional so older clients keep the stored categories.
-    collapsedCategoryIds: v.optional(v.array(v.id("categories"))),
+    bottomCategoryIds: v.optional(v.array(v.id("categories"))),
     // Optional so older clients keep the stored units.
     disabledUnitIds: v.optional(v.array(v.id("units"))),
     unitOverrides: v.optional(v.array(unitOverrideValidator)),
@@ -200,13 +200,13 @@ export const saveSupplier = mutation({
         throw new ConvexError("Et produkt blev ikke fundet. Opdatér siden.");
       }
     }
-    const collapsedCategoryIds = args.collapsedCategoryIds && [
-      ...new Set(args.collapsedCategoryIds),
+    const bottomCategoryIds = args.bottomCategoryIds && [
+      ...new Set(args.bottomCategoryIds),
     ];
-    if ((collapsedCategoryIds?.length ?? 0) > MAX_CATEGORIES_PER_ORGANIZATION) {
+    if ((bottomCategoryIds?.length ?? 0) > MAX_CATEGORIES_PER_ORGANIZATION) {
       throw new ConvexError("Der er valgt for mange kategorier");
     }
-    for (const categoryId of collapsedCategoryIds ?? []) {
+    for (const categoryId of bottomCategoryIds ?? []) {
       const category = await ctx.db.get("categories", categoryId);
       if (category?.organizationId !== organizationId) {
         throw new ConvexError("En kategori blev ikke fundet. Opdatér siden.");
@@ -300,7 +300,7 @@ export const saveSupplier = mutation({
       ...(args.allowExtraOrders === undefined
         ? {}
         : { allowExtraOrders: args.allowExtraOrders }),
-      ...(collapsedCategoryIds ? { collapsedCategoryIds } : {}),
+      ...(bottomCategoryIds ? { bottomCategoryIds } : {}),
       ...(disabledUnitIds ? { disabledUnitIds } : {}),
       ...(unitOverrides ? { unitOverrides } : {}),
       active: args.active,

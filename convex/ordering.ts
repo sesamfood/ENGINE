@@ -950,8 +950,8 @@ export const listInternalSuppliers = query({
       deliveryWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
       planDayChoices: v.number(),
-      // Shown last and folded on the order form.
-      collapsedCategories: v.array(
+      // Listed last on the order form.
+      bottomCategories: v.array(
         v.object({
           id: v.id("categories"),
           name: v.string(),
@@ -977,7 +977,7 @@ export const listInternalSuppliers = query({
       Promise.all(
         allowed.map((supplier) => ctx.db.get("locations", supplier.locationId)),
       ),
-      allowed.some((supplier) => supplier.collapsedCategoryIds?.length)
+      allowed.some((supplier) => supplier.bottomCategoryIds?.length)
         ? ctx.db
             .query("categories")
             .withIndex("by_organizationId_and_normalizedName", (q) =>
@@ -1007,7 +1007,7 @@ export const listInternalSuppliers = query({
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
               // Deleted categories drop out.
-              collapsedCategories: (supplier.collapsedCategoryIds ?? []).flatMap(
+              bottomCategories: (supplier.bottomCategoryIds ?? []).flatMap(
                 (id) => {
                   const category = categories.find((item) => item._id === id);
                   return category

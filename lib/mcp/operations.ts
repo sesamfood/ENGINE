@@ -2070,7 +2070,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     id: "ordering.saveInternalOrderSupplier",
     group: "ordering",
     title: "Gem intern leverandør",
-    description: "Opretter eller opdaterer en lokation som intern leverandør med sortiment, bestillingsdage, prepdage, leveringsdage, kategorier der vises nederst og foldet sammen, og prognoseindstillinger.",
+    description: "Opretter eller opdaterer en lokation som intern leverandør med sortiment, bestillingsdage, prepdage, leveringsdage, kategorier der vises nederst, og prognoseindstillinger.",
     convexKind: "mutation",
     effect: "write",
     ref: api.internalOrders.saveSupplier,
@@ -2107,10 +2107,10 @@ export const OPERATIONS: readonly OperationDefinition[] = [
           .describe("Leveringsdage under Prepplan → Levering: 0 = søndag, ..., 6 = lørdag. Bestillinger leveres på første leveringsdag fra og med dagen efter bestillingsvinduet. Standard er tirsdag og fredag ([2, 5])."),
         allowExtraOrders: z.boolean().optional(),
         planDayChoices: z.number().int().min(1).max(14).optional(),
-        collapsedCategoryIds: z
+        bottomCategoryIds: z
           .array(idStr)
           .optional()
-          .describe("Kategori-ID'er (hentes med categories.list), hvis produkter og underkategorier vises nederst på bestillingen i en lukket sektion pr. kategori, fx emballage. Udelad for at beholde de gemte."),
+          .describe("Kategori-ID'er (hentes med categories.list), hvis produkter og underkategorier vises nederst på bestillingen under en overskrift pr. kategori, fx emballage. Udelad for at beholde de gemte."),
         disabledUnitIds: z
           .array(idStr)
           .optional()

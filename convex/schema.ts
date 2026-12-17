@@ -1599,8 +1599,8 @@ export default defineSchema({
     deliveryWeekdays: v.optional(v.array(v.number())),
     // Missing means true. Extra orders stay out of the Prepplan.
     allowExtraOrders: v.optional(v.boolean()),
-    // Categories shown last and folded on the order form, with their subcategories.
-    collapsedCategoryIds: v.optional(v.array(v.id("categories"))),
+    // Categories listed last on the order form, with their subcategories.
+    bottomCategoryIds: v.optional(v.array(v.id("categories"))),
     // How many upcoming order days an order can be for. Missing means PREP_DAY_CHOICES.
     planDayChoices: v.optional(v.number()),
     // Prepplan delivery order of the ordering locations. Missing ones go last by name.

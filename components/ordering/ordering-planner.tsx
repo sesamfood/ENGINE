@@ -14,7 +14,6 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
   LayoutGridIcon,
@@ -110,11 +109,6 @@ import {
 } from "@/components/supplier-catalog/catalog";
 import { CatalogPicture } from "@/components/supplier-catalog/catalog-picture";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   Select,
   SelectContent,
@@ -301,10 +295,6 @@ function Planner({
   // Only moves on when an order deadline passes.
   const [deadlineNow, setDeadlineNow] = useState(() => Date.now());
   const [search, setSearch] = useState("");
-  // Folded category sections the user opened or closed, by category id.
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>(
-    {},
-  );
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   // Internal orders can list a product in several units.
   const [unitLines, setUnitLines] = useState<
@@ -1068,9 +1058,9 @@ function Planner({
       })),
     [baseRows, search],
   );
-  // The internal supplier's folded categories go last, each in its own section.
-  const { mainRows, collapsedSections } = useMemo(() => {
-    const sections = (internalSupplier?.collapsedCategories ?? []).map(
+  // The internal supplier's bottom categories go last, each under its own heading.
+  const { mainRows, bottomSections } = useMemo(() => {
+    const sections = (internalSupplier?.bottomCategories ?? []).map(
       (category) => ({
         ...category,
         ids: new Set(category.categoryIds),
@@ -1084,13 +1074,9 @@ function Planner({
     }
     return {
       mainRows: main,
-      collapsedSections: sections.filter((section) => section.rows.length),
+      bottomSections: sections.filter((section) => section.rows.length),
     };
   }, [internalSupplier, visible]);
-  const quantityByKey = useMemo(
-    () => new Map(rows.map((row) => [row.key, row.quantity])),
-    [rows],
-  );
   const visibleCatalog = useMemo(
     () =>
       searchProducts(baseCatalogRows, search, (row) => ({
@@ -1827,56 +1813,25 @@ function Planner({
           ) : (
             <>
             {mainRows.length ? orderingTable(mainRows) : null}
-            {collapsedSections.map((section) => {
-              // Lines with a quantity, or an invalid one, keep the section in view.
-              const ordered = section.rows.filter(
-                (row) => quantityByKey.get(row.key) !== 0,
-              ).length;
-              return (
-                <Collapsible
-                  key={section.id}
-                  open={
-                    openSections[section.id] ??
-                    (search.trim() !== "" || ordered > 0)
-                  }
-                  onOpenChange={(open) =>
-                    setOpenSections((current) => ({
-                      ...current,
-                      [section.id]: open,
-                    }))
-                  }
+            {bottomSections.map((section) => (
+              <section
+                key={section.id}
+                aria-labelledby={`ordering-section-${section.id}`}
+                className="flex flex-col gap-2"
+              >
+                <h2
+                  id={`ordering-section-${section.id}`}
+                  className="flex items-baseline gap-2 text-base font-semibold"
                 >
-                  <CollapsibleTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="lg"
-                        className="min-h-11 w-full justify-between"
-                      />
-                    }
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate">{section.name}</span>
-                      <span className="text-sm font-normal text-muted-foreground">
-                        {section.rows.length}{" "}
-                        {section.rows.length === 1 ? "produkt" : "produkter"}
-                      </span>
-                      {ordered ? (
-                        <Badge variant="secondary">{ordered} bestilt</Badge>
-                      ) : null}
-                    </span>
-                    <ChevronDownIcon
-                      data-icon="inline-end"
-                      className="transition-transform [[aria-expanded=true]_&]:rotate-180"
-                    />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="pt-2">{orderingTable(section.rows)}</div>
-                  </CollapsibleContent>
-                </Collapsible>
-              );
-            })}
+                  {section.name}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {section.rows.length}{" "}
+                    {section.rows.length === 1 ? "produkt" : "produkter"}
+                  </span>
+                </h2>
+                {orderingTable(section.rows)}
+              </section>
+            ))}
             {visibleCatalog.length ? (
               <CatalogItemsTable
                 supplierName={supplier?.name ?? ""}
