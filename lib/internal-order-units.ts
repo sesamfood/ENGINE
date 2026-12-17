@@ -17,3 +17,8 @@ export function orderUnitRule(supplier: {
   return (productId: string, unitId: string) =>
     overrides.get(`${productId}:${unitId}`) ?? !disabled.has(unitId);
 }
+
+// Only built-in weight and volume units (g, kg, ml, L, …) may be ordered in fractions.
+export function allowsFractions(unit: { systemKey?: string }) {
+  return /^(dry|wet):/.test(unit.systemKey ?? "");
+}

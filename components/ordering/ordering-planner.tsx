@@ -185,13 +185,18 @@ type BaseOrderingRow = {
   categoryId: Id<"categories">;
   unitId: Id<"units">;
   unitName: string;
-  units: Array<{ id: Id<"units">; name: string; factor: number }>;
+  units: BaseOrderingRow["orderUnits"];
   hasIngredients: boolean;
   prepCutoffPercent: number | null;
   rawStock: number | null;
   lastCountedAt: number | null;
   forecast: ReturnType<typeof forecastOrder>;
-  orderUnits: Array<{ id: Id<"units">; name: string; factor: number }>;
+  orderUnits: Array<{
+    id: Id<"units">;
+    name: string;
+    factor: number;
+    fractions: boolean;
+  }>;
   key: string;
   suggested: number | null;
   orderUnitId: Id<"units">;
@@ -218,10 +223,17 @@ function resolveOrderingRowState(
     const quantity = parseOrderQuantity(line.input);
     // Edited orders and drafts can hold a unit disabled since; it must be 0 or changed.
     const disabled = !row.orderUnits.some((unit) => unit.id === line.unitId);
+    // Mirrors the server: only built-in weight and volume units take fractions.
+    const fraction =
+      internalSupplier &&
+      quantity !== null &&
+      !Number.isInteger(quantity) &&
+      !row.units.find((unit) => unit.id === line.unitId)?.fractions;
     return {
       ...line,
       disabled,
-      quantity: disabled && quantity !== 0 ? null : quantity,
+      fraction,
+      quantity: (disabled && quantity !== 0) || fraction ? null : quantity,
     };
   });
   const quantity = internalSupplier
@@ -876,7 +888,11 @@ function Planner({
         const recentUnit =
           internalUnit?.id === product.unitId ? undefined : internalUnit;
         const orderUnitId = link?.unitId ?? internalUnit?.id ?? product.unitId;
-        const factor = link?.factorToDefault ?? recentUnit?.factor;
+        // Units without fractions are suggested in whole units.
+        const factor =
+          link?.factorToDefault ??
+          recentUnit?.factor ??
+          (internalUnit && !internalUnit.fractions ? 1 : undefined);
         const catalogItem = link
           ? catalogByNumber.get(link.productNumber)
           : undefined;
@@ -1676,7 +1692,9 @@ function Planner({
               <AlertDescription>
                 {catalogSupplier
                   ? "Vælg hele pakker fra 0 til 1.000.000."
-                  : "Vælg bestillingsmængder fra 0 til 1.000.000 med højst seks decimaler."}
+                  : internalSupplier
+                    ? "Vælg mængder fra 0 til 1.000.000 i enheder, der kan bestilles. Kun vægt- og volumenenheder må have decimaler."
+                    : "Vælg bestillingsmængder fra 0 til 1.000.000 med højst seks decimaler."}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -2240,8 +2258,10 @@ const OrderingTableRow = memo(function OrderingTableRow({
         {internalSupplier ? (
           <div className="flex min-w-64 flex-col gap-2">
             {lines.map((line, index) => {
-              const unitName =
-                row.units.find((unit) => unit.id === line.unitId)?.name ?? "";
+              const lineUnit = row.units.find(
+                (unit) => unit.id === line.unitId,
+              );
+              const unitName = lineUnit?.name ?? "";
               const unitItems = row.units
                 .filter(
                   (unit) =>
@@ -2272,7 +2292,7 @@ const OrderingTableRow = memo(function OrderingTableRow({
                       id={`quantity-${row.id}-${index}`}
                       aria-label={`Bestil ${row.name} i ${unitName}`}
                       value={line.input}
-                      inputMode="decimal"
+                      inputMode={lineUnit?.fractions ? "decimal" : "numeric"}
                       className="h-11 w-24"
                       disabled={busy}
                       aria-invalid={line.quantity === null}
@@ -2330,6 +2350,8 @@ const OrderingTableRow = memo(function OrderingTableRow({
                     <FieldError>
                       Enheden kan ikke længere bestilles. Vælg en anden.
                     </FieldError>
+                  ) : line.fraction ? (
+                    <FieldError>Brug hele tal for {unitName}.</FieldError>
                   ) : null}
                 </div>
               );
