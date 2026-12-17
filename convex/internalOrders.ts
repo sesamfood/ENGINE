@@ -6,6 +6,7 @@ import {
   validPrepDayChoices,
 } from "../lib/prep-days";
 import { orderUnitRule } from "../lib/internal-order-units";
+import { MAX_CATEGORIES_PER_ORGANIZATION } from "./lib/categoryHierarchy";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -94,6 +95,7 @@ export const getSettings = query({
         deliveryWeekdays: v.array(v.number()),
         allowExtraOrders: v.boolean(),
         planDayChoices: v.number(),
+        collapsedCategoryIds: v.array(v.id("categories")),
         ...forecastSettingsFields,
       }),
     ),
@@ -135,6 +137,7 @@ export const getSettings = query({
                 ...planWeekdays(supplier),
                 allowExtraOrders: supplier.allowExtraOrders !== false,
                 planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
+                collapsedCategoryIds: supplier.collapsedCategoryIds ?? [],
                 ...forecastSettings(supplier),
               },
             ]
@@ -158,7 +161,8 @@ export const saveSupplier = mutation({
     deliveryWeekdays: v.optional(v.array(v.number())),
     allowExtraOrders: v.optional(v.boolean()),
     planDayChoices: v.optional(v.number()),
-    // Optional so older clients keep the stored units.
+    // Optional so older clients keep the stored categories.
+    collapsedCategoryIds: v.optional(v.array(v.id("categories"))),
     // Optional so older clients keep the stored units.
     disabledUnitIds: v.optional(v.array(v.id("units"))),
     unitOverrides: v.optional(v.array(unitOverrideValidator)),
@@ -194,6 +198,18 @@ export const saveSupplier = mutation({
         product.status !== "active"
       ) {
         throw new ConvexError("Et produkt blev ikke fundet. Opdatér siden.");
+      }
+    }
+    const collapsedCategoryIds = args.collapsedCategoryIds && [
+      ...new Set(args.collapsedCategoryIds),
+    ];
+    if ((collapsedCategoryIds?.length ?? 0) > MAX_CATEGORIES_PER_ORGANIZATION) {
+      throw new ConvexError("Der er valgt for mange kategorier");
+    }
+    for (const categoryId of collapsedCategoryIds ?? []) {
+      const category = await ctx.db.get("categories", categoryId);
+      if (category?.organizationId !== organizationId) {
+        throw new ConvexError("En kategori blev ikke fundet. Opdatér siden.");
       }
     }
     const disabledUnitIds = args.disabledUnitIds && [
@@ -284,6 +300,7 @@ export const saveSupplier = mutation({
       ...(args.allowExtraOrders === undefined
         ? {}
         : { allowExtraOrders: args.allowExtraOrders }),
+      ...(collapsedCategoryIds ? { collapsedCategoryIds } : {}),
       ...(disabledUnitIds ? { disabledUnitIds } : {}),
       ...(unitOverrides ? { unitOverrides } : {}),
       active: args.active,

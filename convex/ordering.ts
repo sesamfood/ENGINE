@@ -49,6 +49,10 @@ import {
   orderDelivery,
   orderDeliveryValidator,
 } from "./lib/orderChanges";
+import {
+  categoryIdsInSubtree,
+  MAX_CATEGORIES_PER_ORGANIZATION,
+} from "./lib/categoryHierarchy";
 import { requireOtherFeaturesUnlocked } from "./lib/countLock";
 import { resolveLocationCurrency } from "./lib/masterData";
 import { addStock, normalizeStock } from "./lib/stock";
@@ -139,6 +143,7 @@ const productValidator = v.object({
   name: v.string(),
   imageUrl: v.union(v.string(), v.null()),
   category: v.string(),
+  categoryId: v.id("categories"),
   unitId: v.id("units"),
   unitName: v.string(),
   // All units the Produkt can be ordered in, default first. Used by internal orders.
@@ -239,6 +244,7 @@ export const listProducts = query({
               category?.organizationId === organizationId
                 ? category.name
                 : "Uden kategori",
+            categoryId: product.categoryId,
             unitId: unit._id,
             unitName: unit.name,
             units: [{ ...unit, factor: 1 }, ...units].flatMap((item) =>
@@ -944,6 +950,15 @@ export const listInternalSuppliers = query({
       deliveryWeekdays: v.array(v.number()),
       allowExtraOrders: v.boolean(),
       planDayChoices: v.number(),
+      // Shown last and folded on the order form.
+      collapsedCategories: v.array(
+        v.object({
+          id: v.id("categories"),
+          name: v.string(),
+          // The category and its subcategories.
+          categoryIds: v.array(v.id("categories")),
+        }),
+      ),
       ...forecastSettingsFields,
     }),
   ),
@@ -958,9 +973,23 @@ export const listInternalSuppliers = query({
     const allowed = suppliers.filter((supplier) =>
       canOrderFrom(supplier, args.locationId),
     );
-    const locations = await Promise.all(
-      allowed.map((supplier) => ctx.db.get("locations", supplier.locationId)),
-    );
+    const [locations, categories] = await Promise.all([
+      Promise.all(
+        allowed.map((supplier) => ctx.db.get("locations", supplier.locationId)),
+      ),
+      allowed.some((supplier) => supplier.collapsedCategoryIds?.length)
+        ? ctx.db
+            .query("categories")
+            .withIndex("by_organizationId_and_normalizedName", (q) =>
+              q.eq("organizationId", auth.organizationId),
+            )
+            .take(MAX_CATEGORIES_PER_ORGANIZATION)
+        : [],
+    ]);
+    const hierarchy = categories.map((category) => ({
+      id: category._id,
+      parentCategoryId: category.parentCategoryId ?? null,
+    }));
     return allowed.flatMap((supplier, index) => {
       const location = locations[index];
       return location?.organizationId === auth.organizationId
@@ -977,6 +1006,21 @@ export const listInternalSuppliers = query({
               deliveryWeekdays: planWeekdays(supplier).deliveryWeekdays,
               allowExtraOrders: supplier.allowExtraOrders !== false,
               planDayChoices: supplier.planDayChoices ?? PREP_DAY_CHOICES,
+              // Deleted categories drop out.
+              collapsedCategories: (supplier.collapsedCategoryIds ?? []).flatMap(
+                (id) => {
+                  const category = categories.find((item) => item._id === id);
+                  return category
+                    ? [
+                        {
+                          id,
+                          name: category.name,
+                          categoryIds: [...categoryIdsInSubtree(hierarchy, id)],
+                        },
+                      ]
+                    : [];
+                },
+              ),
               ...forecastSettings(supplier),
             },
           ]

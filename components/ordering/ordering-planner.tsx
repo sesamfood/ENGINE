@@ -14,6 +14,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
   LayoutGridIcon,
@@ -110,6 +111,11 @@ import {
 import { CatalogPicture } from "@/components/supplier-catalog/catalog-picture";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -182,6 +188,7 @@ type BaseOrderingRow = {
   name: string;
   imageUrl: string | null;
   category: string;
+  categoryId: Id<"categories">;
   unitId: Id<"units">;
   unitName: string;
   units: Array<{ id: Id<"units">; name: string; factor: number }>;
@@ -294,6 +301,10 @@ function Planner({
   // Only moves on when an order deadline passes.
   const [deadlineNow, setDeadlineNow] = useState(() => Date.now());
   const [search, setSearch] = useState("");
+  // Folded category sections the user opened or closed, by category id.
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(
+    {},
+  );
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   // Internal orders can list a product in several units.
   const [unitLines, setUnitLines] = useState<
@@ -896,6 +907,7 @@ function Planner({
             name: product.name,
             imageUrl: product.imageUrl,
             category: product.category,
+            categoryId: product.categoryId,
             unitId: product.unitId,
             unitName: product.unitName,
             units: product.units,
@@ -1055,6 +1067,29 @@ function Planner({
         categoryPath: row.category,
       })),
     [baseRows, search],
+  );
+  // The internal supplier's folded categories go last, each in its own section.
+  const { mainRows, collapsedSections } = useMemo(() => {
+    const sections = (internalSupplier?.collapsedCategories ?? []).map(
+      (category) => ({
+        ...category,
+        ids: new Set(category.categoryIds),
+        rows: [] as typeof visible,
+      }),
+    );
+    const main: typeof visible = [];
+    for (const row of visible) {
+      const section = sections.find((item) => item.ids.has(row.categoryId));
+      (section?.rows ?? main).push(row);
+    }
+    return {
+      mainRows: main,
+      collapsedSections: sections.filter((section) => section.rows.length),
+    };
+  }, [internalSupplier, visible]);
+  const quantityByKey = useMemo(
+    () => new Map(rows.map((row) => [row.key, row.quantity])),
+    [rows],
   );
   const visibleCatalog = useMemo(
     () =>
@@ -1422,6 +1457,46 @@ function Planner({
       />
     ) : null;
 
+  const orderingTable = (tableRows: typeof visible) => (
+    <div className="overflow-hidden rounded-xl border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Produkt</TableHead>
+            <TableHead>Lager</TableHead>
+            <TableHead className="whitespace-normal">Forventet forbrug</TableHead>
+            {catalogSupplier ? (
+              <TableHead className="whitespace-normal">Pris pr. pakke</TableHead>
+            ) : null}
+            <TableHead>Forslag</TableHead>
+            <TableHead className="w-32">Bestil</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tableRows.map((row) => (
+            <OrderingTableRow
+              key={row.id}
+              row={row}
+              override={overrides[row.key]}
+              rowUnitLines={unitLines[row.key]}
+              internalSupplier={isInternalSupplier}
+              catalogSupplier={catalogSupplier}
+              supplierCatalogName={supplierCatalog?.name ?? ""}
+              catalogLoaded={Boolean(catalog)}
+              applyPrepCutoff={applyPrepCutoff}
+              busy={busy}
+              editing={editing}
+              onOverrideChange={handleOverrideChange}
+              onOverrideReset={handleOverrideReset}
+              onUnitLinesChange={handleUnitLinesChange}
+              onUnitLinesReset={handleUnitLinesReset}
+            />
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+
   return (
     <>
       <AppPageHeader>{header}</AppPageHeader>
@@ -1751,45 +1826,57 @@ function Planner({
             </Empty>
           ) : (
             <>
-            {visible.length ? (
-            <div className="overflow-hidden rounded-xl border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Produkt</TableHead>
-                    <TableHead>Lager</TableHead>
-                    <TableHead className="whitespace-normal">Forventet forbrug</TableHead>
-                    {catalogSupplier ? (
-                      <TableHead className="whitespace-normal">Pris pr. pakke</TableHead>
-                    ) : null}
-                    <TableHead>Forslag</TableHead>
-                    <TableHead className="w-32">Bestil</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visible.map((row) => (
-                    <OrderingTableRow
-                      key={row.id}
-                      row={row}
-                      override={overrides[row.key]}
-                      rowUnitLines={unitLines[row.key]}
-                      internalSupplier={isInternalSupplier}
-                      catalogSupplier={catalogSupplier}
-                      supplierCatalogName={supplierCatalog?.name ?? ""}
-                      catalogLoaded={Boolean(catalog)}
-                      applyPrepCutoff={applyPrepCutoff}
-                      busy={busy}
-                      editing={editing}
-                      onOverrideChange={handleOverrideChange}
-                      onOverrideReset={handleOverrideReset}
-                      onUnitLinesChange={handleUnitLinesChange}
-                      onUnitLinesReset={handleUnitLinesReset}
+            {mainRows.length ? orderingTable(mainRows) : null}
+            {collapsedSections.map((section) => {
+              // Lines with a quantity, or an invalid one, keep the section in view.
+              const ordered = section.rows.filter(
+                (row) => quantityByKey.get(row.key) !== 0,
+              ).length;
+              return (
+                <Collapsible
+                  key={section.id}
+                  open={
+                    openSections[section.id] ??
+                    (search.trim() !== "" || ordered > 0)
+                  }
+                  onOpenChange={(open) =>
+                    setOpenSections((current) => ({
+                      ...current,
+                      [section.id]: open,
+                    }))
+                  }
+                >
+                  <CollapsibleTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="min-h-11 w-full justify-between"
+                      />
+                    }
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{section.name}</span>
+                      <span className="text-sm font-normal text-muted-foreground">
+                        {section.rows.length}{" "}
+                        {section.rows.length === 1 ? "produkt" : "produkter"}
+                      </span>
+                      {ordered ? (
+                        <Badge variant="secondary">{ordered} bestilt</Badge>
+                      ) : null}
+                    </span>
+                    <ChevronDownIcon
+                      data-icon="inline-end"
+                      className="transition-transform [[aria-expanded=true]_&]:rotate-180"
                     />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            ) : null}
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="pt-2">{orderingTable(section.rows)}</div>
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
             {visibleCatalog.length ? (
               <CatalogItemsTable
                 supplierName={supplier?.name ?? ""}
