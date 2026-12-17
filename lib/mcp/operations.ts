@@ -3832,6 +3832,40 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     requiresAllLocations: true,
   },
   {
+    id: "economic.listJournalEntries",
+    group: "integrations.economic",
+    title: "Hent posteringer i en e-conomic-kassekladde",
+    description:
+      "Henter de ikke-bogførte posteringer i en kassekladde direkte fra e-conomic. Udelad journalNumber for at bruge kassekladden, der er valgt for Økonomi; find andre numre med economic.listJournals. Beløb er i øre (minor units): amount i posteringens valuta (currency), amountInBaseCurrency i aftalens grundvaluta. Datoer er YYYY-MM-DD.",
+    convexKind: "action",
+    effect: "read",
+    ref: api.economicFinance.listJournalEntries,
+    convexRefName: "api.economicFinance.listJournalEntries",
+    inputSchema: z
+      .object({
+        journalNumber: z.number().int().positive().optional().describe("Kassekladdens nummer i e-conomic."),
+      })
+      .strict(),
+    integration: "economic",
+    requiredPermissions: ["finance.view"],
+    requiresAllLocations: true,
+  },
+  {
+    id: "economic.listBookedEntries",
+    group: "integrations.economic",
+    title: "Hent bogførte posteringer fra e-conomic",
+    description:
+      "Henter bogførte posteringer på tværs af alle konti direkte fra e-conomic for en periode (bogføringsdato). entryType er e-conomics posteringstype, fx financeVoucher, supplierInvoice eller customerPayment. Beløb er i øre (minor units): amount i posteringens valuta (currency), amountInBaseCurrency i aftalens grundvaluta. Datoer er YYYY-MM-DD.",
+    convexKind: "action",
+    effect: "read",
+    ref: api.economicFinance.listBookedEntries,
+    convexRefName: "api.economicFinance.listBookedEntries",
+    inputSchema: dateRangeSchema(92, {}),
+    integration: "economic",
+    requiredPermissions: ["finance.view"],
+    requiresAllLocations: true,
+  },
+  {
     id: "economic.disconnect",
     group: "integrations.economic",
     title: "Afbryd e-conomic",

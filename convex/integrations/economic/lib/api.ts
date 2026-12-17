@@ -48,6 +48,28 @@ const journalEntrySchema = z.object({
   supplier: z.object({ supplierNumber: identifier }).optional(),
   voucher: z.object({ voucherNumber: identifier }).optional(),
 });
+const currencyCode = z.string().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase());
+const bookedEntrySchema = z.object({
+  entryNumber: identifier,
+  entryType: z.string().max(100),
+  date: isoDate,
+  dueDate: isoDate.optional(),
+  text: z.string().max(1_000).optional(),
+  amount,
+  amountInBaseCurrency: amount,
+  currency: currencyCode.optional(),
+  account: z.object({ accountNumber: identifier }).optional(),
+  vatAccount: z.object({ vatCode: z.string().max(20).transform((value) => value.trim()) }).optional(),
+  voucherNumber: identifier.optional(),
+  supplier: z.object({ supplierNumber: identifier }).optional(),
+  customer: z.object({ customerNumber: identifier }).optional(),
+});
+const draftEntrySchema = journalEntrySchema.extend({
+  entryType: z.string().max(100),
+  currency: z.object({ code: currencyCode }).optional(),
+  contraAccount: z.object({ accountNumber: identifier }).optional(),
+  customer: z.object({ customerNumber: identifier }).optional(),
+});
 const accountSchema = z.object({ accountNumber: identifier, name: z.string().max(1_000).default(""), balance: amount.optional() });
 
 function invalidData(): never {
@@ -107,6 +129,55 @@ export async function getEconomicSelf(credentials: EconomicCredentials) {
 
 export function listEconomicJournals(credentials: EconomicCredentials) {
   return list(credentials, "/journals", journalSchema);
+}
+
+const minor = (value: number) => Math.round(value * 100);
+
+// Draft entries in a journal (kassekladde). Amounts in minor units.
+export async function listEconomicJournalEntries(credentials: EconomicCredentials, journalNumber: number) {
+  const entries = await list(credentials, `/journals/${journalNumber}/entries`, draftEntrySchema);
+  const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
+  return entries.map((entry) => ({
+    journalEntryNumber: entry.journalEntryNumber ?? null,
+    entryType: entry.entryType,
+    date: entry.date,
+    dueDate: entry.dueDate ?? null,
+    text: entry.text ?? "",
+    voucherNumber: entry.voucher?.voucherNumber ?? null,
+    accountNumber: entry.account?.accountNumber ?? null,
+    contraAccountNumber: entry.contraAccount?.accountNumber ?? null,
+    supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
+    customerNumber: entry.customer?.customerNumber ?? null,
+    currency: entry.currency?.code ?? null,
+    amount: minor(entry.amount),
+    // exchangeRate is per 100 units.
+    amountInBaseCurrency: Math.round(entry.amount * (entry.exchangeRate ?? 100)),
+  })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Booked entries in accounting years overlapping fromDate..toDate (inclusive). Amounts in minor units.
+export async function listEconomicBookedEntries(credentials: EconomicCredentials, fromDate: string, toDate: string) {
+  const years = (await list(credentials, "/accounting-years", yearSchema)).filter((year) => year.fromDate <= toDate && year.toDate >= fromDate);
+  const entries = (await Promise.all(years.map((year) => list(
+    credentials, `/accounting-years/${encodeURIComponent(year.year)}/entries`, bookedEntrySchema,
+    `date$gte:${fromDate}$and:date$lte:${toDate}`,
+  )))).flat();
+  const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
+  return entries.map((entry) => ({
+    entryNumber: entry.entryNumber,
+    entryType: entry.entryType,
+    date: entry.date,
+    dueDate: entry.dueDate ?? null,
+    text: entry.text ?? "",
+    voucherNumber: entry.voucherNumber ?? null,
+    accountNumber: entry.account?.accountNumber ?? null,
+    vatCode: entry.vatAccount?.vatCode ?? null,
+    supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
+    customerNumber: entry.customer?.customerNumber ?? null,
+    currency: entry.currency ?? null,
+    amount: minor(entry.amount),
+    amountInBaseCurrency: minor(entry.amountInBaseCurrency),
+  })).sort((a, b) => a.date.localeCompare(b.date) || a.entryNumber - b.entryNumber);
 }
 
 async function supplierNames(credentials: EconomicCredentials, numbers: number[]) {
