@@ -664,7 +664,7 @@ function SupplierCard({
                     variant="outline"
                     size="lg"
                     className="min-h-11 w-fit"
-                    disabled={busy}
+                    disabled={busy || !categories.length}
                   />
                 }
               >

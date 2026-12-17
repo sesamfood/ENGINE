@@ -1050,33 +1050,51 @@ function Planner({
   );
   const supplierCheck =
     sendsToApi && checkedOrder?.key === supplierCheckKey ? checkedOrder : null;
+  // The internal supplier's bottom categories go last, each under its own heading.
+  // A Produkt goes under the most specific chosen category it belongs to.
+  const bottomCategoryOf = useMemo(() => {
+    const byCategory = new Map<
+      Id<"categories">,
+      { id: Id<"categories">; name: string; size: number }
+    >();
+    for (const category of internalSupplier?.bottomCategories ?? []) {
+      const size = category.categoryIds.length;
+      for (const id of category.categoryIds) {
+        const current = byCategory.get(id);
+        if (!current || size < current.size) {
+          byCategory.set(id, { id: category.id, name: category.name, size });
+        }
+      }
+    }
+    return byCategory;
+  }, [internalSupplier]);
   const visible = useMemo(
     () =>
-      searchProducts(baseRows, search, (row) => ({
-        name: row.name,
-        categoryPath: row.category,
-      })),
-    [baseRows, search],
+      searchProducts(baseRows, search, (row) => {
+        const bottom = bottomCategoryOf.get(row.categoryId);
+        return {
+          name: row.name,
+          // The heading a bottom row is shown under also finds it.
+          categoryPath: bottom ? `${bottom.name} / ${row.category}` : row.category,
+        };
+      }),
+    [baseRows, bottomCategoryOf, search],
   );
-  // The internal supplier's bottom categories go last, each under its own heading.
   const { mainRows, bottomSections } = useMemo(() => {
     const sections = (internalSupplier?.bottomCategories ?? []).map(
-      (category) => ({
-        ...category,
-        ids: new Set(category.categoryIds),
-        rows: [] as typeof visible,
-      }),
+      (category) => ({ ...category, rows: [] as typeof visible }),
     );
     const main: typeof visible = [];
     for (const row of visible) {
-      const section = sections.find((item) => item.ids.has(row.categoryId));
+      const id = bottomCategoryOf.get(row.categoryId)?.id;
+      const section = sections.find((item) => item.id === id);
       (section?.rows ?? main).push(row);
     }
     return {
       mainRows: main,
       bottomSections: sections.filter((section) => section.rows.length),
     };
-  }, [internalSupplier, visible]);
+  }, [bottomCategoryOf, internalSupplier, visible]);
   const visibleCatalog = useMemo(
     () =>
       searchProducts(baseCatalogRows, search, (row) => ({
