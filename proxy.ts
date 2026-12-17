@@ -18,6 +18,7 @@ const publicPaths = [
   "/verify-email",
   "/invitation",
   "/share",
+  "/screen",
   "/help",
 ];
 

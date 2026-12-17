@@ -1,0 +1,154 @@
+"use client";
+
+import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "@/convex/_generated/api";
+import { HEARTBEAT_INTERVAL_MS } from "@/lib/screens";
+import { cn } from "@/lib/utils";
+
+type Item = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>["items"][number];
+
+const CACHE_NAME = "screen-media-v1";
+const cacheKey = (key: string) => `/screen-media/${key}`;
+
+// Keeps exactly the playlist's files in the Cache API, so playback survives a network drop.
+async function syncCache(items: Item[]) {
+  if (!("caches" in window)) return;
+  const cache = await caches.open(CACHE_NAME);
+  const wanted = new Set(items.map((item) => cacheKey(item.key)));
+  for (const request of await cache.keys()) {
+    if (!wanted.has(new URL(request.url).pathname)) await cache.delete(request);
+  }
+  for (const item of items) {
+    if (await cache.match(cacheKey(item.key))) continue;
+    try {
+      const response = await fetch(item.url);
+      if (response.ok) await cache.put(cacheKey(item.key), response);
+    } catch {
+      // Try again when the playlist next changes or the page reloads.
+    }
+  }
+}
+
+function useMediaSource(item: Item) {
+  const [source, setSource] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void (async () => {
+      const cached =
+        "caches" in window
+          ? await caches.match(cacheKey(item.key), { cacheName: CACHE_NAME }).catch(() => undefined)
+          : undefined;
+      if (cached) objectUrl = URL.createObjectURL(await cached.blob());
+      if (cancelled) {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      } else {
+        setSource(objectUrl ?? item.url);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [item.key, item.url]);
+  return source;
+}
+
+function Slide({ item, loop, onDone }: { item: Item; loop: boolean; onDone: () => void }) {
+  const source = useMediaSource(item);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!source || item.kind !== "image") return;
+    const timer = window.setTimeout(onDone, item.seconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [item.kind, item.seconds, onDone, source]);
+
+  useEffect(() => {
+    if (!failed) return;
+    // Skip a broken file without spinning through the playlist.
+    const timer = window.setTimeout(onDone, 5000);
+    return () => window.clearTimeout(timer);
+  }, [failed, onDone]);
+
+  if (!source || failed) return null;
+  return item.kind === "image" ? (
+    // eslint-disable-next-line @next/next/no-img-element -- blob URLs from the cache
+    <img src={source} alt="" className="size-full object-contain" onError={() => setFailed(true)} />
+  ) : (
+    <video
+      src={source}
+      className="size-full object-contain"
+      autoPlay
+      muted
+      playsInline
+      loop={loop}
+      onEnded={onDone}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+// A preview plays the saved playlist without counting as the screen being online.
+export function ScreenPlayer({ token, preview = false }: { token: string; preview?: boolean }) {
+  const player = useQuery(api.screens.getPlayer, { token });
+  const heartbeat = useMutation(api.screens.heartbeat);
+  const [index, setIndex] = useState(0);
+  const [landscapeViewport, setLandscapeViewport] = useState(true);
+
+  const items = player?.items;
+  // Heartbeats re-run the query; only a real playlist change should restart playback.
+  const playlistKey = items?.map((item) => `${item.key}:${item.seconds}`).join("|") ?? "";
+  const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (preview) return;
+    const beat = () => void heartbeat({ token }).catch(() => undefined);
+    beat();
+    const interval = window.setInterval(beat, HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [heartbeat, preview, token]);
+
+  useEffect(() => {
+    void syncCache(playlist).catch(() => undefined);
+  }, [playlist]);
+
+  useEffect(() => {
+    const update = () => setLandscapeViewport(window.innerWidth >= window.innerHeight);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const current = playlist.length ? playlist[index % playlist.length] : null;
+  const next = useCallback(
+    () => setIndex((value) => (value + 1) % Math.max(playlist.length, 1)),
+    [playlist.length],
+  );
+  // A portrait screen on a landscape output is turned in the browser.
+  const rotate = player?.orientation === "portrait" && landscapeViewport;
+
+  return (
+    <main
+      className={cn(
+        "fixed cursor-none overflow-hidden bg-black text-white select-none",
+        rotate ? "screen-turned" : "inset-0",
+      )}
+    >
+      {player === null ? (
+        <p className="grid size-full place-items-center text-lg text-white/60">
+          Skærmen er ikke tilgængelig
+        </p>
+      ) : current ? (
+        <Slide
+          key={`${index % playlist.length}:${current.key}`}
+          item={current}
+          loop={playlist.length === 1}
+          onDone={next}
+        />
+      ) : null}
+    </main>
+  );
+}

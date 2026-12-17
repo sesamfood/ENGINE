@@ -76,6 +76,7 @@ const sectionTitles = [
   { value: "goods-receipts", label: "Varemodtagelse" },
   { value: "waste", label: "Waste" },
   { value: "kiosk", label: "Kiosk" },
+  { value: "screens", label: "Skærme" },
   { value: "day-tasks", label: "Dagsopgaver" },
   { value: "sidebar", label: "Sidemenu" },
   { value: "feedback", label: "Feedback" },

@@ -2,10 +2,12 @@ import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 // Manager is part of the Dashboard feature, not a switch of its own.
 // Prepplan is part of Bestilling. Økonomi follows the e-conomic integration.
-export type FeatureId = Exclude<
+// Skærme has no sidebar page. Its screens play at their own links.
+type SidebarFeatureId = Exclude<
   SidebarItemId,
   "organization" | "manager" | "prepplan" | "finance"
 >;
+export type FeatureId = SidebarFeatureId | "screens";
 
 export const featureLabels = {
   dashboard: "Dashboard",
@@ -21,6 +23,7 @@ export const featureLabels = {
   staffFood: "Staff food",
   count: "Count",
   employees: "Medarbejdere",
+  screens: "Skærme",
 } satisfies Record<FeatureId, string>;
 
 const featurePaths = {
@@ -37,7 +40,7 @@ const featurePaths = {
   staffFood: "/staff-food",
   count: "/count",
   employees: "/employees",
-} satisfies Record<FeatureId, string>;
+} satisfies Record<SidebarFeatureId, string>;
 
 export function featureForPath(pathname: string): FeatureId | undefined {
   for (const { id } of sidebarItems) {

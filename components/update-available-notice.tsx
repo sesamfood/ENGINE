@@ -44,7 +44,9 @@ export function UpdateAvailableNotice() {
         if (!buildId || buildId === CURRENT_BUILD_ID) return;
 
         stopped = true;
-        showUpdateToast();
+        // Screens have nobody to tap the toast.
+        if (window.location.pathname.startsWith("/screen/")) window.location.reload();
+        else showUpdateToast();
       } catch {
         // Ignorer netværksfejl, og prøv igen ved næste tjek.
       }

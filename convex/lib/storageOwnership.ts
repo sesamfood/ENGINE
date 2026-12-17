@@ -55,6 +55,9 @@ export async function getStorageReferences(
     ctx.db.query("orders")
       .withIndex("by_receiptStorageId", (q) => q.eq("receiptStorageId", storageId))
       .take(2),
+    ctx.db.query("screenMedia")
+      .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
+      .take(2),
   ]);
 }
 

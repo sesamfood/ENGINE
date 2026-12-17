@@ -354,6 +354,38 @@ export default defineSchema({
     storageId: v.id("_storage"),
   }).index("by_storageId", ["storageId"]),
 
+  // A screen plays its playlist at a secret link, opened by the screen's player.
+  screens: defineTable({
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    name: v.string(),
+    orientation: v.union(v.literal("landscape"), v.literal("portrait")),
+    token: v.string(),
+    playlist: v.array(
+      v.object({
+        mediaId: v.id("screenMedia"),
+        // Overrides the image's own duration on this screen.
+        seconds: v.optional(v.number()),
+      }),
+    ),
+    lastSeenAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_token", ["token"]),
+
+  screenMedia: defineTable({
+    organizationId: v.string(),
+    storageId: v.id("_storage"),
+    kind: v.union(v.literal("image"), v.literal("video")),
+    name: v.string(),
+    // How long an image shows. Videos play to the end.
+    seconds: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_storageId", ["storageId"]),
+
   storageCleanupState: defineTable({
     checkedThroughCreationTime: v.number(),
     updatedAt: v.number(),

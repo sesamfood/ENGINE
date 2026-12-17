@@ -187,6 +187,7 @@ export const permissionCatalog = [
       { id: "waste.settings", label: "Administrere Waste-indstillinger" },
       { id: "foodSafety.manage", label: "Administrere kontroller" },
       { id: "kiosk.dayTasks.manage", label: "Administrere dagsopgaver" },
+      { id: "screens.manage", label: "Administrere skærme" },
       {
         id: "organization.settings",
         label: "Administrere organisationsindstillinger",
@@ -225,6 +226,7 @@ export const defaultRolePermissions: Record<
       id !== "integrations.manage" &&
       id !== "apiKeys.manage" &&
       id !== "locations.manage" &&
+      id !== "screens.manage" &&
       id !== "members.manage" &&
       id !== "roles.manage" &&
       id !== "staffFood.manage" &&
