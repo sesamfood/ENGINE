@@ -473,6 +473,16 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         }
       }),
       after: createAuthMiddleware(async (authCtx) => {
+        // A changed password ends approved MCP connections, like a reset does.
+        if (authCtx.path === "/change-password") {
+          const session = await getSessionFromCtx(authCtx).catch(() => null);
+          if (session) {
+            await requireActionCtx(ctx).runMutation(internal.mcpOAuth.revokeUserGrants, {
+              userId: session.user.id,
+            });
+          }
+          return;
+        }
         if (authCtx.path === "/organization/get-full-organization") {
           const organization: unknown = authCtx.context.returned;
           if (

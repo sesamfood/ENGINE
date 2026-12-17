@@ -17,6 +17,12 @@ const schema = defineSchema({
     "clientId",
     "userId",
   ]),
+  // Consent lookups match clientId, referenceId and userId (sorted by the adapter).
+  oauthConsent: tables.oauthConsent.index("clientId_referenceId_userId", [
+    "clientId",
+    "referenceId",
+    "userId",
+  ]),
   apikey: tables.apikey
     .index("configId", ["configId"])
     .index("referenceId", ["referenceId"])
