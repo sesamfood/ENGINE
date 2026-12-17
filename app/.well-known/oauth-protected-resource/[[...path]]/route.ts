@@ -1,8 +1,8 @@
-import { MCP_OAUTH_SCOPES } from "@/lib/mcp/oauth";
+import { MCP_OAUTH_SCOPES, mcpSiteOrigin } from "@/lib/mcp/oauth";
 
 // OAuth protected resource metadata for /api/mcp (RFC 9728).
 export function GET(request: Request) {
-  const origin = new URL(request.url).origin;
+  const origin = mcpSiteOrigin(request);
   return Response.json(
     {
       resource: `${origin}/api/mcp`,

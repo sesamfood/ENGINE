@@ -7,7 +7,10 @@ export async function GET(request: Request) {
   if (!response.headers.get("content-type")?.includes("application/json")) {
     return response;
   }
-  const body: unknown = await response.clone().json();
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => null);
   if (
     body &&
     typeof body === "object" &&
@@ -18,6 +21,8 @@ export async function GET(request: Request) {
   ) {
     const headers = new Headers({
       Location: new URL(body.url, request.url).toString(),
+      // The location can carry an authorization code.
+      "Cache-Control": "no-store",
     });
     for (const cookie of response.headers.getSetCookie()) {
       headers.append("Set-Cookie", cookie);

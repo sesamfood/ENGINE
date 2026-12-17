@@ -6,7 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 
-export function OAuthConsentForm({ clientId }: { clientId: string }) {
+export function OAuthConsentForm({
+  clientId,
+  redirectHost,
+}: {
+  clientId: string;
+  redirectHost: string | null;
+}) {
   const [clientName, setClientName] = useState<string | null>(null);
   const [pending, setPending] = useState<"accept" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +32,11 @@ export function OAuthConsentForm({ clientId }: { clientId: string }) {
     const { error } = await authClient.oauth2.consent({ accept });
     if (error) {
       setPending(null);
-      setError("Forbindelsen kunne ikke gennemføres. Start forbindelsen forfra i din AI-assistent.");
+      setError(
+        error.status === 403 && error.message
+          ? error.message
+          : "Forbindelsen kunne ikke gennemføres. Start forbindelsen forfra i din AI-assistent.",
+      );
     }
   }
 
@@ -38,6 +48,12 @@ export function OAuthConsentForm({ clientId }: { clientId: string }) {
           adgang til de samme data og handlinger, som du har i appen, med din
           rolle og dine lokationer.
         </p>
+        {redirectHost ? (
+          <p>
+            Du sendes derefter tilbage til{" "}
+            <span className="font-medium break-all">{redirectHost}</span>.
+          </p>
+        ) : null}
         <p className="text-muted-foreground">
           Godkend kun, hvis du selv har startet forbindelsen.
         </p>

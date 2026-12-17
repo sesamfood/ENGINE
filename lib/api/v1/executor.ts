@@ -121,7 +121,7 @@ export async function authenticateMcpRequest(
   let verified: FunctionReturnType<typeof api.mcpOAuth.verifyForMcpGateway>;
   try {
     const gatewayToken = await signRestGatewayToken(currentRequestId);
-    verified = await convexClient(gatewayToken).query(
+    verified = await convexClient(gatewayToken).mutation(
       api.mcpOAuth.verifyForMcpGateway,
       { token },
     );
@@ -134,6 +134,17 @@ export async function authenticateMcpRequest(
     });
   }
   if (!verified.valid) {
+    if (verified.retryAfterMs !== null) {
+      apiProblem({
+        status: 429,
+        code: "rate_limited",
+        title: "Rate limit exceeded",
+        detail: "The request limit for this user has been exceeded.",
+        headers: {
+          "Retry-After": String(Math.max(1, Math.ceil(verified.retryAfterMs / 1_000))),
+        },
+      });
+    }
     apiProblem({
       status: 401,
       code: "invalid_token",

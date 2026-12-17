@@ -8,6 +8,7 @@ import {
   problemResponse,
 } from "@/lib/api/v1/problems";
 import { handleMcpPayload } from "@/lib/mcp/server";
+import { mcpSiteOrigin } from "@/lib/mcp/oauth";
 
 const MAX_BODY_BYTES = 1_048_576;
 
@@ -146,7 +147,7 @@ export async function POST(request: Request) {
       const challenge = response.headers.get("WWW-Authenticate") ?? "Bearer";
       const metadataUrl = new URL(
         "/.well-known/oauth-protected-resource/api/mcp",
-        request.url,
+        mcpSiteOrigin(request),
       );
       response.headers.set(
         "WWW-Authenticate",
