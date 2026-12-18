@@ -23,6 +23,7 @@ import {
   orderVersion,
   resolveOrderLine,
 } from "./internalOrders";
+import { receiptLineValidator, transferLines } from "./lib/receiptLines";
 import { insertTransfer } from "./transfers";
 
 const PAGE = "prepplan.view";
@@ -42,6 +43,47 @@ function canAccess(auth: OrganizationAuth, locationId: Id<"locations">) {
     !(auth.isKioskAccount && auth.kioskLocationId !== locationId) &&
     (auth.locationScope.all || auth.locationScope.ids.has(locationId))
   );
+}
+
+// Internal suppliers with a Prepplan that the caller can open, by name.
+async function loadSuppliers(ctx: QueryCtx, auth: OrganizationAuth) {
+  const rows = await ctx.db
+    .query("internalSuppliers")
+    .withIndex("by_organizationId_and_locationId", (q) =>
+      q.eq("organizationId", auth.organizationId),
+    )
+    .take(MAX_SUPPLIERS);
+  return (
+    await Promise.all(
+      rows
+        .filter(
+          (row) =>
+            row.active !== false &&
+            row.orderWindowWeekdays?.length &&
+            canAccess(auth, row.locationId),
+        )
+        .map(async (row) => {
+          const location = await ctx.db.get("locations", row.locationId);
+          return location?.organizationId === auth.organizationId
+            ? {
+                location,
+                row,
+                supplier: {
+                  locationId: row.locationId,
+                  locationName: location.name,
+                  orderWindowWeekdays: row.orderWindowWeekdays ?? [],
+                  ...planWeekdays(row),
+                  deliveryLocationOrder: row.deliveryLocationOrder ?? [],
+                },
+              }
+            : null;
+        }),
+    )
+  )
+    .filter((row) => row !== null)
+    .sort((a, b) =>
+      a.supplier.locationName.localeCompare(b.supplier.locationName, "da"),
+    );
 }
 
 const ingredientValidator = v.object({
@@ -169,43 +211,7 @@ export const get = query({
   handler: async (ctx, args) => {
     const auth = await requirePermission(ctx, "prepplan.use", PAGE);
     const { organizationId } = auth;
-    const rows = await ctx.db
-      .query("internalSuppliers")
-      .withIndex("by_organizationId_and_locationId", (q) =>
-        q.eq("organizationId", organizationId),
-      )
-      .take(MAX_SUPPLIERS);
-    const supplierEntries = (
-      await Promise.all(
-        rows
-          .filter(
-            (row) =>
-              row.active !== false &&
-              row.orderWindowWeekdays?.length &&
-              canAccess(auth, row.locationId),
-          )
-          .map(async (row) => {
-            const location = await ctx.db.get("locations", row.locationId);
-            return location?.organizationId === organizationId
-              ? {
-                  location,
-                  row,
-                  supplier: {
-                    locationId: row.locationId,
-                    locationName: location.name,
-                    orderWindowWeekdays: row.orderWindowWeekdays ?? [],
-                    ...planWeekdays(row),
-                    deliveryLocationOrder: row.deliveryLocationOrder ?? [],
-                  },
-                }
-              : null;
-          }),
-      )
-    )
-      .filter((row) => row !== null)
-      .sort((a, b) =>
-        a.supplier.locationName.localeCompare(b.supplier.locationName, "da"),
-      );
+    const supplierEntries = await loadSuppliers(ctx, auth);
     const suppliers = supplierEntries.map((entry) => entry.supplier);
     const locationsById = new Map<Id<"locations">, Doc<"locations">>(
       supplierEntries.map((entry) => [entry.location._id, entry.location]),
@@ -1692,5 +1698,117 @@ export const createTransfers = mutation({
       );
     }
     return created;
+  },
+});
+
+const REPORT_DAYS = 14;
+const MAX_REPORT_TRANSFERS = 200;
+
+// Delivered internal orders from the last two weeks, by delivery day, with
+// the lines that differ from the order, so missing Produkter can be followed up.
+export const reports = query({
+  args: {
+    locationId: v.optional(v.id("locations")),
+    // Sent by the client so the window rolls over on an open page.
+    now: v.optional(v.number()),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      suppliers: v.array(
+        v.object({ locationId: v.id("locations"), locationName: v.string() }),
+      ),
+      locationId: v.id("locations"),
+      days: v.array(
+        v.object({
+          date: v.string(),
+          deliveries: v.array(
+            v.object({
+              transferId: v.id("transfers"),
+              locationName: v.string(),
+              transferredAt: v.number(),
+              received: v.boolean(),
+              receiptComment: v.union(v.string(), v.null()),
+              // Only the lines that differ from the order.
+              lines: v.array(receiptLineValidator),
+            }),
+          ),
+        }),
+      ),
+      truncated: v.boolean(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const auth = await requirePermission(ctx, "prepplan.use", PAGE);
+    const entries = await loadSuppliers(ctx, auth);
+    const selected =
+      entries.find((entry) => entry.supplier.locationId === args.locationId) ??
+      entries[0];
+    if (!selected) return null;
+    const { supplier, location } = selected;
+    const timeZone = await resolveTimeZone(ctx, auth.organizationId, location);
+    const since = (args.now ?? Date.now()) - REPORT_DAYS * 24 * 60 * 60 * 1000;
+    const rows = await ctx.db
+      .query("transfers")
+      .withIndex(
+        "by_organizationId_and_fromLocationId_and_transferredAt",
+        (q) =>
+          q
+            .eq("organizationId", auth.organizationId)
+            .eq("fromLocationId", supplier.locationId)
+            .gte("transferredAt", since),
+      )
+      .order("desc")
+      .take(MAX_REPORT_TRANSFERS + 1);
+    const deliveries = await Promise.all(
+      rows.slice(0, MAX_REPORT_TRANSFERS).map(async (transfer) => {
+        if (!transfer.orderId) return null;
+        const changed =
+          transfer.sentQuantityChanged === true ||
+          transfer.receivedQuantityChanged === true;
+        const [order, to, lines] = await Promise.all([
+          ctx.db.get("orders", transfer.orderId),
+          ctx.db.get("locations", transfer.toLocationId),
+          changed ? transferLines(ctx, transfer) : [],
+        ]);
+        return {
+          date: order?.planDate
+            ? weekdayOnOrAfter(order.planDate, supplier.deliveryWeekdays)
+            : dateKey(transfer.transferredAt, timeZone),
+          delivery: {
+            transferId: transfer._id,
+            locationName: to?.name ?? order?.locationName ?? "Ukendt lokation",
+            transferredAt: transfer.transferredAt,
+            received: transfer.receiptStatus === "registered",
+            receiptComment: transfer.receiptComment ?? null,
+            lines: lines.filter((line) => line.quantityChanged),
+          },
+        };
+      }),
+    );
+    const byDate = new Map<
+      string,
+      NonNullable<(typeof deliveries)[number]>["delivery"][]
+    >();
+    for (const row of deliveries) {
+      if (!row) continue;
+      byDate.set(row.date, [...(byDate.get(row.date) ?? []), row.delivery]);
+    }
+    return {
+      suppliers: entries.map(({ supplier }) => ({
+        locationId: supplier.locationId,
+        locationName: supplier.locationName,
+      })),
+      locationId: supplier.locationId,
+      days: [...byDate]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([date, rows]) => ({
+          date,
+          deliveries: rows.sort((a, b) =>
+            a.locationName.localeCompare(b.locationName, "da"),
+          ),
+        })),
+      truncated: rows.length > MAX_REPORT_TRANSFERS,
+    };
   },
 });

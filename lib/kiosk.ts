@@ -39,7 +39,8 @@ export function kioskDestinationMatches(id: string, pathname: string) {
   return (
     destination?.route === pathname ||
     (id === "foodSafety.today" && pathname.startsWith("/food-safety/check/")) ||
-    (id === "prepplan.view" && pathname === "/prepplan/delivery") ||
+    (id === "prepplan.view" &&
+      (pathname === "/prepplan/delivery" || pathname === "/prepplan/reports")) ||
     (id === "transfers.new" && pathname === "/transfers/orders") ||
     (id === "goodsReceipts.register" && pathname.startsWith("/goods-receipts/")) ||
     (id === "dashboard.view" &&
