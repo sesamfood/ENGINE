@@ -7,6 +7,7 @@ import {
   CopyIcon,
   EllipsisVerticalIcon,
   FilmIcon,
+  HardDriveDownloadIcon,
   LinkIcon,
   ImageIcon,
   ListVideoIcon,
@@ -22,6 +23,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePermission } from "@/components/app-shell";
 import { LocationField } from "@/components/location-field";
+import { ScreenSdCardDialog } from "@/components/organization/screen-sd-card-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -198,6 +200,7 @@ export function ScreenSettings() {
   const [relinking, setRelinking] = useState<Screen | null>(null);
   const [oldLinkLifetime, setOldLinkLifetime] = useState(oldLinkOptions[2].value);
   const [endingOldLink, setEndingOldLink] = useState<Screen | null>(null);
+  const [preparingCard, setPreparingCard] = useState<Screen | null>(null);
   const [busy, setBusy] = useState(false);
   const deleteScreen = useMutation(api.screens.deleteScreen);
   const regenerateLink = useMutation(api.screens.regenerateScreenLink);
@@ -327,6 +330,10 @@ export function ScreenSettings() {
                             <RefreshCwIcon />
                             Nyt link
                           </DropdownMenuItem>
+                          <DropdownMenuItem className="min-h-11" onClick={() => setPreparingCard(screen)}>
+                            <HardDriveDownloadIcon />
+                            Klargør SD-kort
+                          </DropdownMenuItem>
                           {screen.oldLinkExpiresAt ? (
                             <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
                               <LinkIcon />
@@ -359,6 +366,14 @@ export function ScreenSettings() {
           screen={editing === "new" ? null : editing}
           locations={overview.locations}
           onClose={() => setEditing(null)}
+        />
+      ) : null}
+
+      {preparingCard ? (
+        <ScreenSdCardDialog
+          screen={preparingCard}
+          link={screenLink(preparingCard.token)}
+          onClose={() => setPreparingCard(null)}
         />
       ) : null}
 

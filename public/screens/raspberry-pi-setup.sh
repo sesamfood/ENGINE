@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Turns a Raspberry Pi running Raspberry Pi OS Lite (Bookworm) into a screen player.
-# Usage: sudo ./raspberry-pi-setup.sh "https://<app>/screen/<token>"
-# Copy the link from Administration > Skærme. Run it again to change the link.
+# Turns a Raspberry Pi running Raspberry Pi OS Lite into a screen player.
+# Usage: sudo ./raspberry-pi-setup.sh ["https://<app>/screen/<token>"]
+# "Klargør SD-kort" in Administration > Skærme puts this on the card and runs
+# it on first boot. The link is kept in /boot/firmware/screen-url.txt, so it can
+# be changed by editing that file on the SD card from any computer.
 set -euo pipefail
 
-url="${1:?Usage: sudo $0 <screen link>}"
+url_file=/boot/firmware/screen-url.txt
+if [ -n "${1:-}" ]; then
+  printf '%s\n' "$1" > "$url_file"
+fi
+[ -s "$url_file" ] || { echo "Usage: sudo $0 <screen link>" >&2; exit 1; }
 user="${SUDO_USER:-pi}"
 
 apt-get update
@@ -19,6 +25,14 @@ account  required pam_unix.so
 session  required pam_unix.so
 session  required pam_systemd.so
 EOF
+
+# Cage runs one full-screen app with no desktop. The link is read on each start.
+cat > /usr/local/bin/screen-player <<EOF
+#!/bin/sh
+url="\$(tr -d '\r\n' < $url_file)"
+exec /usr/bin/cage -- $browser --kiosk --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 --ozone-platform=wayland "\$url"
+EOF
+chmod 755 /usr/local/bin/screen-player
 
 cat > /etc/systemd/system/screen-player.service <<EOF
 [Unit]
@@ -37,8 +51,7 @@ TTYVTDisallocate=yes
 StandardInput=tty-fail
 UtmpIdentifier=tty1
 UtmpMode=user
-# Cage runs one full-screen app with no desktop. Chromium restarts if it exits.
-ExecStart=/usr/bin/cage -- $browser --kiosk --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 --ozone-platform=wayland "$url"
+ExecStart=/usr/local/bin/screen-player
 Restart=always
 RestartSec=5
 
