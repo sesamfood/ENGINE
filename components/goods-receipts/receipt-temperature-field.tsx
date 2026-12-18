@@ -14,7 +14,6 @@ export function ReceiptTemperatureField({
   id,
   productName,
   maximum,
-  sent,
   value,
   error,
   onValueChange,
@@ -22,7 +21,6 @@ export function ReceiptTemperatureField({
   id: string;
   productName: string;
   maximum: number;
-  sent: number | null;
   value: string;
   error?: string;
   onValueChange: (value: string) => void;
@@ -51,16 +49,11 @@ export function ReceiptTemperatureField({
       </InputGroup>
       <span
         className={cn(
-          "flex flex-col text-sm tabular-nums",
+          "text-sm tabular-nums",
           deviation ? "text-destructive" : "text-muted-foreground",
         )}
       >
-        <span>
-          {deviation ? "Over maks." : "Maks."} {formatTemperature(maximum)} °C
-        </span>
-        {sent !== null ? (
-          <span>Sendt ved {formatTemperature(sent)} °C</span>
-        ) : null}
+        {deviation ? "Over maks." : "Maks."} {formatTemperature(maximum)} °C
       </span>
       <FieldError>{error}</FieldError>
     </Field>

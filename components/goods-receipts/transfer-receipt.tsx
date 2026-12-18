@@ -165,7 +165,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
   // Received Produkter with a maximum, each measured on its first received line.
   const measured = new Map<
     Id<"products">,
-    { key: string; productName: string; maximum: number; sent: number | null }
+    { key: string; productName: string; maximum: number }
   >();
   for (const { item, quantity } of received) {
     if (
@@ -180,7 +180,6 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
       key: item.id,
       productName: item.productName,
       maximum: item.maxTemperatureCelsius,
-      sent: item.sentTemperatureCelsius,
     });
   }
   for (const line of additionalLines) {
@@ -192,7 +191,6 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
       key: line.key,
       productName: line.productName,
       maximum,
-      sent: null,
     });
   }
   const temperatureDeviations = [...measured].filter(
@@ -478,7 +476,6 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
         id={`goods-receipt-temperature-${lineKey}`}
         productName={product.productName}
         maximum={product.maximum}
-        sent={product.sent}
         value={temperatures[productId] ?? ""}
         error={errors[`temperature-${productId}`]}
         onValueChange={(value) => {
