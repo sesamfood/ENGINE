@@ -2,14 +2,17 @@
 
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "@/convex/_generated/api";
 import { HEARTBEAT_INTERVAL_MS } from "@/lib/screens";
 import { cn } from "@/lib/utils";
 
-type Item = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>["items"][number];
+type Player = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>;
+type Item = Player["items"][number];
 
 const CACHE_NAME = "screen-media-v1";
+// public/sw.js serves this page and its scripts from here when the network is down.
+const PAGE_CACHE = "screen-page-v1";
 const cacheKey = (key: string) => `/screen-media/${key}`;
 
 // Keeps exactly the playlist's files in the Cache API, so playback survives a network drop.
@@ -28,6 +31,23 @@ async function syncCache(items: Item[]) {
     } catch {
       // Try again when the playlist next changes or the page reloads.
     }
+  }
+}
+
+const noSubscription = () => () => {};
+
+// Keeps exactly this page and the scripts it loaded in the cache.
+async function cachePage() {
+  if (!("caches" in window)) return;
+  const urls = new Set([window.location.href]);
+  for (const entry of performance.getEntriesByType("resource")) {
+    const url = new URL(entry.name);
+    if (url.origin === window.location.origin && url.pathname.startsWith("/_next/static/")) urls.add(url.href);
+  }
+  const cache = await caches.open(PAGE_CACHE);
+  await cache.addAll([...urls]);
+  for (const request of await cache.keys()) {
+    if (!urls.has(request.url)) await cache.delete(request);
   }
 }
 
@@ -93,7 +113,22 @@ function Slide({ item, loop, onDone }: { item: Item; loop: boolean; onDone: () =
 
 // A preview plays the saved playlist without counting as the screen being online.
 export function ScreenPlayer({ token, preview = false }: { token: string; preview?: boolean }) {
-  const player = useQuery(api.screens.getPlayer, { token });
+  const live = useQuery(api.screens.getPlayer, { token });
+  // The last playlist, so a reload without network still plays.
+  const storageKey = `screen-player:${token}`;
+  const savedJson = useSyncExternalStore(
+    noSubscription,
+    () => (preview ? null : localStorage.getItem(storageKey)),
+    () => null,
+  );
+  const saved = useMemo(() => {
+    try {
+      return savedJson ? (JSON.parse(savedJson) as Player) : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [savedJson]);
+  const player = live === undefined ? saved : live;
   const heartbeat = useMutation(api.screens.heartbeat);
   const [index, setIndex] = useState(0);
   const [landscapeViewport, setLandscapeViewport] = useState(true);
@@ -114,6 +149,20 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
   useEffect(() => {
     void syncCache(playlist).catch(() => undefined);
   }, [playlist]);
+
+  const online = live !== undefined;
+  useEffect(() => {
+    if (preview || live === undefined) return;
+    if (live) localStorage.setItem(storageKey, JSON.stringify(live));
+    else localStorage.removeItem(storageKey);
+  }, [live, preview, storageKey]);
+
+  useEffect(() => {
+    if (preview || !online) return;
+    // Wait for scripts that load after the first render.
+    const timer = window.setTimeout(() => void cachePage().catch(() => undefined), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [online, preview]);
 
   useEffect(() => {
     const update = () => setLandscapeViewport(window.innerWidth >= window.innerHeight);
