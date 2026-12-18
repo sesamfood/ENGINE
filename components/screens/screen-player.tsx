@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { SCREEN_TOKEN_KEY, ScreenPairing } from "@/components/screens/screen-pairing";
 import { api } from "@/convex/_generated/api";
 import { HEARTBEAT_INTERVAL_MS } from "@/lib/screens";
 import { cn } from "@/lib/utils";
@@ -39,7 +40,8 @@ const noSubscription = () => () => {};
 // Keeps exactly this page and the scripts it loaded in the cache.
 async function cachePage() {
   if (!("caches" in window)) return;
-  const urls = new Set([window.location.href]);
+  // /screen is what the box opens on boot.
+  const urls = new Set([window.location.href, `${window.location.origin}/screen`]);
   for (const entry of performance.getEntriesByType("resource")) {
     const url = new URL(entry.name);
     if (url.origin === window.location.origin && url.pathname.startsWith("/_next/static/")) urls.add(url.href);
@@ -150,19 +152,24 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
     void syncCache(playlist).catch(() => undefined);
   }, [playlist]);
 
-  const online = live !== undefined;
+  // Only a working link is worth keeping for offline restarts.
+  const playing = Boolean(live);
   useEffect(() => {
     if (preview || live === undefined) return;
-    if (live) localStorage.setItem(storageKey, JSON.stringify(live));
-    else localStorage.removeItem(storageKey);
-  }, [live, preview, storageKey]);
+    if (live) {
+      localStorage.setItem(storageKey, JSON.stringify(live));
+      localStorage.setItem(SCREEN_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(storageKey);
+    }
+  }, [live, preview, storageKey, token]);
 
   useEffect(() => {
-    if (preview || !online) return;
+    if (preview || !playing) return;
     // Wait for scripts that load after the first render.
     const timer = window.setTimeout(() => void cachePage().catch(() => undefined), 10_000);
     return () => window.clearTimeout(timer);
-  }, [online, preview]);
+  }, [playing, preview]);
 
   useEffect(() => {
     const update = () => setLandscapeViewport(window.innerWidth >= window.innerHeight);
@@ -187,9 +194,15 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
       )}
     >
       {player === null ? (
-        <p className="grid size-full place-items-center text-lg text-white/60">
-          Skærmen er ikke tilgængelig
-        </p>
+        preview ? (
+          <p className="grid size-full place-items-center text-lg text-white/60">
+            Skærmen er ikke tilgængelig
+          </p>
+        ) : (
+          // The link stopped working: let an administrator attach the box again.
+          // The old link is still watched, so playback resumes if it comes back.
+          <ScreenPairing />
+        )
       ) : current ? (
         <Slide
           key={`${index % playlist.length}:${current.key}`}

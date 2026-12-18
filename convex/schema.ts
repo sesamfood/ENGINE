@@ -378,6 +378,17 @@ export default defineSchema({
     .index("by_token", ["token"])
     .index("by_previousToken", ["previousToken"]),
 
+  // A box without a link shows a code; an administrator enters it to attach the box to a screen.
+  screenPairings: defineTable({
+    code: v.string(),
+    // The box's secret for reading the result.
+    deviceKey: v.string(),
+    screenId: v.optional(v.id("screens")),
+    expiresAt: v.number(),
+  })
+    .index("by_code", ["code"])
+    .index("by_deviceKey", ["deviceKey"]),
+
   screenMedia: defineTable({
     organizationId: v.string(),
     storageId: v.id("_storage"),

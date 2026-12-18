@@ -7,12 +7,12 @@ import {
   CopyIcon,
   EllipsisVerticalIcon,
   FilmIcon,
-  HardDriveDownloadIcon,
   LinkIcon,
   ImageIcon,
   ListVideoIcon,
   MonitorIcon,
   PencilIcon,
+  PlugIcon,
   PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
@@ -23,7 +23,6 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePermission } from "@/components/app-shell";
 import { LocationField } from "@/components/location-field";
-import { ScreenSdCardDialog } from "@/components/organization/screen-sd-card-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,6 +46,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -200,7 +200,7 @@ export function ScreenSettings() {
   const [relinking, setRelinking] = useState<Screen | null>(null);
   const [oldLinkLifetime, setOldLinkLifetime] = useState(oldLinkOptions[2].value);
   const [endingOldLink, setEndingOldLink] = useState<Screen | null>(null);
-  const [preparingCard, setPreparingCard] = useState<Screen | null>(null);
+  const [pairing, setPairing] = useState<Screen | null>(null);
   const [busy, setBusy] = useState(false);
   const deleteScreen = useMutation(api.screens.deleteScreen);
   const regenerateLink = useMutation(api.screens.regenerateScreenLink);
@@ -316,6 +316,10 @@ export function ScreenSettings() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="min-w-48">
                         <DropdownMenuGroup>
+                          <DropdownMenuItem className="min-h-11" onClick={() => setPairing(screen)}>
+                            <PlugIcon />
+                            Forbind enhed
+                          </DropdownMenuItem>
                           <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen)}>
                             <PencilIcon />
                             Redigér
@@ -329,10 +333,6 @@ export function ScreenSettings() {
                           >
                             <RefreshCwIcon />
                             Nyt link
-                          </DropdownMenuItem>
-                          <DropdownMenuItem className="min-h-11" onClick={() => setPreparingCard(screen)}>
-                            <HardDriveDownloadIcon />
-                            Klargør SD-kort
                           </DropdownMenuItem>
                           {screen.oldLinkExpiresAt ? (
                             <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
@@ -369,13 +369,7 @@ export function ScreenSettings() {
         />
       ) : null}
 
-      {preparingCard ? (
-        <ScreenSdCardDialog
-          screen={preparingCard}
-          link={screenLink(preparingCard.token)}
-          onClose={() => setPreparingCard(null)}
-        />
-      ) : null}
+      {pairing ? <PairDialog screen={pairing} onClose={() => setPairing(null)} /> : null}
 
       <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && !busy && setDeleting(null)}>
         <AlertDialogContent>
@@ -500,6 +494,67 @@ export function ScreenSettings() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function PairDialog({ screen, onClose }: { screen: Screen; onClose: () => void }) {
+  const pair = useMutation(api.screens.pairScreen);
+  const [code, setCode] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await pair({ screenId: screen.id, code });
+      toast.success(`Enheden er forbundet til ${screen.name}`);
+      onClose();
+    } catch (error) {
+      toast.error(getUserErrorMessage(error, "Enheden kunne ikke forbindes. Prøv igen."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      <DialogContent>
+        <form onSubmit={save} className="flex flex-col gap-6">
+          <DialogHeader>
+            <DialogTitle>Forbind enhed</DialogTitle>
+            <DialogDescription>
+              Tænd afspilleren. Den viser en kode på skærmen. Indtast koden for at vise {screen.name} på den.
+            </DialogDescription>
+          </DialogHeader>
+          <Field data-disabled={saving}>
+            <FieldLabel htmlFor="pair-code">Kode</FieldLabel>
+            <Input
+              id="pair-code"
+              className="h-11"
+              value={code}
+              maxLength={12}
+              required
+              autoFocus
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              disabled={saving}
+              placeholder="ABC234"
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="lg" disabled={saving} onClick={onClose}>
+              Annullér
+            </Button>
+            <Button type="submit" size="lg" disabled={saving}>
+              {saving ? <Spinner data-icon="inline-start" /> : null}
+              Forbind
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

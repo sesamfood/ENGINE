@@ -46,7 +46,10 @@ worker.addEventListener("activate", (event) => {
 worker.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method === "GET" && url.origin === worker.location.origin) {
-    if (event.request.mode === "navigate" && url.pathname.startsWith("/screen/")) {
+    if (
+      event.request.mode === "navigate" &&
+      (url.pathname === "/screen" || url.pathname.startsWith("/screen/"))
+    ) {
       event.respondWith(
         fromScreenCache(event.request).then(
           (response) => response ?? worker.caches.match(OFFLINE_URL),

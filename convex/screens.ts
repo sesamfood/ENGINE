@@ -14,6 +14,7 @@ import {
   type OrganizationAuth,
 } from "./lib/auth";
 import { randomSecret } from "./lib/dashboardShareCrypto";
+import { rateLimiter } from "./lib/rateLimits";
 import {
   combineDisabledFeatures,
   getEntitlements,
@@ -36,6 +37,10 @@ const MAX_SCREENS = 100;
 const MAX_MEDIA = 500;
 const MAX_NAME_LENGTH = 100;
 const MAX_OLD_LINK_MS = 30 * 24 * 60 * 60 * 1000;
+const PAIRING_MS = 30 * 60 * 1000;
+// No 0/O, 1/I/L, so a code read off a screen is typed right.
+const PAIRING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const PAIRING_CODE_LENGTH = 6;
 
 const orientationValidator = v.union(v.literal("landscape"), v.literal("portrait"));
 const kindValidator = v.union(v.literal("image"), v.literal("video"));
@@ -500,6 +505,81 @@ export const heartbeat = mutation({
   handler: async (ctx, args) => {
     const screen = await getActiveScreen(ctx, args.token);
     if (screen) await ctx.db.patch("screens", screen._id, { lastSeenAt: Date.now() });
+    return null;
+  },
+});
+
+// Public: a box with no link asks for a code to show on its screen.
+export const startPairing = mutation({
+  args: {},
+  returns: v.object({ deviceKey: v.string() }),
+  handler: async (ctx) => {
+    const limit = await rateLimiter.limit(ctx, "screenPairingStart");
+    if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
+    const now = Date.now();
+    let code = "";
+    for (;;) {
+      const bytes = crypto.getRandomValues(new Uint8Array(PAIRING_CODE_LENGTH));
+      code = [...bytes].map((byte) => PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length]).join("");
+      const taken = await ctx.db
+        .query("screenPairings")
+        .withIndex("by_code", (q) => q.eq("code", code))
+        .first();
+      if (!taken) break;
+    }
+    const deviceKey = randomSecret();
+    const expiresAt = now + PAIRING_MS;
+    const pairingId = await ctx.db.insert("screenPairings", { code, deviceKey, expiresAt });
+    await ctx.scheduler.runAt(expiresAt, internal.screens.deletePairing, { pairingId });
+    return { deviceKey };
+  },
+});
+
+// Public: the device key is the only way to read a pairing.
+export const pairingStatus = query({
+  args: { deviceKey: v.string() },
+  returns: v.union(v.object({ code: v.string(), token: v.union(v.string(), v.null()) }), v.null()),
+  handler: async (ctx, args) => {
+    const pairing = await ctx.db
+      .query("screenPairings")
+      .withIndex("by_deviceKey", (q) => q.eq("deviceKey", args.deviceKey))
+      .unique();
+    if (!pairing || pairing.expiresAt <= Date.now()) return null;
+    const screen = pairing.screenId ? await ctx.db.get("screens", pairing.screenId) : null;
+    return { code: pairing.code, token: screen?.token ?? null };
+  },
+});
+
+export const pairScreen = mutation({
+  args: { screenId: v.id("screens"), code: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireScreenManager(ctx);
+    const limit = await rateLimiter.limit(ctx, "screenPairingAttempt", { key: auth.organizationId });
+    if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
+    const screen = await getOwnScreen(ctx, auth, args.screenId);
+    const code = args.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const pairing = code
+      ? await ctx.db
+          .query("screenPairings")
+          .withIndex("by_code", (q) => q.eq("code", code))
+          .first()
+      : null;
+    if (!pairing || pairing.screenId || pairing.expiresAt <= Date.now()) {
+      throw new ConvexError("Koden findes ikke eller er udløbet. Tjek koden på skærmen");
+    }
+    await ctx.db.patch("screenPairings", pairing._id, { screenId: screen._id });
+    return null;
+  },
+});
+
+export const deletePairing = internalMutation({
+  args: { pairingId: v.id("screenPairings") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (await ctx.db.get("screenPairings", args.pairingId)) {
+      await ctx.db.delete("screenPairings", args.pairingId);
+    }
     return null;
   },
 });

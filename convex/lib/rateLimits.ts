@@ -43,6 +43,17 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: MINUTE,
     rate: 30,
   },
+  // Public, so one shared limit keeps anonymous callers from filling the table.
+  screenPairingStart: {
+    kind: "fixed window",
+    period: MINUTE,
+    rate: 60,
+  },
+  screenPairingAttempt: {
+    kind: "fixed window",
+    period: MINUTE,
+    rate: 10,
+  },
   memberInvitation: {
     kind: "fixed window",
     period: 10 * MINUTE,
