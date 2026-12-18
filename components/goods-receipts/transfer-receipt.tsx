@@ -59,7 +59,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldTitle,
 } from "@/components/ui/field";
 import {
   Select,
@@ -753,8 +752,8 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                     }));
                     return (
                       <Fragment key={item.id}>
-                        <li className="grid gap-4 py-4 2xl:grid-cols-(--grid-cols-delivery-line) 2xl:items-center">
-                          <div className="flex min-w-0 items-center gap-3">
+                        <li className="flex flex-col gap-3 py-4 2xl:flex-row 2xl:items-start 2xl:gap-6">
+                          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
                             {item.imageUrl ? (
                               <Image
                                 src={item.imageUrl}
@@ -771,18 +770,35 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                                 />
                               </div>
                             )}
-                            <span className="truncate font-medium">
-                              {item.productName}
-                            </span>
+                            <div className="flex min-w-0 flex-col">
+                              <span className="truncate font-medium">
+                                {item.productName}
+                              </span>
+                              <span className="text-sm text-muted-foreground tabular-nums">
+                                Sendt: {quantityFormatter.format(sent)}{" "}
+                                {selectedUnit.name}
+                              </span>
+                              {item.orderedQuantity !== null &&
+                              item.orderedQuantity !== item.quantity ? (
+                                <span className="text-sm text-destructive tabular-nums">
+                                  Bestilt:{" "}
+                                  {quantityFormatter.format(
+                                    item.orderedQuantity,
+                                  )}{" "}
+                                  {item.unitName}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-4 2xl:contents">
-                            <Field>
+                          <div className="flex flex-wrap items-start gap-3">
+                            {temperatureField(item.productId, item.id)}
+                            <Field className="w-36">
                               <FieldLabel
                                 htmlFor={`goods-receipt-unit-${item.id}`}
-                                appearance="eyebrow"
+                                className="sr-only"
                               >
-                                Enhed
+                                Enhed for {item.productName}
                               </FieldLabel>
                               <Select
                                 items={unitItems}
@@ -815,30 +831,8 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                                 </SelectContent>
                               </Select>
                             </Field>
-                            <Field>
-                              <FieldTitle appearance="eyebrow">
-                                Sendt
-                              </FieldTitle>
-                              <span className="flex h-11 items-center tabular-nums">
-                                {quantityFormatter.format(sent)}{" "}
-                                {selectedUnit.name}
-                              </span>
-                              {item.orderedQuantity !== null &&
-                              item.orderedQuantity !== item.quantity ? (
-                                <span className="text-sm text-destructive tabular-nums">
-                                  Bestilt:{" "}
-                                  {quantityFormatter.format(
-                                    item.orderedQuantity,
-                                  )}{" "}
-                                  {item.unitName}
-                                </span>
-                              ) : null}
-                            </Field>
-                          </div>
-
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start 2xl:justify-end">
                             <Field
-                              className="sm:w-auto"
+                              className="w-auto flex-1 sm:flex-none"
                               data-invalid={Boolean(errors[item.id])}
                             >
                               <FieldLabel
@@ -853,7 +847,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                                 value={quantities[item.id] ?? ""}
                                 min={0}
                                 invalid={Boolean(errors[item.id])}
-                                className="w-full sm:w-48"
+                                className="w-full sm:w-44"
                                 onValueChange={(value) => {
                                   setQuantities((current) => ({
                                     ...current,
@@ -872,7 +866,7 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                               type="button"
                               variant={fullyReceived ? "secondary" : "outline"}
                               size="lg"
-                              className="min-h-11"
+                              className="min-h-11 w-full sm:w-auto"
                               aria-label={`Alt modtaget for ${item.productName}`}
                               disabled={fullyReceived}
                               onClick={() => setQuantity(item.id, sent)}
@@ -881,7 +875,6 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
                               Alt modtaget
                             </Button>
                           </div>
-                          {temperatureField(item.productId, item.id)}
                         </li>
                         {index < transfer.items.length - 1 ||
                         additionalLines.length > 0 ? (
