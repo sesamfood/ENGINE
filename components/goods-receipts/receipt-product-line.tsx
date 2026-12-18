@@ -27,8 +27,8 @@ export function ReceiptProductLine({
   "lineKey" | "productName" | "units" | "unitId" | "quantity"
 >) {
   return (
-    <li className="grid gap-4 py-4 xl:grid-cols-(--grid-cols-delivery-details) xl:items-start">
-      <div className="flex min-w-0 items-center gap-3">
+    <li className="flex flex-col gap-3 py-4 2xl:flex-row 2xl:items-start 2xl:gap-6">
+      <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
         {line.imageUrl ? (
           <Image
             src={line.imageUrl}
@@ -49,15 +49,18 @@ export function ReceiptProductLine({
           </Badge>
         </div>
       </div>
-      <ProductUnitLine
-        lineKey={line.key}
-        productName={line.productName}
-        units={line.units}
-        unitId={line.unitId}
-        quantity={line.quantity}
-        {...controls}
-      />
-      {children}
+      <div className="flex flex-wrap items-start gap-3">
+        {children}
+        <ProductUnitLine
+          lineKey={line.key}
+          productName={line.productName}
+          units={line.units}
+          unitId={line.unitId}
+          quantity={line.quantity}
+          className="w-full sm:w-auto"
+          {...controls}
+        />
+      </div>
     </li>
   );
 }

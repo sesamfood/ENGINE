@@ -71,8 +71,6 @@
   --grid-cols-date-labels-wide: minmax(0,1fr) 22rem;
   --grid-cols-printer-preview: minmax(0,1.4fr) minmax(0,1fr);
   --grid-cols-registration: minmax(17rem,22rem) minmax(0,1fr);
-  --grid-cols-delivery-details: minmax(12rem,1fr) minmax(20rem,1fr);
-  --grid-cols-delivery-line: minmax(12rem,1fr) minmax(6rem,0.35fr) minmax(6rem,0.3fr) auto;
   --grid-cols-icon-content: 2rem minmax(0,1fr);
   --grid-cols-help: 16rem minmax(0,1fr);
   --grid-cols-opening-hours: 7rem minmax(7rem,1fr) minmax(7rem,1fr);
