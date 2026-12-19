@@ -130,7 +130,16 @@ function Slide({
 }
 
 // A preview plays the saved playlist without counting as the screen being online.
-export function ScreenPlayer({ token, preview = false }: { token: string; preview?: boolean }) {
+// A device box is attached by the server, so it never saves or asks for a link itself.
+export function ScreenPlayer({
+  token,
+  preview = false,
+  device = false,
+}: {
+  token: string;
+  preview?: boolean;
+  device?: boolean;
+}) {
   const live = useQuery(api.screens.getPlayer, { token });
   // The last playlist, so a reload without network still plays.
   const storageKey = `screen-player:${token}`;
@@ -177,11 +186,11 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
     if (preview || live === undefined) return;
     if (live) {
       localStorage.setItem(storageKey, JSON.stringify(live));
-      localStorage.setItem(SCREEN_TOKEN_KEY, token);
+      if (!device) localStorage.setItem(SCREEN_TOKEN_KEY, token);
     } else {
       localStorage.removeItem(storageKey);
     }
-  }, [live, preview, storageKey, token]);
+  }, [device, live, preview, storageKey, token]);
 
   useEffect(() => {
     if (preview || !playing) return;
@@ -220,7 +229,7 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
   return (
     <main className={cn("fixed cursor-none overflow-hidden bg-black text-white select-none", turn)}>
       {player === null ? (
-        preview ? (
+        device ? null : preview ? (
           <p className="grid size-full place-items-center text-lg text-white/60">
             Skærmen er ikke tilgængelig
           </p>

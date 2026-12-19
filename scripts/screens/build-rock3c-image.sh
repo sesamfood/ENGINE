@@ -4,7 +4,8 @@
 # Needs Docker (a privileged container does the loop mounts) and arm64 emulation
 # through binfmt (qemu-user-static). Write the result to the eMMC module or a
 # microSD card with balenaEtcher. The box boots into <app>/screen and shows a
-# pairing code. To point a box elsewhere, edit screen-url.txt on its FAT partition.
+# pairing code that stays the same until the card is reflashed. To point a box
+# elsewhere, edit screen-url.txt on its FAT partition.
 # Wi-Fi is set in screen-wifi.txt on the same partition. To build it in, set
 # SCREEN_WIFI_FILE to a file with SSID=... and PASSWORD=... lines.
 # For a test box, set SCREEN_SSH_KEY to a public key file: root can then log in
@@ -94,10 +95,18 @@ session  required pam_systemd.so
 PAM
 
 # The start address lives on the FAT partition, so any computer can change it.
+# The box makes its own key on first start and passes it to the page, which
+# the session adds the screen name and modes to. The server
+# keeps the code and screen of the box under that key, so only a reflash resets it.
 cat > /usr/local/bin/screen-player <<"LAUNCH"
 #!/bin/sh
+umask 077
+key="$STATE_DIRECTORY/device-key"
+if [ ! -s "$key" ]; then
+  od -An -N32 -tx1 /dev/urandom | tr -d " \n" > "$key.new" && mv "$key.new" "$key"
+fi
 url="$(tr -d "\r\n" < /boot/screen-url.txt)"
-exec /usr/bin/cage -- /usr/local/bin/screen-player-session "$url"
+exec /usr/bin/cage -- /usr/local/bin/screen-player-session "$url?device=$(cat "$key")"
 LAUNCH
 # Runs inside cage. Starts at 1080p: the board cannot draw 4K smoothly, and pages
 # lay out the same on every screen. Then follows the resolution chosen for the
@@ -107,6 +116,11 @@ LAUNCH
 cat > /usr/local/bin/screen-player-session <<"SESSION"
 #!/bin/sh
 output="$(wlr-randr | awk "NR == 1 { print \$1 }")"
+# The name and modes of the screen, so the app can recommend a resolution.
+make="$(wlr-randr | sed -n "s/^ *Make: //p" | head -n 1)"
+model="$(wlr-randr | sed -n "s/^ *Model: //p" | head -n 1)"
+name="$(printf "%s %s" "$make" "$model" | tr -cd "A-Za-z0-9 ._-" | sed "s/ /%20/g")"
+modes="$(wlr-randr | grep -o "[0-9]\{3,4\}x[0-9]\{3,4\} px" | cut -d " " -f 1 | sort -u | paste -sd , -)"
 set_mode() {
   wlr-randr --output "$output" --mode "$1@60" 2>/dev/null || wlr-randr --output "$output" --mode "$1" 2>/dev/null || true
 }
@@ -125,7 +139,7 @@ set_mode 1920x1080
 exec /usr/bin/chromium --kiosk --noerrdialogs --disable-infobars --no-first-run \
   --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required \
   --check-for-update-interval=31536000 --ozone-platform=wayland \
-  --user-data-dir="$HOME/.config/screen-player" --remote-debugging-port=9222 "$1"
+  --user-data-dir="$HOME/.config/screen-player" --remote-debugging-port=9222 "$1&display=$name&modes=$modes"
 SESSION
 chmod 755 /usr/local/bin/screen-player /usr/local/bin/screen-player-session
 # Chromium offers to translate the Danish pages; --disable-features=Translate does not stop it.
@@ -141,6 +155,7 @@ Conflicts=getty@tty1.service
 
 [Service]
 User=player
+StateDirectory=screen-player
 PAMName=screen-player
 TTYPath=/dev/tty1
 TTYReset=yes

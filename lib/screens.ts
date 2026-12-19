@@ -14,6 +14,15 @@ export const SCREEN_RESOLUTION_MODES = {
   "1080p": "1920x1080",
   "2160p": "3840x2160",
 } as const;
+export type ScreenResolution = keyof typeof SCREEN_RESOLUTION_MODES;
+
+// 1080p when the screen can show it, also on 4K screens: the player cannot draw 4K smoothly.
+export function recommendedResolution(modes: string[]): ScreenResolution | null {
+  if (modes.includes(SCREEN_RESOLUTION_MODES["1080p"])) return "1080p";
+  if (modes.includes(SCREEN_RESOLUTION_MODES["720p"])) return "720p";
+  return null;
+}
+
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 // A screen counts as online for three missed beats.
 export const SCREEN_ONLINE_WINDOW_MS = 3 * HEARTBEAT_INTERVAL_MS;

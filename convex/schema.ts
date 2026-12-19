@@ -399,6 +399,22 @@ export default defineSchema({
     .index("by_code", ["code"])
     .index("by_deviceKey", ["deviceKey"]),
 
+  // A box with its own key on disk. It keeps one code, which attaches it while it
+  // is free, and it follows its screen without the browser remembering anything.
+  screenDevices: defineTable({
+    deviceKey: v.string(),
+    code: v.string(),
+    organizationId: v.optional(v.string()),
+    screenId: v.optional(v.id("screens")),
+    // The connected screen as the box last read it over HDMI.
+    display: v.optional(v.object({ name: v.string(), modes: v.array(v.string()) })),
+    seenAt: v.number(),
+  })
+    .index("by_deviceKey", ["deviceKey"])
+    .index("by_code", ["code"])
+    .index("by_screenId", ["screenId"])
+    .index("by_organizationId", ["organizationId"]),
+
   screenMedia: defineTable({
     organizationId: v.string(),
     storageId: v.id("_storage"),

@@ -25,6 +25,7 @@ import {
   preserveStorageOwnership,
 } from "./lib/storageOwnership";
 import {
+  recommendedResolution,
   DEFAULT_IMAGE_SECONDS,
   MAX_PLAYLIST_ITEMS,
   MAX_SCREEN_IMAGE_BYTES,
@@ -41,6 +42,11 @@ const PAIRING_MS = 30 * 60 * 1000;
 // No 0/O, 1/I/L, so a code read off a screen is typed right.
 const PAIRING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PAIRING_CODE_LENGTH = 6;
+// A device key is 32 random bytes in hex, made by the box on first start.
+const DEVICE_KEY_PATTERN = /^[0-9a-f]{64}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A free box not started for this long is forgotten; it gets a new code when it returns.
+const DEVICE_IDLE_MS = 180 * DAY_MS;
 
 const orientationValidator = v.union(
   v.literal("landscape"),
@@ -50,6 +56,7 @@ const orientationValidator = v.union(
 );
 const fitValidator = v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"));
 const resolutionValidator = v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"));
+const displayValidator = v.object({ name: v.string(), modes: v.array(v.string()) });
 const DEFAULT_FIT = "contain";
 const DEFAULT_RESOLUTION = "1080p";
 const kindValidator = v.union(v.literal("image"), v.literal("video"));
@@ -135,6 +142,9 @@ export const overview = query({
         lastSeenAt: v.union(v.number(), v.null()),
         oldLinkExpiresAt: v.union(v.number(), v.null()),
         playlist: v.array(playlistItemValidator),
+        deviceCount: v.number(),
+        // What the attached boxes read from their screens.
+        displays: v.array(displayValidator),
       }),
     ),
     media: v.array(
@@ -151,7 +161,7 @@ export const overview = query({
   }),
   handler: async (ctx) => {
     const { organizationId } = await requireScreenManager(ctx);
-    const [screens, media, locations] = await Promise.all([
+    const [screens, media, locations, devices] = await Promise.all([
       listScreens(ctx, organizationId),
       listMedia(ctx, organizationId),
       ctx.db
@@ -160,6 +170,10 @@ export const overview = query({
           q.eq("organizationId", organizationId),
         )
         .take(500),
+      ctx.db
+        .query("screenDevices")
+        .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+        .take(1000),
     ]);
     const locationNames = new Map(locations.map((location) => [location._id, location.name]));
     return {
@@ -181,6 +195,10 @@ export const overview = query({
             mediaId: item.mediaId,
             seconds: item.seconds ?? null,
           })),
+          deviceCount: devices.filter((device) => device.screenId === screen._id).length,
+          displays: devices.flatMap((device) =>
+            device.screenId === screen._id && device.display ? [device.display] : [],
+          ),
         }))
         .sort((left, right) => left.name.localeCompare(right.name, "da")),
       media: await Promise.all(
@@ -205,37 +223,88 @@ export const overview = query({
 const screenInput = {
   name: v.string(),
   locationId: v.id("locations"),
-  orientation: orientationValidator,
-  // Left out by older clients: a new screen gets the default, an edit keeps the current value.
-  fit: v.optional(fitValidator),
-  resolution: v.optional(resolutionValidator),
 };
 
+const INVALID_CODE = "Koden findes ikke eller er udløbet. Tjek koden på skærmen";
+// Wrong codes are returned, not thrown: a throw would roll back the rate limit too.
+const pairResultValidator = v.union(
+  v.object({ ok: v.literal(true), screenId: v.id("screens") }),
+  v.object({ ok: v.literal(false), error: v.string() }),
+);
+
+// A free box or a live short code, ready to attach; null when the code is wrong.
+async function findCode(ctx: MutationCtx, auth: OrganizationAuth, value: string) {
+  const limit = await rateLimiter.limit(ctx, "screenPairingAttempt", { key: auth.organizationId });
+  if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
+  const code = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!code) return null;
+  // A box keeps its code, which only attaches it while it is free.
+  const device = await ctx.db
+    .query("screenDevices")
+    .withIndex("by_code", (q) => q.eq("code", code))
+    .first();
+  if (device) return device.screenId ? null : { deviceId: device._id, pairingId: null };
+  const pairing = await ctx.db
+    .query("screenPairings")
+    .withIndex("by_code", (q) => q.eq("code", code))
+    .first();
+  return pairing && !pairing.screenId && pairing.expiresAt > Date.now()
+    ? { deviceId: null, pairingId: pairing._id }
+    : null;
+}
+
+async function attach(
+  ctx: MutationCtx,
+  auth: OrganizationAuth,
+  found: NonNullable<Awaited<ReturnType<typeof findCode>>>,
+  screenId: Id<"screens">,
+) {
+  if (found.deviceId) {
+    await ctx.db.patch("screenDevices", found.deviceId, { screenId, organizationId: auth.organizationId });
+  } else if (found.pairingId) {
+    await ctx.db.patch("screenPairings", found.pairingId, { screenId });
+  }
+}
+
+// A screen starts from the box showing the code, so it is never set up without one.
 export const createScreen = mutation({
-  args: screenInput,
-  returns: v.id("screens"),
+  args: { ...screenInput, code: v.string() },
+  returns: pairResultValidator,
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
     await requireOwnLocation(ctx, auth, args.locationId);
+    const name = normalizeName(args.name);
     if ((await listScreens(ctx, auth.organizationId)).length >= MAX_SCREENS) {
       throw new ConvexError(`Organisationen kan højst have ${MAX_SCREENS} skærme`);
     }
-    return await ctx.db.insert("screens", {
+    const found = await findCode(ctx, auth, args.code);
+    if (!found) return { ok: false as const, error: INVALID_CODE };
+    const display = found.deviceId ? (await ctx.db.get("screenDevices", found.deviceId))?.display : undefined;
+    const screenId = await ctx.db.insert("screens", {
       organizationId: auth.organizationId,
       locationId: args.locationId,
-      name: normalizeName(args.name),
-      orientation: args.orientation,
-      fit: args.fit ?? DEFAULT_FIT,
-      resolution: args.resolution ?? DEFAULT_RESOLUTION,
+      name,
+      orientation: "landscape",
+      fit: DEFAULT_FIT,
+      resolution: (display && recommendedResolution(display.modes)) ?? DEFAULT_RESOLUTION,
       token: randomSecret(),
       playlist: [],
       updatedAt: Date.now(),
     });
+    await attach(ctx, auth, found, screenId);
+    return { ok: true as const, screenId };
   },
 });
 
 export const updateScreen = mutation({
-  args: { screenId: v.id("screens"), ...screenInput },
+  args: {
+    screenId: v.id("screens"),
+    ...screenInput,
+    orientation: orientationValidator,
+    // Left out by older clients: the current value is kept.
+    fit: v.optional(fitValidator),
+    resolution: v.optional(resolutionValidator),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
@@ -259,8 +328,34 @@ export const deleteScreen = mutation({
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
     const screen = await getOwnScreen(ctx, auth, args.screenId);
+    await freeDevices(ctx, screen._id);
     await ctx.db.delete("screens", screen._id);
     return null;
+  },
+});
+
+// The boxes go back to showing their code.
+async function freeDevices(ctx: MutationCtx, screenId: Id<"screens">) {
+  const devices = await ctx.db
+    .query("screenDevices")
+    .withIndex("by_screenId", (q) => q.eq("screenId", screenId))
+    .take(100);
+  for (const device of devices) {
+    await ctx.db.patch("screenDevices", device._id, {
+      screenId: undefined,
+      organizationId: undefined,
+    });
+  }
+  return devices.length;
+}
+
+export const disconnectDevices = mutation({
+  args: { screenId: v.id("screens") },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const auth = await requireScreenManager(ctx);
+    const screen = await getOwnScreen(ctx, auth, args.screenId);
+    return await freeDevices(ctx, screen._id);
   },
 });
 
@@ -541,21 +636,98 @@ export const startPairing = mutation({
     const limit = await rateLimiter.limit(ctx, "screenPairingStart");
     if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
     const now = Date.now();
-    let code = "";
-    for (;;) {
-      const bytes = crypto.getRandomValues(new Uint8Array(PAIRING_CODE_LENGTH));
-      code = [...bytes].map((byte) => PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length]).join("");
-      const taken = await ctx.db
-        .query("screenPairings")
-        .withIndex("by_code", (q) => q.eq("code", code))
-        .first();
-      if (!taken) break;
-    }
+    const code = await newPairingCode(ctx);
     const deviceKey = randomSecret();
     const expiresAt = now + PAIRING_MS;
     const pairingId = await ctx.db.insert("screenPairings", { code, deviceKey, expiresAt });
     await ctx.scheduler.runAt(expiresAt, internal.screens.deletePairing, { pairingId });
     return { deviceKey };
+  },
+});
+
+// Unique across short-lived pairings and boxes.
+async function newPairingCode(ctx: MutationCtx) {
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(PAIRING_CODE_LENGTH));
+    const code = [...bytes].map((byte) => PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length]).join("");
+    const [pairing, device] = await Promise.all([
+      ctx.db
+        .query("screenPairings")
+        .withIndex("by_code", (q) => q.eq("code", code))
+        .first(),
+      ctx.db
+        .query("screenDevices")
+        .withIndex("by_code", (q) => q.eq("code", code))
+        .first(),
+    ]);
+    if (!pairing && !device) return code;
+  }
+}
+
+function getDevice(ctx: QueryCtx | MutationCtx, deviceKey: string) {
+  return ctx.db
+    .query("screenDevices")
+    .withIndex("by_deviceKey", (q) => q.eq("deviceKey", deviceKey))
+    .unique();
+}
+
+// Public: a box with a key on disk registers it on every start.
+export const registerDevice = mutation({
+  args: { deviceKey: v.string(), display: v.optional(displayValidator) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!DEVICE_KEY_PATTERN.test(args.deviceKey)) throw new ConvexError("Ugyldig enhed");
+    const display = args.display && {
+      name: args.display.name.trim().slice(0, 100),
+      modes: [...new Set(args.display.modes.slice(0, 100).filter((mode) => /^\d{3,4}x\d{3,4}$/.test(mode)))].slice(0, 40),
+    };
+    const now = Date.now();
+    const device = await getDevice(ctx, args.deviceKey);
+    if (device) {
+      const displayChanged = display && JSON.stringify(display) !== JSON.stringify(device.display);
+      if (displayChanged || now - device.seenAt > DAY_MS) {
+        await ctx.db.patch("screenDevices", device._id, { seenAt: now, ...(displayChanged ? { display } : {}) });
+      }
+      return null;
+    }
+    const limit = await rateLimiter.limit(ctx, "screenPairingStart");
+    if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
+    const deviceId = await ctx.db.insert("screenDevices", {
+      deviceKey: args.deviceKey,
+      code: await newPairingCode(ctx),
+      display,
+      seenAt: now,
+    });
+    await ctx.scheduler.runAt(now + DEVICE_IDLE_MS, internal.screens.forgetIdleDevice, { deviceId });
+    return null;
+  },
+});
+
+// Public: the device key is the only way to read a box's screen.
+export const deviceStatus = query({
+  args: { deviceKey: v.string() },
+  returns: v.union(v.object({ code: v.string(), token: v.union(v.string(), v.null()) }), v.null()),
+  handler: async (ctx, args) => {
+    const device = await getDevice(ctx, args.deviceKey);
+    if (!device) return null;
+    const screen = device.screenId ? await ctx.db.get("screens", device.screenId) : null;
+    return { code: device.code, token: screen?.token ?? null };
+  },
+});
+
+export const forgetIdleDevice = internalMutation({
+  args: { deviceId: v.id("screenDevices") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const device = await ctx.db.get("screenDevices", args.deviceId);
+    if (!device) return null;
+    const due = device.seenAt + DEVICE_IDLE_MS;
+    if (device.screenId || due > Date.now()) {
+      await ctx.scheduler.runAt(Math.max(due, Date.now() + DAY_MS), internal.screens.forgetIdleDevice, args);
+    } else {
+      await ctx.db.delete("screenDevices", device._id);
+    }
+    return null;
   },
 });
 
@@ -576,24 +748,14 @@ export const pairingStatus = query({
 
 export const pairScreen = mutation({
   args: { screenId: v.id("screens"), code: v.string() },
-  returns: v.null(),
+  returns: pairResultValidator,
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
-    const limit = await rateLimiter.limit(ctx, "screenPairingAttempt", { key: auth.organizationId });
-    if (!limit.ok) throw new ConvexError("For mange forsøg. Vent et øjeblik og prøv igen");
     const screen = await getOwnScreen(ctx, auth, args.screenId);
-    const code = args.code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const pairing = code
-      ? await ctx.db
-          .query("screenPairings")
-          .withIndex("by_code", (q) => q.eq("code", code))
-          .first()
-      : null;
-    if (!pairing || pairing.screenId || pairing.expiresAt <= Date.now()) {
-      throw new ConvexError("Koden findes ikke eller er udløbet. Tjek koden på skærmen");
-    }
-    await ctx.db.patch("screenPairings", pairing._id, { screenId: screen._id });
-    return null;
+    const found = await findCode(ctx, auth, args.code);
+    if (!found) return { ok: false as const, error: INVALID_CODE };
+    await attach(ctx, auth, found, screen._id);
+    return { ok: true as const, screenId: screen._id };
   },
 });
 

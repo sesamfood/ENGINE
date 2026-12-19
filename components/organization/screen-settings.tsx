@@ -17,6 +17,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
+  UnplugIcon,
   UploadIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -66,7 +67,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import {
@@ -89,8 +90,10 @@ import {
   MAX_SCREEN_LONG_SIDE,
   MAX_SCREEN_SHORT_SIDE,
   MAX_SCREEN_VIDEO_BYTES,
+  recommendedResolution,
   SCREEN_IMAGE_TYPES,
   SCREEN_ONLINE_WINDOW_MS,
+  SCREEN_RESOLUTION_MODES,
   SCREEN_VIDEO_TYPES,
 } from "@/lib/screens";
 import { uploadToStorage } from "@/lib/upload-to-storage";
@@ -122,6 +125,22 @@ const resolutionLabels: Record<Resolution, string> = {
   "1080p": "1080p",
   "2160p": "4K",
 };
+
+// What every attached box reported: the modes all of their screens can show.
+function displayInfo(displays: Screen["displays"]) {
+  if (!displays.length) return null;
+  const modes = displays
+    .map((display) => display.modes)
+    .reduce((common, next) => common.filter((mode) => next.includes(mode)));
+  const supported = (Object.keys(SCREEN_RESOLUTION_MODES) as Resolution[]).filter((value) =>
+    modes.includes(SCREEN_RESOLUTION_MODES[value]),
+  );
+  return {
+    name: [...new Set(displays.map((display) => display.name).filter(Boolean))].join(", ") || "Skærmen",
+    supported,
+    recommended: recommendedResolution(modes),
+  };
+}
 
 function groupByLocation(screens: Screen[]) {
   const groups = new Map<string, { name: string; screens: Screen[] }>();
@@ -222,18 +241,21 @@ export function ScreenSettings() {
   const canManage = usePermission("screens.manage");
   const overview = useQuery(api.screens.overview, canManage ? {} : "skip");
   const now = useNow(30_000);
-  const [editing, setEditing] = useState<Screen | "new" | null>(null);
+  const [editing, setEditing] = useState<Id<"screens"> | "new" | null>(null);
   const [deleting, setDeleting] = useState<Screen | null>(null);
   const [relinking, setRelinking] = useState<Screen | null>(null);
   const [oldLinkLifetime, setOldLinkLifetime] = useState(oldLinkOptions[2].value);
   const [endingOldLink, setEndingOldLink] = useState<Screen | null>(null);
+  const [disconnecting, setDisconnecting] = useState<Screen | null>(null);
   const [pairing, setPairing] = useState<Screen | null>(null);
   const [busy, setBusy] = useState(false);
   const deleteScreen = useMutation(api.screens.deleteScreen);
   const regenerateLink = useMutation(api.screens.regenerateScreenLink);
   const endOldLink = useMutation(api.screens.endOldLink);
+  const disconnectDevices = useMutation(api.screens.disconnectDevices);
 
   if (!canManage) return null;
+  const editingScreen = overview?.screens.find((screen) => screen.id === editing);
 
   async function run(action: () => Promise<unknown>, success: string, fallback: string) {
     setBusy(true);
@@ -243,6 +265,7 @@ export function ScreenSettings() {
       setDeleting(null);
       setRelinking(null);
       setEndingOldLink(null);
+      setDisconnecting(null);
     } catch (error) {
       toast.error(getUserErrorMessage(error, fallback));
     } finally {
@@ -258,7 +281,7 @@ export function ScreenSettings() {
             Skærme
             <HelpTooltip
               label="skærme"
-              content="Hver skærm har sit eget link. Åbn linket i browseren på skærmens computer, så afspiller den sin playliste i fuld skærm. Skærmen er online, når den har meldt sig inden for de seneste 3 minutter."
+              content="Tænd afspilleren, så viser den en kode. Vælg Ny skærm, og indtast koden. En skærm kan også afspilles i en browser via sit link. Skærmen er online, når den har meldt sig inden for de seneste 3 minutter."
             />
           </CardTitle>
           <CardAction>
@@ -287,7 +310,7 @@ export function ScreenSettings() {
                 </EmptyMedia>
                 <EmptyTitle>Ingen skærme endnu</EmptyTitle>
                 <EmptyDescription>
-                  Opret en skærm for hver skærm i butikkerne, og giv den en playliste.
+                  Tænd en afspiller, så den viser en kode. Vælg så Ny skærm, og indtast koden.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -310,6 +333,9 @@ export function ScreenSettings() {
                             {orientationLabels[screen.orientation]} · {fitLabels[screen.fit]} ·{" "}
                             {resolutionLabels[screen.resolution]} ·{" "}
                             {screen.playlist.length === 1 ? "1 medie" : `${screen.playlist.length} medier`}
+                            {screen.deviceCount
+                              ? ` · ${screen.deviceCount === 1 ? "1 enhed" : `${screen.deviceCount} enheder`}`
+                              : ""}
                           </span>
                           {screen.oldLinkExpiresAt ? (
                             <span className="truncate text-sm text-muted-foreground">
@@ -357,7 +383,7 @@ export function ScreenSettings() {
                                   <PlugIcon />
                                   Forbind enhed
                                 </DropdownMenuItem>
-                                <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen)}>
+                                <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen.id)}>
                                   <PencilIcon />
                                   Redigér
                                 </DropdownMenuItem>
@@ -371,6 +397,12 @@ export function ScreenSettings() {
                                   <RefreshCwIcon />
                                   Nyt link
                                 </DropdownMenuItem>
+                                {screen.deviceCount ? (
+                                  <DropdownMenuItem className="min-h-11" onClick={() => setDisconnecting(screen)}>
+                                    <UnplugIcon />
+                                    Fjern enheder
+                                  </DropdownMenuItem>
+                                ) : null}
                                 {screen.oldLinkExpiresAt ? (
                                   <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
                                     <LinkIcon />
@@ -401,9 +433,11 @@ export function ScreenSettings() {
 
       <MediaLibrary media={overview?.media} />
 
-      {editing !== null && overview ? (
+      {editing !== null && overview && (editing === "new" || editingScreen) ? (
         <ScreenDialog
-          screen={editing === "new" ? null : editing}
+          key={editing}
+          screen={editingScreen ?? null}
+          onCreated={setEditing}
           locations={overview.locations}
           onClose={() => setEditing(null)}
         />
@@ -502,6 +536,40 @@ export function ScreenSettings() {
       </AlertDialog>
 
       <AlertDialog
+        open={disconnecting !== null}
+        onOpenChange={(open) => !open && !busy && setDisconnecting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Fjern enheder?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {disconnecting?.deviceCount === 1
+                ? `Enheden holder op med at vise ${disconnecting.name} og viser sin kode igen, så du kan forbinde den til en anden skærm.`
+                : `De ${disconnecting?.deviceCount} enheder holder op med at vise ${disconnecting?.name} og viser deres kode igen, så du kan forbinde dem til en anden skærm.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Annullér</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={busy}
+              onClick={() =>
+                disconnecting &&
+                void run(
+                  () => disconnectDevices({ screenId: disconnecting.id }),
+                  "Enhederne er fjernet",
+                  "Enhederne kunne ikke fjernes. Prøv igen.",
+                )
+              }
+            >
+              {busy ? <Spinner data-icon="inline-start" /> : null}
+              Fjern
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
         open={endingOldLink !== null}
         onOpenChange={(open) => !open && !busy && setEndingOldLink(null)}
       >
@@ -546,7 +614,11 @@ function PairDialog({ screen, onClose }: { screen: Screen; onClose: () => void }
     event.preventDefault();
     setSaving(true);
     try {
-      await pair({ screenId: screen.id, code });
+      const result = await pair({ screenId: screen.id, code });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
       toast.success(`Enheden er forbundet til ${screen.name}`);
       onClose();
     } catch (error) {
@@ -598,17 +670,22 @@ function PairDialog({ screen, onClose }: { screen: Screen; onClose: () => void }
   );
 }
 
+// A new screen starts from the code on its box. Display settings appear once a box is attached,
+// so each change can be checked on the screen.
 function ScreenDialog({
   screen,
   locations,
+  onCreated,
   onClose,
 }: {
   screen: Screen | null;
   locations: Overview["locations"];
+  onCreated: (screenId: Id<"screens">) => void;
   onClose: () => void;
 }) {
   const create = useMutation(api.screens.createScreen);
   const update = useMutation(api.screens.updateScreen);
+  const [code, setCode] = useState("");
   const [name, setName] = useState(screen?.name ?? "");
   const [locationId, setLocationId] = useState<string>(
     screen?.locationId ?? (locations.length === 1 ? locations[0].id : ""),
@@ -616,6 +693,7 @@ function ScreenDialog({
   const [orientation, setOrientation] = useState<Orientation>(screen?.orientation ?? "landscape");
   const [fit, setFit] = useState<Fit>(screen?.fit ?? "contain");
   const [resolution, setResolution] = useState<Resolution>(screen?.resolution ?? "1080p");
+  const display = screen ? displayInfo(screen.displays) : null;
   const [saving, setSaving] = useState(false);
 
   async function save(event: React.FormEvent) {
@@ -626,11 +704,20 @@ function ScreenDialog({
     }
     setSaving(true);
     try {
-      const input = { name, locationId: locationId as Id<"locations">, orientation, fit, resolution };
-      if (screen) await update({ screenId: screen.id, ...input });
-      else await create(input);
-      toast.success(screen ? "Skærmen er gemt" : "Skærmen er oprettet");
-      onClose();
+      const input = { name, locationId: locationId as Id<"locations"> };
+      if (screen) {
+        await update({ screenId: screen.id, ...input, orientation, fit, resolution });
+        toast.success("Skærmen er gemt");
+        onClose();
+        return;
+      }
+      const result = await create({ ...input, code });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Skærmen er forbundet. Vælg, hvordan den viser indholdet.");
+      onCreated(result.screenId);
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Skærmen kunne ikke gemmes. Prøv igen."));
     } finally {
@@ -644,8 +731,34 @@ function ScreenDialog({
         <form onSubmit={save} className="flex flex-col gap-6">
           <DialogHeader>
             <DialogTitle>{screen ? "Redigér skærm" : "Ny skærm"}</DialogTitle>
+            <DialogDescription>
+              {!screen
+                ? "Tænd afspilleren. Den viser en kode på skærmen."
+                : screen.deviceCount
+                  ? "Ændringerne vises på skærmen, når du gemmer."
+                  : "Forbind en enhed for at vælge retning, billedformat og opløsning."}
+            </DialogDescription>
           </DialogHeader>
           <FieldGroup>
+            {!screen ? (
+              <Field data-disabled={saving}>
+                <FieldLabel htmlFor="screen-code">Kode</FieldLabel>
+                <Input
+                  id="screen-code"
+                  className="h-11"
+                  value={code}
+                  maxLength={12}
+                  required
+                  autoFocus
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  disabled={saving}
+                  placeholder="ABC234"
+                  onChange={(event) => setCode(event.target.value.toUpperCase())}
+                />
+              </Field>
+            ) : null}
             <Field data-disabled={saving}>
               <FieldLabel htmlFor="screen-name">Navn</FieldLabel>
               <Input
@@ -669,72 +782,87 @@ function ScreenDialog({
                 onValueChange={setLocationId}
               />
             </Field>
-            <Field data-disabled={saving}>
-              <div className="flex items-center gap-1">
-                <FieldLabel>Retning</FieldLabel>
-                <HelpTooltip
-                  label="retning"
-                  content="Vælg Stående, hvis skærmen hænger på højkant: indholdet drejes 90° med uret. Vendt drejer det den modsatte vej, så du kan vælge efter, hvordan skærmen er hængt op."
-                />
-              </div>
-              <ToggleGroup
-                variant="outline"
-                className="grid w-full grid-cols-2"
-                value={[orientation]}
-                disabled={saving}
-                onValueChange={(value) => value[0] && setOrientation(value[0] as Orientation)}
-              >
-                {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
-                  <ToggleGroupItem key={value} value={value} className="min-h-11">
-                    {orientationLabels[value]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </Field>
-            <Field data-disabled={saving}>
-              <div className="flex items-center gap-1">
-                <FieldLabel>Billedformat</FieldLabel>
-                <HelpTooltip
-                  label="billedformat"
-                  content="Bruges, når et billede eller en video har en anden form end skærmen. Vis hele giver sorte kanter. Fyld skærmen skærer kanterne af. Stræk forvrænger mediet."
-                />
-              </div>
-              <ToggleGroup
-                variant="outline"
-                className="grid w-full grid-cols-3"
-                value={[fit]}
-                disabled={saving}
-                onValueChange={(value) => value[0] && setFit(value[0] as Fit)}
-              >
-                {(Object.keys(fitLabels) as Fit[]).map((value) => (
-                  <ToggleGroupItem key={value} value={value} className="min-h-11">
-                    {fitLabels[value]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </Field>
-            <Field data-disabled={saving}>
-              <div className="flex items-center gap-1">
-                <FieldLabel>Opløsning</FieldLabel>
-                <HelpTooltip
-                  label="opløsning"
-                  content="Gælder de færdige afspillere, som skifter skærmen til opløsningen. Kan skærmen ikke vise den, beholder den sin nuværende. 4K kræver en 4K-skærm og gør afspilleren langsommere, og medierne er højst 1080p."
-                />
-              </div>
-              <ToggleGroup
-                variant="outline"
-                className="grid w-full grid-cols-3"
-                value={[resolution]}
-                disabled={saving}
-                onValueChange={(value) => value[0] && setResolution(value[0] as Resolution)}
-              >
-                {(Object.keys(resolutionLabels) as Resolution[]).map((value) => (
-                  <ToggleGroupItem key={value} value={value} className="min-h-11">
-                    {resolutionLabels[value]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </Field>
+            {screen?.deviceCount ? (
+              <>
+                <Field data-disabled={saving}>
+                  <div className="flex items-center gap-1">
+                    <FieldLabel>Retning</FieldLabel>
+                    <HelpTooltip
+                      label="retning"
+                      content="Vælg Stående, hvis skærmen hænger på højkant: indholdet drejes 90° med uret. Vendt drejer det den modsatte vej, så du kan vælge efter, hvordan skærmen er hængt op."
+                    />
+                  </div>
+                  <ToggleGroup
+                    variant="outline"
+                    className="grid w-full grid-cols-2"
+                    value={[orientation]}
+                    disabled={saving}
+                    onValueChange={(value) => value[0] && setOrientation(value[0] as Orientation)}
+                  >
+                    {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
+                      <ToggleGroupItem key={value} value={value} className="min-h-11">
+                        {orientationLabels[value]}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                </Field>
+                <Field data-disabled={saving}>
+                  <div className="flex items-center gap-1">
+                    <FieldLabel>Billedformat</FieldLabel>
+                    <HelpTooltip
+                      label="billedformat"
+                      content="Bruges, når et billede eller en video har en anden form end skærmen. Vis hele giver sorte kanter. Fyld skærmen skærer kanterne af. Stræk forvrænger mediet."
+                    />
+                  </div>
+                  <ToggleGroup
+                    variant="outline"
+                    className="grid w-full grid-cols-3"
+                    value={[fit]}
+                    disabled={saving}
+                    onValueChange={(value) => value[0] && setFit(value[0] as Fit)}
+                  >
+                    {(Object.keys(fitLabels) as Fit[]).map((value) => (
+                      <ToggleGroupItem key={value} value={value} className="min-h-11">
+                        {fitLabels[value]}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                </Field>
+                <Field data-disabled={saving}>
+                  <div className="flex items-center gap-1">
+                    <FieldLabel>Opløsning</FieldLabel>
+                    <HelpTooltip
+                      label="opløsning"
+                      content="Gælder de færdige afspillere, som skifter skærmen til opløsningen. Kan skærmen ikke vise den, beholder den sin nuværende. 4K kræver en 4K-skærm og gør afspilleren langsommere, og medierne er højst 1080p."
+                    />
+                  </div>
+                  <ToggleGroup
+                    variant="outline"
+                    className="grid w-full grid-cols-3"
+                    value={[resolution]}
+                    disabled={saving}
+                    onValueChange={(value) => value[0] && setResolution(value[0] as Resolution)}
+                  >
+                    {(Object.keys(resolutionLabels) as Resolution[]).map((value) => (
+                      <ToggleGroupItem
+                        key={value}
+                        value={value}
+                        className="min-h-11"
+                        disabled={display?.supported.length ? !display.supported.includes(value) : false}
+                      >
+                        {resolutionLabels[value]}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                  {display?.supported.length ? (
+                    <FieldDescription>
+                      {display.name} kan vise op til {resolutionLabels[display.supported[display.supported.length - 1]]}.
+                      {display.recommended ? ` Anbefalet: ${resolutionLabels[display.recommended]}.` : ""}
+                    </FieldDescription>
+                  ) : null}
+                </Field>
+              </>
+            ) : null}
           </FieldGroup>
           <DialogFooter>
             <Button type="button" variant="outline" size="lg" disabled={saving} onClick={onClose}>
@@ -742,7 +870,7 @@ function ScreenDialog({
             </Button>
             <Button type="submit" size="lg" disabled={saving}>
               {saving ? <Spinner data-icon="inline-start" /> : null}
-              Gem
+              {screen ? "Gem" : "Forbind"}
             </Button>
           </DialogFooter>
         </form>

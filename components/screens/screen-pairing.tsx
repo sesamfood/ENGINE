@@ -39,15 +39,17 @@ export function ScreenPairing() {
     window.location.replace(`/screen/${token}`);
   }, [token]);
 
+  return <PairingCode code={status?.code ?? null} />;
+}
+
+export function PairingCode({ code }: { code: string | null }) {
   return (
     <div className="grid size-full place-items-center p-8 text-center">
       <div className="flex flex-col items-center gap-6">
         <p className="text-2xl text-white/70">Forbind skærmen</p>
-        <p className="font-mono text-8xl font-semibold tracking-widest">
-          {status?.code ?? "······"}
-        </p>
+        <p className="font-mono text-8xl font-semibold tracking-widest">{code ?? "······"}</p>
         <p className="max-w-xl text-xl text-white/70">
-          Gå til Administration › Skærme, vælg Forbind enhed i skærmens menu, og indtast koden.
+          Gå til Administration › Skærme, vælg Ny skærm, og indtast koden.
         </p>
       </div>
     </div>
