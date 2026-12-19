@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import { ArrowUpIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SCREEN_TOKEN_KEY, ScreenPairing } from "@/components/screens/screen-pairing";
 import { api } from "@/convex/_generated/api";
@@ -187,7 +188,8 @@ export function ScreenPlayer({
   useEffect(() => {
     if (preview || live === undefined) return;
     if (live) {
-      localStorage.setItem(storageKey, JSON.stringify(live));
+      // A guide is only for the moment it was asked for.
+      localStorage.setItem(storageKey, JSON.stringify({ ...live, guide: null }));
       if (!device) localStorage.setItem(SCREEN_TOKEN_KEY, token);
     } else {
       localStorage.removeItem(storageKey);
@@ -221,12 +223,13 @@ export function ScreenPlayer({
   );
   // Turned in the browser. An output already turned to portrait only needs the flip.
   // A preview frame has the screen's shape and shows the content upright.
+  const guide = preview ? null : player?.guide;
   const turn = preview ? "inset-0" : {
     landscape: "inset-0",
     "landscape-flipped": "inset-0 rotate-180",
     portrait: landscapeViewport ? "screen-turned" : "inset-0",
     "portrait-flipped": landscapeViewport ? "screen-turned-back" : "inset-0 rotate-180",
-  }[player?.orientation ?? "landscape"];
+  }[guide ?? player?.orientation ?? "landscape"];
 
   return (
     <main className={cn("fixed cursor-none overflow-hidden bg-black text-white select-none", turn)}>
@@ -240,6 +243,15 @@ export function ScreenPlayer({
           // The old link is still watched, so playback resumes if it comes back.
           <ScreenPairing />
         )
+      ) : guide ? (
+        // Shown in the orientation being picked: it is right when the arrow points up.
+        <div className="flex size-full flex-col items-center justify-center gap-6 p-8 text-center">
+          <ArrowUpIcon aria-hidden="true" className="size-64" strokeWidth={2.5} />
+          <p className="text-8xl font-bold">Op</p>
+          <p className="max-w-xl text-2xl text-white/70">
+            {player?.name}: Peger pilen opad, og står teksten lige, er retningen rigtig.
+          </p>
+        </div>
       ) : current ? (
         <Slide
           key={`${index % playlist.length}:${current.key}`}

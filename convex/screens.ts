@@ -45,6 +45,8 @@ const PAIRING_CODE_LENGTH = 6;
 // A device key is 32 random bytes in hex, made by the box on first start.
 const DEVICE_KEY_PATTERN = /^[0-9a-f]{64}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// A guide left behind by a closed browser tab disappears by itself.
+const ORIENTATION_GUIDE_MS = 2 * 60 * 1000;
 // A free box not started for this long is forgotten; it gets a new code when it returns.
 const DEVICE_IDLE_MS = 180 * DAY_MS;
 
@@ -312,6 +314,7 @@ export const updateScreen = mutation({
       name: normalizeName(args.name),
       locationId: args.locationId,
       orientation: args.orientation,
+      orientationGuide: undefined,
       resolution: args.resolution ?? screen.resolution,
       updatedAt: Date.now(),
     });
@@ -413,6 +416,38 @@ export const endOldLink = mutation({
 });
 
 // Clearing the token at expiry also updates players still open on the old link.
+// Shows an arrow on the screen in the given orientation, so it can be checked before saving.
+// null clears it.
+export const showOrientationGuide = mutation({
+  args: { screenId: v.id("screens"), orientation: v.union(orientationValidator, v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireScreenManager(ctx);
+    const screen = await getOwnScreen(ctx, auth, args.screenId);
+    if (!args.orientation) {
+      if (screen.orientationGuide) await ctx.db.patch("screens", screen._id, { orientationGuide: undefined });
+      return null;
+    }
+    const expiresAt = Date.now() + ORIENTATION_GUIDE_MS;
+    await ctx.db.patch("screens", screen._id, { orientationGuide: { orientation: args.orientation, expiresAt } });
+    await ctx.scheduler.runAt(expiresAt, internal.screens.expireOrientationGuide, { screenId: screen._id });
+    return null;
+  },
+});
+
+export const expireOrientationGuide = internalMutation({
+  args: { screenId: v.id("screens") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const screen = await ctx.db.get("screens", args.screenId);
+    // A later choice has its own timer.
+    if (screen?.orientationGuide && screen.orientationGuide.expiresAt <= Date.now()) {
+      await ctx.db.patch("screens", screen._id, { orientationGuide: undefined });
+    }
+    return null;
+  },
+});
+
 export const expireOldLink = internalMutation({
   args: { screenId: v.id("screens"), token: v.string() },
   returns: v.null(),
@@ -574,6 +609,8 @@ export const getPlayer = query({
     v.object({
       name: v.string(),
       orientation: orientationValidator,
+      // Set while an administrator picks an orientation: the screen shows an arrow instead.
+      guide: v.union(orientationValidator, v.null()),
       resolution: resolutionValidator,
       items: v.array(
         v.object({
@@ -613,6 +650,7 @@ export const getPlayer = query({
     return {
       name: screen.name,
       orientation: screen.orientation,
+      guide: screen.orientationGuide?.orientation ?? null,
       resolution: screen.resolution ?? DEFAULT_RESOLUTION,
       items: items.filter((item) => item !== null),
     };

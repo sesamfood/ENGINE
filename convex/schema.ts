@@ -366,6 +366,18 @@ export default defineSchema({
       v.literal("landscape-flipped"),
       v.literal("portrait-flipped"),
     ),
+    // Shown on the screen while an administrator picks an orientation; cleared when it expires.
+    orientationGuide: v.optional(
+      v.object({
+        orientation: v.union(
+          v.literal("landscape"),
+          v.literal("portrait"),
+          v.literal("landscape-flipped"),
+          v.literal("portrait-flipped"),
+        ),
+        expiresAt: v.number(),
+      }),
+    ),
     // The output the prebuilt player switches to. Default 1080p.
     resolution: v.optional(v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"))),
     token: v.string(),

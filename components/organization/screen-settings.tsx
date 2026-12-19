@@ -688,6 +688,7 @@ function ScreenDialog({
 }) {
   const create = useMutation(api.screens.createScreen);
   const update = useMutation(api.screens.updateScreen);
+  const showGuide = useMutation(api.screens.showOrientationGuide);
   const [code, setCode] = useState("");
   const [name, setName] = useState(screen?.name ?? "");
   const [locationId, setLocationId] = useState<string>(
@@ -697,6 +698,22 @@ function ScreenDialog({
   const [resolution, setResolution] = useState<Resolution>(screen?.resolution ?? "1080p");
   const display = screen ? displayInfo(screen.displays) : null;
   const [saving, setSaving] = useState(false);
+  // The screen shows an arrow for each picked orientation until the dialog closes.
+  const guided = useRef(false);
+  const screenId = screen?.id;
+  useEffect(
+    () => () => {
+      if (guided.current && screenId) void showGuide({ screenId, orientation: null }).catch(() => undefined);
+    },
+    [screenId, showGuide],
+  );
+
+  function pickOrientation(value: Orientation) {
+    setOrientation(value);
+    if (!screenId) return;
+    guided.current = true;
+    void showGuide({ screenId, orientation: value }).catch(() => undefined);
+  }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -803,7 +820,7 @@ function ScreenDialog({
                     className="grid w-full grid-cols-2"
                     value={[orientation]}
                     disabled={saving}
-                    onValueChange={(value) => value[0] && setOrientation(value[0] as Orientation)}
+                    onValueChange={(value) => value[0] && pickOrientation(value[0] as Orientation)}
                   >
                     {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
                       <ToggleGroupItem key={value} value={value} className="min-h-11">
@@ -811,6 +828,7 @@ function ScreenDialog({
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
+                  <FieldDescription>Skærmen viser en pil, når du vælger. Vælg den retning, hvor pilen peger opad.</FieldDescription>
                 </Field>
                 <Field data-disabled={saving}>
                   <div className="flex items-center gap-1">
