@@ -16,7 +16,6 @@ export const featureIds = [
   "staffFood",
   "count",
   "employees",
-  "screens",
 ] as const;
 
 export const featureIdValidator = v.union(

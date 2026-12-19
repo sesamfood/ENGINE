@@ -61,7 +61,10 @@ worker.addEventListener("fetch", (event) => {
     if (
       url.pathname.startsWith("/_next/static/") &&
       referrer &&
-      referrer.pathname.startsWith("/screen/")
+      // Fonts are requested by the stylesheet, so their referrer is a static file too.
+      (referrer.pathname === "/screen" ||
+        referrer.pathname.startsWith("/screen/") ||
+        referrer.pathname.startsWith("/_next/static/"))
     ) {
       event.respondWith(
         fromScreenCache(event.request).then((response) => response ?? Response.error()),

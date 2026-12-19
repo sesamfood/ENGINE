@@ -252,9 +252,8 @@ const categories: AdministrationCategory[] = [
       },
       {
         title: "Skærme",
-        description: "Vis billeder og videoer på skærmene i butikkerne.",
+        description: "Vis billeder og videoer på skærmene på lokationerne.",
         href: "/administration/screens",
-        feature: "screens",
         icon: MonitorPlayIcon,
         permissions: ["screens.manage"],
       },

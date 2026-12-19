@@ -45,7 +45,8 @@ export function UpdateAvailableNotice() {
 
         stopped = true;
         // Screens have nobody to tap the toast.
-        if (window.location.pathname.startsWith("/screen/")) window.location.reload();
+        const path = window.location.pathname;
+        if (path === "/screen" || path.startsWith("/screen/")) window.location.reload();
         else showUpdateToast();
       } catch {
         // Ignorer netværksfejl, og prøv igen ved næste tjek.

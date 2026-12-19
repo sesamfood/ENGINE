@@ -105,8 +105,12 @@ function Slide({
 
   useEffect(() => {
     if (!failed) return;
-    // Skip a broken file without spinning through the playlist.
-    const timer = window.setTimeout(onDone, 5000);
+    // Skip a broken file without spinning through the playlist. A playlist of one keeps the
+    // same slide, so it tries the file again.
+    const timer = window.setTimeout(() => {
+      setFailed(false);
+      onDone();
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [failed, onDone]);
 

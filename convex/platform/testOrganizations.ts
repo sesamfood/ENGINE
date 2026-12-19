@@ -45,6 +45,10 @@ const skippedTables = new Set<string>([
   "apiKeyUsage",
   "apiRequestIdempotency",
   "dashboardShares",
+  // Screen links and device keys are looked up unique across organizations.
+  "screens",
+  "screenDevices",
+  "screenHeartbeats",
   // Access is read from the source organization.
   "memberLocationAccess",
   "addressSearchCache",

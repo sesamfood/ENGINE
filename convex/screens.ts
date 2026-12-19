@@ -15,11 +15,7 @@ import {
 } from "./lib/auth";
 import { randomSecret } from "./lib/dashboardShareCrypto";
 import { rateLimiter } from "./lib/rateLimits";
-import {
-  combineDisabledFeatures,
-  getEntitlements,
-  getOrganizationDisabledFeatures,
-} from "./lib/features";
+import { getEntitlements } from "./lib/features";
 import {
   claimStorageForOrganization,
   preserveStorageOwnership,
@@ -163,7 +159,7 @@ export const overview = query({
   }),
   handler: async (ctx) => {
     const { organizationId } = await requireScreenManager(ctx);
-    const [screens, media, locations, devices] = await Promise.all([
+    const [screens, media, locations, devices, beats] = await Promise.all([
       listScreens(ctx, organizationId),
       listMedia(ctx, organizationId),
       ctx.db
@@ -176,7 +172,12 @@ export const overview = query({
         .query("screenDevices")
         .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
         .take(1000),
+      ctx.db
+        .query("screenHeartbeats")
+        .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+        .take(MAX_SCREENS),
     ]);
+    const lastSeen = new Map(beats.map((beat) => [beat.screenId, beat.lastSeenAt]));
     const locationNames = new Map(locations.map((location) => [location._id, location.name]));
     return {
       screens: screens
@@ -188,7 +189,7 @@ export const overview = query({
           orientation: screen.orientation,
           resolution: screen.resolution ?? DEFAULT_RESOLUTION,
           token: screen.token,
-          lastSeenAt: screen.lastSeenAt ?? null,
+          lastSeenAt: lastSeen.get(screen._id) ?? null,
           oldLinkExpiresAt: activePreviousToken(screen, Date.now())
             ? (screen.previousTokenExpiresAt ?? null)
             : null,
@@ -329,6 +330,11 @@ export const deleteScreen = mutation({
     const auth = await requireScreenManager(ctx);
     const screen = await getOwnScreen(ctx, auth, args.screenId);
     await freeDevices(ctx, screen._id);
+    const beat = await ctx.db
+      .query("screenHeartbeats")
+      .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+      .unique();
+    if (beat) await ctx.db.delete("screenHeartbeats", beat._id);
     await ctx.db.delete("screens", screen._id);
     return null;
   },
@@ -415,7 +421,6 @@ export const endOldLink = mutation({
   },
 });
 
-// Clearing the token at expiry also updates players still open on the old link.
 // Shows an arrow on the screen in the given orientation, so it can be checked before saving.
 // null clears it.
 export const showOrientationGuide = mutation({
@@ -448,6 +453,7 @@ export const expireOrientationGuide = internalMutation({
   },
 });
 
+// Clearing the token at expiry also updates players still open on the old link.
 export const expireOldLink = internalMutation({
   args: { screenId: v.id("screens"), token: v.string() },
   returns: v.null(),
@@ -507,6 +513,8 @@ export const addMedia = mutation({
     const auth = await requireScreenManager(ctx);
     const file = await ctx.db.system.get("_storage", args.storageId);
     if (!file) throw new ConvexError("Uploaden blev ikke fundet");
+    // Claimed first, so another organization's file is rejected before it is inspected.
+    await claimStorageForOrganization(ctx, auth.organizationId, args.storageId);
     const type = file.contentType ?? "";
     const kind = SCREEN_IMAGE_TYPES.includes(type)
       ? "image"
@@ -530,7 +538,6 @@ export const addMedia = mutation({
     if ((await listMedia(ctx, auth.organizationId)).length >= MAX_MEDIA) {
       throw new ConvexError(`Organisationen kan højst have ${MAX_MEDIA} medier`);
     }
-    await claimStorageForOrganization(ctx, auth.organizationId, args.storageId);
     return await ctx.db.insert("screenMedia", {
       organizationId: auth.organizationId,
       storageId: args.storageId,
@@ -589,17 +596,8 @@ async function getActiveScreen(ctx: QueryCtx | MutationCtx, token: string) {
   if (!screen || (screen.token !== token && !activePreviousToken(screen, Date.now()))) {
     return null;
   }
-  const [entitlements, disabled] = await Promise.all([
-    getEntitlements(ctx, screen.organizationId),
-    getOrganizationDisabledFeatures(ctx, screen.organizationId),
-  ]);
-  if (
-    entitlements?.status === "suspended" ||
-    combineDisabledFeatures(disabled, entitlements).includes("screens")
-  ) {
-    return null;
-  }
-  return screen;
+  const entitlements = await getEntitlements(ctx, screen.organizationId);
+  return entitlements?.status === "suspended" ? null : screen;
 }
 
 // Public: the secret link is the screen's only credential.
@@ -662,7 +660,20 @@ export const heartbeat = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const screen = await getActiveScreen(ctx, args.token);
-    if (screen) await ctx.db.patch("screens", screen._id, { lastSeenAt: Date.now() });
+    if (!screen) return null;
+    const beat = await ctx.db
+      .query("screenHeartbeats")
+      .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+      .unique();
+    if (beat) {
+      await ctx.db.patch("screenHeartbeats", beat._id, { lastSeenAt: Date.now() });
+    } else {
+      await ctx.db.insert("screenHeartbeats", {
+        organizationId: screen.organizationId,
+        screenId: screen._id,
+        lastSeenAt: Date.now(),
+      });
+    }
     return null;
   },
 });

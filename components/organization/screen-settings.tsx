@@ -23,7 +23,7 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { usePermission } from "@/components/app-shell";
+import { useAccess, usePermission } from "@/components/app-shell";
 import { LocationField } from "@/components/location-field";
 import {
   AlertDialog,
@@ -35,6 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -230,9 +231,35 @@ async function prepareUpload(file: File): Promise<Blob> {
   throw new Error("Brug et billede i JPEG, PNG eller WebP, eller en MP4-video");
 }
 
-export function ScreenSettings() {
+// Screens and media are shared across locations, so the server only lets managers with
+// access to every location in.
+export function useScreenAccess() {
   const canManage = usePermission("screens.manage");
-  const overview = useQuery(api.screens.overview, canManage ? {} : "skip");
+  const access = useAccess();
+  const kiosk = Boolean(access?.kiosk?.kioskModeEnabled);
+  return {
+    hidden: !canManage || kiosk,
+    allLocations: Boolean(access?.locationScope.all),
+    allowed: canManage && !kiosk && Boolean(access?.locationScope.all),
+    loading: access === undefined,
+  };
+}
+
+export function AllLocationsNotice() {
+  return (
+    <Alert className="max-w-xl">
+      <AlertTitle>Kræver adgang til alle lokationer</AlertTitle>
+      <AlertDescription>
+        Skærme og medier deles af hele organisationen. Du skal have adgang til alle lokationer for at se og
+        ændre dem.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function ScreenSettings() {
+  const screenAccess = useScreenAccess();
+  const overview = useQuery(api.screens.overview, screenAccess.allowed ? {} : "skip");
   const now = useNow(30_000);
   const [editing, setEditing] = useState<Id<"screens"> | "new" | null>(null);
   // Just created from its code: only the display settings are left to choose.
@@ -249,7 +276,8 @@ export function ScreenSettings() {
   const endOldLink = useMutation(api.screens.endOldLink);
   const disconnectDevices = useMutation(api.screens.disconnectDevices);
 
-  if (!canManage) return null;
+  if (screenAccess.hidden) return null;
+  if (!screenAccess.loading && !screenAccess.allLocations) return <AllLocationsNotice />;
   const editingScreen = overview?.screens.find((screen) => screen.id === editing);
 
   async function run(action: () => Promise<unknown>, success: string, fallback: string) {
@@ -378,7 +406,10 @@ export function ScreenSettings() {
                                   <PlugIcon />
                                   Forbind enhed
                                 </DropdownMenuItem>
-                                <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen.id)}>
+                                <DropdownMenuItem className="min-h-11" onClick={() => {
+                                    setCreated(false);
+                                    setEditing(screen.id);
+                                  }}>
                                   <PencilIcon />
                                   Redigér
                                 </DropdownMenuItem>
@@ -923,7 +954,10 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
       try {
         const blob = await prepareUpload(file);
         const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file: blob });
-        await addMedia({ storageId, name: file.name.replace(/\.[^.]+$/, "") || file.name });
+        await addMedia({
+          storageId,
+          name: (file.name.replace(/\.[^.]+$/, "") || file.name).trim().slice(0, 100),
+        });
         added += 1;
       } catch (error) {
         toast.error(`${file.name}: ${getUserErrorMessage(error, "Filen kunne ikke uploades")}`);

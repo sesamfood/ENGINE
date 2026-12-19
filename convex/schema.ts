@@ -393,12 +393,21 @@ export default defineSchema({
         fit: v.optional(v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"))),
       }),
     ),
-    lastSeenAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_token", ["token"])
-    .index("by_previousToken", ["previousToken"]),
+    .index("by_previousToken", ["previousToken"])
+    .index("by_organizationId_and_locationId", ["organizationId", "locationId"]),
+
+  // Kept apart from screens, so a heartbeat does not rerun every query that reads the screen.
+  screenHeartbeats: defineTable({
+    organizationId: v.string(),
+    screenId: v.id("screens"),
+    lastSeenAt: v.number(),
+  })
+    .index("by_screenId", ["screenId"])
+    .index("by_organizationId", ["organizationId"]),
 
   // A box without a link shows a code; an administrator enters it to attach the box to a screen.
   screenPairings: defineTable({

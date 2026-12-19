@@ -8,9 +8,14 @@ import { ArrowLeftIcon, ExternalLinkIcon, PlusIcon, Trash2Icon } from "lucide-re
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { usePermission } from "@/components/app-shell";
 import { SortableListRow, sortableListInstructions } from "@/components/organization/sortable-list-row";
-import { MediaThumbnail, orientationLabels, screenLink } from "@/components/organization/screen-settings";
+import {
+  AllLocationsNotice,
+  MediaThumbnail,
+  orientationLabels,
+  screenLink,
+  useScreenAccess,
+} from "@/components/organization/screen-settings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,8 +42,8 @@ const fitOptions: { value: Fit; label: string }[] = [
 ];
 
 export function ScreenPlaylist({ screenId }: { screenId: string }) {
-  const canManage = usePermission("screens.manage");
-  const overview = useQuery(api.screens.overview, canManage ? {} : "skip");
+  const screenAccess = useScreenAccess();
+  const overview = useQuery(api.screens.overview, screenAccess.allowed ? {} : "skip");
   const savePlaylist = useMutation(api.screens.savePlaylist);
   const [draft, setDraft] = useState<DraftItem[] | null>(null);
   const [picking, setPicking] = useState(false);
@@ -48,7 +53,8 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  if (!canManage) return null;
+  if (screenAccess.hidden) return null;
+  if (!screenAccess.loading && !screenAccess.allLocations) return <AllLocationsNotice />;
   if (overview === undefined) return <Skeleton className="h-96 w-full" />;
 
   const screen = overview.screens.find((item) => item.id === screenId);

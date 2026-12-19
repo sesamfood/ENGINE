@@ -398,6 +398,12 @@ export async function deleteLocationWithAuth(
               .eq("locationId", location._id),
         )
         .first(),
+      ctx.db
+        .query("screens")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q.eq("organizationId", organizationId).eq("locationId", location._id),
+        )
+        .first(),
     ]),
     ctx.db
       .query("foodSafetyEntries")
