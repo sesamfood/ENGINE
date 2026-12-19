@@ -1,3 +1,4 @@
+import { revokeOAuthGrants } from "../mcpOAuth";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { deleteMemberLocationAccess } from "../access";
@@ -308,6 +309,7 @@ export const moveMember = mutation({
       }
     }
     await deleteMemberLocationAccess(ctx, source.id, member.userId);
+    await revokeOAuthGrants(ctx, member.userId);
     await adapter.update({
       model: "member",
       where: [{ field: "id", value: member.id }],

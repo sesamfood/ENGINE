@@ -59,4 +59,11 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 10 * MINUTE,
     rate: 20,
   },
+  // Matches the default API key limit. Shards let parallel requests not conflict.
+  mcpOAuthUser: {
+    kind: "fixed window",
+    period: MINUTE,
+    rate: 120,
+    shards: 10,
+  },
 });

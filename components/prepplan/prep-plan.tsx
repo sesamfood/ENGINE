@@ -25,6 +25,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClipboardListIcon,
   ClockIcon,
   EllipsisVerticalIcon,
   ListChecksIcon,
@@ -244,6 +245,34 @@ function writeLastVisit(view: View, visit: LastVisit) {
   }
 }
 
+export function PrepPlanNav({ view }: { view: View | "reports" }) {
+  return (
+    <SectionNav
+      label="Prepplan-sektioner"
+      items={[
+        {
+          href: "/prepplan",
+          label: "Prepplan",
+          icon: ChefHatIcon,
+          active: view === "prep",
+        },
+        {
+          href: "/prepplan/delivery",
+          label: "Levering",
+          icon: TruckIcon,
+          active: view === "delivery",
+        },
+        {
+          href: "/prepplan/reports",
+          label: "Rapporter",
+          icon: ClipboardListIcon,
+          active: view === "reports",
+        },
+      ]}
+    />
+  );
+}
+
 // The Prepplan page shows what to make on a prep day; the Levering page what to pack on a delivery day.
 export function PrepPlan({ view }: { view: View }) {
   const router = useRouter();
@@ -338,23 +367,7 @@ export function PrepPlan({ view }: { view: View }) {
     <AppBottomBar>
       <div className="mx-auto flex w-full max-w-(--container-page) flex-col gap-3">
         {children}
-        <SectionNav
-          label="Prepplan-sektioner"
-          items={[
-            {
-              href: "/prepplan",
-              label: "Prepplan",
-              icon: ChefHatIcon,
-              active: !delivery,
-            },
-            {
-              href: "/prepplan/delivery",
-              label: "Levering",
-              icon: TruckIcon,
-              active: delivery,
-            },
-          ]}
-        />
+        <PrepPlanNav view={view} />
       </div>
     </AppBottomBar>
   );

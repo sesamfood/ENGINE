@@ -13,6 +13,8 @@ export type EconomicCredentials = {
 };
 
 const identifier = z.number().int().positive().max(2_147_483_647);
+// Unnumbered entries carry voucher number 0.
+const voucherNumber = z.number().int().nonnegative().max(2_147_483_647);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/).transform((value) => value.slice(0, 10));
 const amount = z.number().finite();
 const page = <T extends z.ZodType>(item: T) => z.object({
@@ -46,7 +48,30 @@ const journalEntrySchema = z.object({
   exchangeRate: z.number().positive().optional(),
   account: z.object({ accountNumber: identifier }).optional(),
   supplier: z.object({ supplierNumber: identifier }).optional(),
-  voucher: z.object({ voucherNumber: identifier }).optional(),
+  voucher: z.object({ voucherNumber }).optional(),
+});
+const currencyCode = z.string().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase());
+const bookedEntrySchema = z.object({
+  entryNumber: identifier,
+  entryType: z.string().max(100),
+  date: isoDate,
+  dueDate: isoDate.optional(),
+  text: z.string().max(1_000).optional(),
+  amount,
+  amountInBaseCurrency: amount,
+  currency: currencyCode.optional(),
+  account: z.object({ accountNumber: identifier }).optional(),
+  vatAccount: z.object({ vatCode: z.string().max(20).transform((value) => value.trim()) }).optional(),
+  voucherNumber: voucherNumber.optional(),
+  supplier: z.object({ supplierNumber: identifier }).optional(),
+  customer: z.object({ customerNumber: identifier }).optional(),
+});
+const draftEntrySchema = journalEntrySchema.extend({
+  entryType: z.string().max(100),
+  amountDefaultCurrency: amount.optional(),
+  currency: z.object({ code: currencyCode }).optional(),
+  contraAccount: z.object({ accountNumber: identifier }).optional(),
+  customer: z.object({ customerNumber: identifier }).optional(),
 });
 const accountSchema = z.object({ accountNumber: identifier, name: z.string().max(1_000).default(""), balance: amount.optional() });
 
@@ -109,6 +134,62 @@ export function listEconomicJournals(credentials: EconomicCredentials) {
   return list(credentials, "/journals", journalSchema);
 }
 
+const minor = (value: number) => Math.round(value * 100);
+// Convex arrays hold at most 8,192 items.
+const MAX_ENTRIES = 8_000;
+function requireEntryLimit(count: number, hint: string) {
+  if (count > MAX_ENTRIES) throw new ConvexError(`Der er over ${MAX_ENTRIES} posteringer. ${hint}`);
+}
+
+// Draft entries in a journal (kassekladde). Amounts in minor units.
+export async function listEconomicJournalEntries(credentials: EconomicCredentials, journalNumber: number) {
+  const entries = await list(credentials, `/journals/${journalNumber}/entries`, draftEntrySchema);
+  requireEntryLimit(entries.length, "Kassekladden er for stor til at hente på én gang.");
+  const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
+  return entries.map((entry) => ({
+    journalEntryNumber: entry.journalEntryNumber ?? null,
+    entryType: entry.entryType,
+    date: entry.date,
+    dueDate: entry.dueDate ?? null,
+    text: entry.text ?? "",
+    voucherNumber: entry.voucher?.voucherNumber || null,
+    accountNumber: entry.account?.accountNumber ?? null,
+    contraAccountNumber: entry.contraAccount?.accountNumber ?? null,
+    supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
+    customerNumber: entry.customer?.customerNumber ?? null,
+    currency: entry.currency?.code ?? null,
+    amount: minor(entry.amount),
+    // exchangeRate is per 100 units.
+    amountInBaseCurrency: entry.amountDefaultCurrency === undefined ? Math.round(entry.amount * (entry.exchangeRate ?? 100)) : minor(entry.amountDefaultCurrency),
+  })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Booked entries in accounting years overlapping fromDate..toDate (inclusive). Amounts in minor units.
+export async function listEconomicBookedEntries(credentials: EconomicCredentials, fromDate: string, toDate: string) {
+  const years = (await list(credentials, "/accounting-years", yearSchema)).filter((year) => year.fromDate <= toDate && year.toDate >= fromDate);
+  const entries = (await Promise.all(years.map((year) => list(
+    credentials, `/accounting-years/${encodeURIComponent(year.year)}/entries`, bookedEntrySchema,
+    `date$gte:${fromDate}$and:date$lte:${toDate}`,
+  )))).flat();
+  requireEntryLimit(entries.length, "Vælg en kortere periode.");
+  const names = await supplierNames(credentials, entries.flatMap((entry) => entry.supplier ? [entry.supplier.supplierNumber] : []));
+  return entries.map((entry) => ({
+    entryNumber: entry.entryNumber,
+    entryType: entry.entryType,
+    date: entry.date,
+    dueDate: entry.dueDate ?? null,
+    text: entry.text ?? "",
+    voucherNumber: entry.voucherNumber || null,
+    accountNumber: entry.account?.accountNumber ?? null,
+    vatCode: entry.vatAccount?.vatCode || null,
+    supplierName: entry.supplier ? names.get(entry.supplier.supplierNumber) ?? `Leverandør ${entry.supplier.supplierNumber}` : null,
+    customerNumber: entry.customer?.customerNumber ?? null,
+    currency: entry.currency ?? null,
+    amount: minor(entry.amount),
+    amountInBaseCurrency: minor(entry.amountInBaseCurrency),
+  })).sort((a, b) => a.date.localeCompare(b.date) || a.entryNumber - b.entryNumber);
+}
+
 async function supplierNames(credentials: EconomicCredentials, numbers: number[]) {
   const names = new Map<number, string>();
   const unique = [...new Set(numbers)];
@@ -151,7 +232,7 @@ async function bankJournalEntries(credentials: EconomicCredentials, journalNumbe
     date: entry.date,
     dueDate: entry.dueDate ?? null,
     text: entry.text ?? "",
-    voucherNumber: entry.voucher?.voucherNumber ?? null,
+    voucherNumber: entry.voucher?.voucherNumber || null,
     accountNumber: entry.account?.accountNumber ?? null,
     supplierNumber: entry.supplier?.supplierNumber ?? null,
     // Journal amounts are in the entry currency, and exchangeRate is per 100 units. Minor units in base currency.

@@ -1,4 +1,5 @@
 import { convexClient } from "@convex-dev/better-auth/client/plugins";
+import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { createAuthClient } from "better-auth/react";
 import { organizationClient } from "better-auth/client/plugins";
 import {
@@ -19,5 +20,6 @@ export const authClient = createAuthClient({
       dynamicAccessControl: { enabled: true },
     }),
     convexClient(),
+    oauthProviderClient(),
   ],
 });

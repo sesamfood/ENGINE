@@ -12,6 +12,17 @@ const schema = defineSchema({
   member: tables.member
     .index("organizationId_userId", ["organizationId", "userId"])
     .index("organizationId_role", ["organizationId", "role"]),
+  // Refresh token reuse revokes the client's whole token family for the user.
+  oauthRefreshToken: tables.oauthRefreshToken.index("clientId_userId", [
+    "clientId",
+    "userId",
+  ]),
+  // Consent lookups match clientId, referenceId and userId (sorted by the adapter).
+  oauthConsent: tables.oauthConsent.index("clientId_referenceId_userId", [
+    "clientId",
+    "referenceId",
+    "userId",
+  ]),
   apikey: tables.apikey
     .index("configId", ["configId"])
     .index("referenceId", ["referenceId"])

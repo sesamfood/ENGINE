@@ -13,12 +13,16 @@ import { captureEvent, identifyUser } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 
 function loginError(
-  error: { code?: string; status?: number },
+  error: { code?: string; status?: number; message?: string },
   isEmail: boolean,
 ) {
   if (error.code === "EMAIL_NOT_VERIFIED") {
     return "Bekræft din e-mail, før du logger ind. Vi har sendt et nyt link.";
   }
+  // An MCP login (signed OAuth query) can be refused with a Danish reason,
+  // for example for a kiosk account.
+  const oauthLogin = new URLSearchParams(window.location.search).has("sig");
+  if (oauthLogin && error.status === 403 && error.message) return error.message;
   if (error.status === 429 || error.code?.includes("TOO_MANY_REQUESTS")) {
     return "For mange forsøg. Vent lidt og prøv igen.";
   }
@@ -77,6 +81,9 @@ export function LoginForm({
       if (result.error) {
         return loginError(result.error, identifier.includes("@"));
       }
+      // An OAuth login (MCP) answers with only a redirect to its consent page,
+      // which Better Auth follows. A normal login also includes the user.
+      if (result.data?.redirect && !result.data.user) return;
 
       const userId = result.data?.user?.id;
       if (userId) {
