@@ -241,7 +241,7 @@ export function useScreenAccess() {
     hidden: !canManage || kiosk,
     allLocations: Boolean(access?.locationScope.all),
     allowed: canManage && !kiosk && Boolean(access?.locationScope.all),
-    loading: access === undefined,
+    loading: !access,
   };
 }
 
@@ -312,7 +312,10 @@ export function ScreenSettings() {
               size="lg"
               className="min-h-11"
               disabled={!overview}
-              onClick={() => setEditing("new")}
+              onClick={() => {
+                setCreated(false);
+                setEditing("new");
+              }}
             >
               <PlusIcon data-icon="inline-start" />
               Ny skærm

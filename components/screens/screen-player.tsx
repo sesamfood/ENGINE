@@ -171,7 +171,7 @@ export function ScreenPlayer({
   const [landscapeViewport, setLandscapeViewport] = useState(true);
 
   const items = player?.items;
-  // Heartbeats re-run the query; only a real playlist change should restart playback.
+  // Other screen changes re-run the query; only a real playlist change should restart playback.
   const playlistKey = items?.map((item) => `${item.key}:${item.seconds}:${item.fit}`).join("|") ?? "";
   const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
