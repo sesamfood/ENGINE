@@ -19,6 +19,7 @@ const shelllessRoutes = [
   "/invitation",
   "/onboarding",
   "/share",
+  "/screen",
   "/help",
   "/platform",
   "/oauth",

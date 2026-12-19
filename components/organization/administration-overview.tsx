@@ -14,6 +14,7 @@ import {
   ListOrderedIcon,
   MessageSquarePlusIcon,
   MonitorCogIcon,
+  MonitorPlayIcon,
   PackageIcon,
   PackageCheckIcon,
   PlugIcon,
@@ -70,6 +71,7 @@ type AdministrationPermission = Extract<
     | "organization.settings"
     | "foodSafety.manage"
     | "roles.manage"
+    | "screens.manage"
     | "staffFood.manage"
     | "waste.settings"
 >;
@@ -232,7 +234,7 @@ const categories: AdministrationCategory[] = [
   {
     id: "app",
     title: "Appopsætning",
-    description: "Tilpas kiosk, navigation og feedback.",
+    description: "Tilpas kiosk, skærme, navigation og feedback.",
     sections: [
       {
         title: "Kiosk",
@@ -247,6 +249,13 @@ const categories: AdministrationCategory[] = [
         href: "/administration/day-tasks",
         icon: ListChecksIcon,
         permissions: ["kiosk.dayTasks.manage"],
+      },
+      {
+        title: "Skærme",
+        description: "Vis billeder og videoer på skærmene på lokationerne.",
+        href: "/administration/screens",
+        icon: MonitorPlayIcon,
+        permissions: ["screens.manage"],
       },
       {
         title: "Sidemenu",
@@ -335,6 +344,7 @@ export function AdministrationOverview() {
   const canFoodSafetyManage = usePermission("foodSafety.manage");
   const canStaffFood = usePermission("staffFood.manage");
   const canDayTasks = usePermission("kiosk.dayTasks.manage");
+  const canScreens = usePermission("screens.manage");
   const canIntegrations = usePermission("integrations.manage");
   const canDashboardManage = usePermission("dashboard.manage");
   const canDateLabels = usePermission("dateLabels.print");
@@ -354,6 +364,7 @@ export function AdministrationOverview() {
     "organization.settings": canOrganizationSettings,
     "foodSafety.manage": canFoodSafetyManage,
     "roles.manage": canRoles,
+    "screens.manage": canScreens,
     "staffFood.manage": canStaffFood,
     "waste.settings": canWasteSettings,
   };

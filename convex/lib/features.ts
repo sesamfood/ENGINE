@@ -196,6 +196,7 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "waste.settings": null,
   "foodSafety.manage": null,
   "kiosk.dayTasks.manage": null,
+  "screens.manage": null,
   "organization.settings": null,
   "integrations.manage": null,
   "apiKeys.manage": null,

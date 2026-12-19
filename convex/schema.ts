@@ -354,6 +354,100 @@ export default defineSchema({
     storageId: v.id("_storage"),
   }).index("by_storageId", ["storageId"]),
 
+  // A screen plays its playlist at a secret link, opened by the screen's player.
+  screens: defineTable({
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    name: v.string(),
+    // Turned clockwise by 0, 90, 180 or 270 degrees.
+    orientation: v.union(
+      v.literal("landscape"),
+      v.literal("portrait"),
+      v.literal("landscape-flipped"),
+      v.literal("portrait-flipped"),
+    ),
+    // Shown on the screen while an administrator picks an orientation; cleared when it expires.
+    orientationGuide: v.optional(
+      v.object({
+        orientation: v.union(
+          v.literal("landscape"),
+          v.literal("portrait"),
+          v.literal("landscape-flipped"),
+          v.literal("portrait-flipped"),
+        ),
+        expiresAt: v.number(),
+      }),
+    ),
+    // The output the prebuilt player switches to. Default 1080p.
+    resolution: v.optional(v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"))),
+    token: v.string(),
+    // The link before the last change keeps working until it expires.
+    previousToken: v.optional(v.string()),
+    previousTokenExpiresAt: v.optional(v.number()),
+    playlist: v.array(
+      v.object({
+        mediaId: v.id("screenMedia"),
+        // Overrides the image's own duration on this screen.
+        seconds: v.optional(v.number()),
+        // How the media is scaled when its shape differs from the screen's. Default contain.
+        fit: v.optional(v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"))),
+      }),
+    ),
+    updatedAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_token", ["token"])
+    .index("by_previousToken", ["previousToken"])
+    .index("by_organizationId_and_locationId", ["organizationId", "locationId"]),
+
+  // Kept apart from screens, so a heartbeat does not rerun every query that reads the screen.
+  screenHeartbeats: defineTable({
+    organizationId: v.string(),
+    screenId: v.id("screens"),
+    lastSeenAt: v.number(),
+  })
+    .index("by_screenId", ["screenId"])
+    .index("by_organizationId", ["organizationId"]),
+
+  // A box without a link shows a code; an administrator enters it to attach the box to a screen.
+  screenPairings: defineTable({
+    code: v.string(),
+    // The box's secret for reading the result.
+    deviceKey: v.string(),
+    screenId: v.optional(v.id("screens")),
+    expiresAt: v.number(),
+  })
+    .index("by_code", ["code"])
+    .index("by_deviceKey", ["deviceKey"]),
+
+  // A box with its own key on disk. It keeps one code, which attaches it while it
+  // is free, and it follows its screen without the browser remembering anything.
+  screenDevices: defineTable({
+    deviceKey: v.string(),
+    code: v.string(),
+    organizationId: v.optional(v.string()),
+    screenId: v.optional(v.id("screens")),
+    // The connected screen as the box last read it over HDMI.
+    display: v.optional(v.object({ name: v.string(), modes: v.array(v.string()) })),
+    seenAt: v.number(),
+  })
+    .index("by_deviceKey", ["deviceKey"])
+    .index("by_code", ["code"])
+    .index("by_screenId", ["screenId"])
+    .index("by_organizationId", ["organizationId"]),
+
+  screenMedia: defineTable({
+    organizationId: v.string(),
+    storageId: v.id("_storage"),
+    kind: v.union(v.literal("image"), v.literal("video")),
+    name: v.string(),
+    // How long an image shows. Videos play to the end.
+    seconds: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_storageId", ["storageId"]),
+
   storageCleanupState: defineTable({
     checkedThroughCreationTime: v.number(),
     updatedAt: v.number(),

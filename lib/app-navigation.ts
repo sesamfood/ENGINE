@@ -15,6 +15,7 @@ const administrationPermissions: PermissionId[] = [
   "goodsReceipts.settings",
   "foodSafety.manage",
   "kiosk.dayTasks.manage",
+  "screens.manage",
   "integrations.manage",
   "staffFood.manage",
   "members.manage",

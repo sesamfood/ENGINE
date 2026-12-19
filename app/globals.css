@@ -118,6 +118,27 @@
   --spacing-safe-inset: max(0.75rem, env(safe-area-inset-bottom));
 }
 
+/* Turns a portrait screen's content on a landscape output. */
+@utility screen-turned {
+  top: 0;
+  left: 0;
+  width: 100vh;
+  height: 100vw;
+  transform-origin: top left;
+  translate: 100vw 0;
+  rotate: 90deg;
+}
+
+@utility screen-turned-back {
+  top: 0;
+  left: 0;
+  width: 100vh;
+  height: 100vw;
+  transform-origin: top left;
+  translate: 0 100vh;
+  rotate: -90deg;
+}
+
 @utility scroll-fade-x {
   &[data-scroll-right="true"] {
     mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
