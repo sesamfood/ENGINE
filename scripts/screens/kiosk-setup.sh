@@ -39,6 +39,8 @@ TTYVTDisallocate=yes
 StandardInput=tty-fail
 UtmpIdentifier=tty1
 UtmpMode=user
+# Cage refuses to start without a keyboard or mouse unless told otherwise.
+Environment=WLR_LIBINPUT_NO_DEVICES=1
 # Cage runs one full-screen app with no desktop. Chromium restarts if it exits.
 ExecStart=/usr/bin/cage -- $browser --kiosk --noerrdialogs --disable-infobars --no-first-run --disable-session-crashed-bubble --autoplay-policy=no-user-gesture-required --check-for-update-interval=31536000 --ozone-platform=wayland "$url"
 Restart=always
