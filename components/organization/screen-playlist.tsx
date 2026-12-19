@@ -89,7 +89,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
     }
   }
 
-  const portrait = screen.orientation === "portrait";
+  const portrait = screen.orientation === "portrait" || screen.orientation === "portrait-flipped";
 
   return (
     <div className="flex flex-col gap-6 pb-10">

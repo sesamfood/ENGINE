@@ -5,11 +5,17 @@ import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SCREEN_TOKEN_KEY, ScreenPairing } from "@/components/screens/screen-pairing";
 import { api } from "@/convex/_generated/api";
-import { HEARTBEAT_INTERVAL_MS } from "@/lib/screens";
+import { HEARTBEAT_INTERVAL_MS, SCREEN_RESOLUTION_MODES } from "@/lib/screens";
 import { cn } from "@/lib/utils";
 
 type Player = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>;
 type Item = Player["items"][number];
+
+const fitClasses: Record<Player["fit"], string> = {
+  contain: "object-contain",
+  cover: "object-cover",
+  fill: "object-fill",
+};
 
 const CACHE_NAME = "screen-media-v1";
 // public/sw.js serves this page and its scripts from here when the network is down.
@@ -78,7 +84,17 @@ function useMediaSource(item: Item) {
   return source;
 }
 
-function Slide({ item, loop, onDone }: { item: Item; loop: boolean; onDone: () => void }) {
+function Slide({
+  item,
+  fit,
+  loop,
+  onDone,
+}: {
+  item: Item;
+  fit: Player["fit"];
+  loop: boolean;
+  onDone: () => void;
+}) {
   const source = useMediaSource(item);
   const [failed, setFailed] = useState(false);
 
@@ -98,11 +114,11 @@ function Slide({ item, loop, onDone }: { item: Item; loop: boolean; onDone: () =
   if (!source || failed) return null;
   return item.kind === "image" ? (
     // eslint-disable-next-line @next/next/no-img-element -- blob URLs from the cache
-    <img src={source} alt="" className="size-full object-contain" onError={() => setFailed(true)} />
+    <img src={source} alt="" className={cn("size-full", fitClasses[fit])} onError={() => setFailed(true)} />
   ) : (
     <video
       src={source}
-      className="size-full object-contain"
+      className={cn("size-full", fitClasses[fit])}
       autoPlay
       muted
       playsInline
@@ -125,7 +141,10 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
   );
   const saved = useMemo(() => {
     try {
-      return savedJson ? (JSON.parse(savedJson) as Player) : undefined;
+      // Playlists saved before fit and resolution existed lack them.
+      return savedJson
+        ? ({ fit: "contain", resolution: "1080p", ...JSON.parse(savedJson) } as Player)
+        : undefined;
     } catch {
       return undefined;
     }
@@ -171,6 +190,12 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
     return () => window.clearTimeout(timer);
   }, [playing, preview]);
 
+  // The prebuilt player reads the output size from the title and switches the screen to it.
+  const resolution = player?.resolution;
+  useEffect(() => {
+    if (!preview && resolution) document.title = `Skærm · ${SCREEN_RESOLUTION_MODES[resolution]}`;
+  }, [preview, resolution]);
+
   useEffect(() => {
     const update = () => setLandscapeViewport(window.innerWidth >= window.innerHeight);
     update();
@@ -183,16 +208,17 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
     () => setIndex((value) => (value + 1) % Math.max(playlist.length, 1)),
     [playlist.length],
   );
-  // A portrait screen on a landscape output is turned in the browser.
-  const rotate = player?.orientation === "portrait" && landscapeViewport;
+  // Turned in the browser. An output already turned to portrait only needs the flip.
+  // A preview frame has the screen's shape and shows the content upright.
+  const turn = preview ? "inset-0" : {
+    landscape: "inset-0",
+    "landscape-flipped": "inset-0 rotate-180",
+    portrait: landscapeViewport ? "screen-turned" : "inset-0",
+    "portrait-flipped": landscapeViewport ? "screen-turned-back" : "inset-0 rotate-180",
+  }[player?.orientation ?? "landscape"];
 
   return (
-    <main
-      className={cn(
-        "fixed cursor-none overflow-hidden bg-black text-white select-none",
-        rotate ? "screen-turned" : "inset-0",
-      )}
-    >
+    <main className={cn("fixed cursor-none overflow-hidden bg-black text-white select-none", turn)}>
       {player === null ? (
         preview ? (
           <p className="grid size-full place-items-center text-lg text-white/60">
@@ -207,6 +233,7 @@ export function ScreenPlayer({ token, preview = false }: { token: string; previe
         <Slide
           key={`${index % playlist.length}:${current.key}`}
           item={current}
+          fit={player?.fit ?? "contain"}
           loop={playlist.length === 1}
           onDone={next}
         />

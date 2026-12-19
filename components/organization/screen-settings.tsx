@@ -4,6 +4,7 @@ import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import {
+  ChevronDownIcon,
   CopyIcon,
   EllipsisVerticalIcon,
   FilmIcon,
@@ -100,11 +101,37 @@ type Overview = FunctionReturnType<typeof api.screens.overview>;
 type Screen = Overview["screens"][number];
 type Media = Overview["media"][number];
 type Orientation = Screen["orientation"];
+type Fit = Screen["fit"];
+type Resolution = Screen["resolution"];
 
 export const orientationLabels: Record<Orientation, string> = {
   landscape: "Liggende",
   portrait: "Stående",
+  "landscape-flipped": "Liggende, vendt",
+  "portrait-flipped": "Stående, vendt",
 };
+
+const fitLabels: Record<Fit, string> = {
+  contain: "Vis hele",
+  cover: "Fyld skærmen",
+  fill: "Stræk",
+};
+
+const resolutionLabels: Record<Resolution, string> = {
+  "720p": "720p",
+  "1080p": "1080p",
+  "2160p": "4K",
+};
+
+function groupByLocation(screens: Screen[]) {
+  const groups = new Map<string, { name: string; screens: Screen[] }>();
+  for (const screen of screens) {
+    const group = groups.get(screen.locationId) ?? { name: screen.locationName, screens: [] };
+    group.screens.push(screen);
+    groups.set(screen.locationId, group);
+  }
+  return [...groups.entries()].sort(([, left], [, right]) => left.name.localeCompare(right.name, "da"));
+}
 
 // How long the old link keeps working after a new one is made, in milliseconds.
 const oldLinkOptions = [
@@ -265,96 +292,109 @@ export function ScreenSettings() {
               </EmptyHeader>
             </Empty>
           ) : (
-            <ul className="flex flex-col divide-y">
-              {overview.screens.map((screen) => (
-                <li key={screen.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-medium">{screen.name}</span>
-                    <span className="truncate text-sm text-muted-foreground">
-                      {screen.locationName} · {orientationLabels[screen.orientation]} ·{" "}
-                      {screen.playlist.length === 1 ? "1 medie" : `${screen.playlist.length} medier`}
+            <div className="flex flex-col gap-6">
+              {groupByLocation(overview.screens).map(([locationId, group]) => (
+                <section key={locationId} aria-labelledby={`screens-${locationId}`} className="flex flex-col">
+                  <h3 id={`screens-${locationId}`} className="flex items-baseline gap-2 border-b pb-2 font-semibold">
+                    {group.name || "Ukendt lokation"}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      {group.screens.length === 1 ? "1 skærm" : `${group.screens.length} skærme`}
                     </span>
-                    {screen.oldLinkExpiresAt ? (
-                      <span className="truncate text-sm text-muted-foreground">
-                        Gammelt link virker til {formatExpiry(screen.oldLinkExpiresAt)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <ScreenStatus lastSeenAt={screen.lastSeenAt} now={now} />
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="outline"
-                      size="lg"
-                      className="min-h-11"
-                      render={<Link href={`/administration/screens/${screen.id}`} />}
-                      nativeButton={false}
-                    >
-                      <ListVideoIcon data-icon="inline-start" />
-                      Playliste
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-lg"
-                      className="size-11"
-                      aria-label={`Kopiér link til ${screen.name}`}
-                      onClick={() => void copyLink(screen.token)}
-                    >
-                      <CopyIcon />
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
+                  </h3>
+                  <ul className="flex flex-col divide-y">
+                    {group.screens.map((screen) => (
+                      <li key={screen.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+                        <div className="flex min-w-0 flex-1 basis-full flex-col min-[640px]:basis-0">
+                          <span className="truncate font-medium">{screen.name}</span>
+                          <span className="truncate text-sm text-muted-foreground">
+                            {orientationLabels[screen.orientation]} · {fitLabels[screen.fit]} ·{" "}
+                            {resolutionLabels[screen.resolution]} ·{" "}
+                            {screen.playlist.length === 1 ? "1 medie" : `${screen.playlist.length} medier`}
+                          </span>
+                          {screen.oldLinkExpiresAt ? (
+                            <span className="truncate text-sm text-muted-foreground">
+                              Gammelt link virker til {formatExpiry(screen.oldLinkExpiresAt)}
+                            </span>
+                          ) : null}
+                        </div>
+                        <ScreenStatus lastSeenAt={screen.lastSeenAt} now={now} />
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="lg"
+                            className="min-h-11"
+                            render={<Link href={`/administration/screens/${screen.id}`} />}
+                            nativeButton={false}
+                          >
+                            <ListVideoIcon data-icon="inline-start" />
+                            Playliste
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon-lg"
                             className="size-11"
-                            aria-label={`Flere handlinger for ${screen.name}`}
-                          />
-                        }
-                      >
-                        <EllipsisVerticalIcon />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="min-w-48">
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem className="min-h-11" onClick={() => setPairing(screen)}>
-                            <PlugIcon />
-                            Forbind enhed
-                          </DropdownMenuItem>
-                          <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen)}>
-                            <PencilIcon />
-                            Redigér
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="min-h-11"
-                            onClick={() => {
-                              setOldLinkLifetime(oldLinkOptions[2].value);
-                              setRelinking(screen);
-                            }}
+                            aria-label={`Kopiér link til ${screen.name}`}
+                            onClick={() => void copyLink(screen.token)}
                           >
-                            <RefreshCwIcon />
-                            Nyt link
-                          </DropdownMenuItem>
-                          {screen.oldLinkExpiresAt ? (
-                            <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
-                              <LinkIcon />
-                              Stop gammelt link
-                            </DropdownMenuItem>
-                          ) : null}
-                          <DropdownMenuItem
-                            variant="destructive"
-                            className="min-h-11"
-                            onClick={() => setDeleting(screen)}
-                          >
-                            <Trash2Icon />
-                            Slet
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </li>
+                            <CopyIcon />
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon-lg"
+                                  className="size-11"
+                                  aria-label={`Flere handlinger for ${screen.name}`}
+                                />
+                              }
+                            >
+                              <EllipsisVerticalIcon />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-48">
+                              <DropdownMenuGroup>
+                                <DropdownMenuItem className="min-h-11" onClick={() => setPairing(screen)}>
+                                  <PlugIcon />
+                                  Forbind enhed
+                                </DropdownMenuItem>
+                                <DropdownMenuItem className="min-h-11" onClick={() => setEditing(screen)}>
+                                  <PencilIcon />
+                                  Redigér
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="min-h-11"
+                                  onClick={() => {
+                                    setOldLinkLifetime(oldLinkOptions[2].value);
+                                    setRelinking(screen);
+                                  }}
+                                >
+                                  <RefreshCwIcon />
+                                  Nyt link
+                                </DropdownMenuItem>
+                                {screen.oldLinkExpiresAt ? (
+                                  <DropdownMenuItem className="min-h-11" onClick={() => setEndingOldLink(screen)}>
+                                    <LinkIcon />
+                                    Stop gammelt link
+                                  </DropdownMenuItem>
+                                ) : null}
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  className="min-h-11"
+                                  onClick={() => setDeleting(screen)}
+                                >
+                                  <Trash2Icon />
+                                  Slet
+                                </DropdownMenuItem>
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -574,6 +614,8 @@ function ScreenDialog({
     screen?.locationId ?? (locations.length === 1 ? locations[0].id : ""),
   );
   const [orientation, setOrientation] = useState<Orientation>(screen?.orientation ?? "landscape");
+  const [fit, setFit] = useState<Fit>(screen?.fit ?? "contain");
+  const [resolution, setResolution] = useState<Resolution>(screen?.resolution ?? "1080p");
   const [saving, setSaving] = useState(false);
 
   async function save(event: React.FormEvent) {
@@ -584,7 +626,7 @@ function ScreenDialog({
     }
     setSaving(true);
     try {
-      const input = { name, locationId: locationId as Id<"locations">, orientation };
+      const input = { name, locationId: locationId as Id<"locations">, orientation, fit, resolution };
       if (screen) await update({ screenId: screen.id, ...input });
       else await create(input);
       toast.success(screen ? "Skærmen er gemt" : "Skærmen er oprettet");
@@ -632,21 +674,65 @@ function ScreenDialog({
                 <FieldLabel>Retning</FieldLabel>
                 <HelpTooltip
                   label="retning"
-                  content="Vælg Stående, hvis skærmen hænger på højkant. Indholdet drejes så i browseren."
+                  content="Vælg Stående, hvis skærmen hænger på højkant: indholdet drejes 90° med uret. Vendt drejer det den modsatte vej, så du kan vælge efter, hvordan skærmen er hængt op."
                 />
               </div>
               <ToggleGroup
                 variant="outline"
+                className="grid w-full grid-cols-2"
                 value={[orientation]}
                 disabled={saving}
                 onValueChange={(value) => value[0] && setOrientation(value[0] as Orientation)}
               >
-                <ToggleGroupItem value="landscape" className="min-h-11">
-                  {orientationLabels.landscape}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="portrait" className="min-h-11">
-                  {orientationLabels.portrait}
-                </ToggleGroupItem>
+                {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
+                  <ToggleGroupItem key={value} value={value} className="min-h-11">
+                    {orientationLabels[value]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </Field>
+            <Field data-disabled={saving}>
+              <div className="flex items-center gap-1">
+                <FieldLabel>Billedformat</FieldLabel>
+                <HelpTooltip
+                  label="billedformat"
+                  content="Bruges, når et billede eller en video har en anden form end skærmen. Vis hele giver sorte kanter. Fyld skærmen skærer kanterne af. Stræk forvrænger mediet."
+                />
+              </div>
+              <ToggleGroup
+                variant="outline"
+                className="grid w-full grid-cols-3"
+                value={[fit]}
+                disabled={saving}
+                onValueChange={(value) => value[0] && setFit(value[0] as Fit)}
+              >
+                {(Object.keys(fitLabels) as Fit[]).map((value) => (
+                  <ToggleGroupItem key={value} value={value} className="min-h-11">
+                    {fitLabels[value]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </Field>
+            <Field data-disabled={saving}>
+              <div className="flex items-center gap-1">
+                <FieldLabel>Opløsning</FieldLabel>
+                <HelpTooltip
+                  label="opløsning"
+                  content="Gælder de færdige afspillere, som skifter skærmen til opløsningen. Kan skærmen ikke vise den, beholder den sin nuværende. 4K kræver en 4K-skærm og gør afspilleren langsommere, og medierne er højst 1080p."
+                />
+              </div>
+              <ToggleGroup
+                variant="outline"
+                className="grid w-full grid-cols-3"
+                value={[resolution]}
+                disabled={saving}
+                onValueChange={(value) => value[0] && setResolution(value[0] as Resolution)}
+              >
+                {(Object.keys(resolutionLabels) as Resolution[]).map((value) => (
+                  <ToggleGroupItem key={value} value={value} className="min-h-11">
+                    {resolutionLabels[value]}
+                  </ToggleGroupItem>
+                ))}
               </ToggleGroup>
             </Field>
           </FieldGroup>
@@ -691,6 +777,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
   const [editing, setEditing] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media | null>(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
 
   async function upload(files: File[]) {
     setUploading(files.length);
@@ -733,34 +820,51 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
             content="Brug billeder i JPEG, PNG eller WebP og videoer i MP4 (H.264) på højst 1080p. Store billeder bliver gjort mindre ved upload. Videoer må højst fylde 200 MB og afspilles uden lyd."
           />
         </CardTitle>
-        <CardDescription>Fælles for alle organisationens skærme.</CardDescription>
+        <CardDescription>
+          {media === undefined
+            ? "Fælles for alle organisationens skærme."
+            : `${media.length === 1 ? "1 medie" : `${media.length} medier`}, fælles for alle organisationens skærme.`}
+        </CardDescription>
         <CardAction>
-          <input
-            ref={fileInput}
-            type="file"
-            className="sr-only"
-            tabIndex={-1}
-            multiple
-            accept={[...SCREEN_IMAGE_TYPES, ...SCREEN_VIDEO_TYPES].join(",")}
-            onChange={(event) => {
-              const files = [...(event.target.files ?? [])];
-              event.target.value = "";
-              if (files.length) void upload(files);
-            }}
-          />
-          <Button
-            size="lg"
-            variant="outline"
-            className="min-h-11"
-            disabled={uploading > 0}
-            onClick={() => fileInput.current?.click()}
-          >
-            {uploading > 0 ? <Spinner data-icon="inline-start" /> : <UploadIcon data-icon="inline-start" />}
-            {uploading > 0 ? `Uploader (${uploading})` : "Upload"}
-          </Button>
+          <div className="flex gap-1">
+            <input
+              ref={fileInput}
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              multiple
+              accept={[...SCREEN_IMAGE_TYPES, ...SCREEN_VIDEO_TYPES].join(",")}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                event.target.value = "";
+                if (files.length) void upload(files);
+              }}
+            />
+            <Button
+              size="lg"
+              variant="outline"
+              className="min-h-11"
+              disabled={uploading > 0}
+              onClick={() => fileInput.current?.click()}
+            >
+              {uploading > 0 ? <Spinner data-icon="inline-start" /> : <UploadIcon data-icon="inline-start" />}
+              {uploading > 0 ? `Uploader (${uploading})` : "Upload"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              className="size-11"
+              aria-expanded={open}
+              aria-controls="screen-media-list"
+              aria-label={open ? "Skjul medier" : "Vis medier"}
+              onClick={() => setOpen((value) => !value)}
+            >
+              <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
+            </Button>
+          </div>
         </CardAction>
       </CardHeader>
-      <CardContent>
+      <CardContent id="screen-media-list" hidden={!open}>
         {media === undefined ? (
           <div className="grid grid-cols-2 gap-3 min-[640px]:grid-cols-3 min-[1024px]:grid-cols-4">
             {Array.from({ length: 4 }, (_, index) => (

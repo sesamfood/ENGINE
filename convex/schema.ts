@@ -359,7 +359,17 @@ export default defineSchema({
     organizationId: v.string(),
     locationId: v.id("locations"),
     name: v.string(),
-    orientation: v.union(v.literal("landscape"), v.literal("portrait")),
+    // Turned clockwise by 0, 90, 180 or 270 degrees.
+    orientation: v.union(
+      v.literal("landscape"),
+      v.literal("portrait"),
+      v.literal("landscape-flipped"),
+      v.literal("portrait-flipped"),
+    ),
+    // How media that does not match the screen's shape is scaled. Default contain.
+    fit: v.optional(v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"))),
+    // The output the prebuilt player switches to. Default 1080p.
+    resolution: v.optional(v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"))),
     token: v.string(),
     // The link before the last change keeps working until it expires.
     previousToken: v.optional(v.string()),

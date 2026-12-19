@@ -131,6 +131,16 @@
   rotate: 90deg;
 }
 
+@utility screen-turned-back {
+  top: 0;
+  left: 0;
+  width: 100vh;
+  height: 100vw;
+  transform-origin: top left;
+  translate: 0 100vh;
+  rotate: -90deg;
+}
+
 @utility scroll-fade-x {
   &[data-scroll-right="true"] {
     mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);

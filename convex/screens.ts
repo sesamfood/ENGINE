@@ -42,7 +42,16 @@ const PAIRING_MS = 30 * 60 * 1000;
 const PAIRING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const PAIRING_CODE_LENGTH = 6;
 
-const orientationValidator = v.union(v.literal("landscape"), v.literal("portrait"));
+const orientationValidator = v.union(
+  v.literal("landscape"),
+  v.literal("portrait"),
+  v.literal("landscape-flipped"),
+  v.literal("portrait-flipped"),
+);
+const fitValidator = v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"));
+const resolutionValidator = v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"));
+const DEFAULT_FIT = "contain";
+const DEFAULT_RESOLUTION = "1080p";
 const kindValidator = v.union(v.literal("image"), v.literal("video"));
 const playlistItemValidator = v.object({
   mediaId: v.id("screenMedia"),
@@ -120,6 +129,8 @@ export const overview = query({
         locationId: v.id("locations"),
         locationName: v.string(),
         orientation: orientationValidator,
+        fit: fitValidator,
+        resolution: resolutionValidator,
         token: v.string(),
         lastSeenAt: v.union(v.number(), v.null()),
         oldLinkExpiresAt: v.union(v.number(), v.null()),
@@ -159,6 +170,8 @@ export const overview = query({
           locationId: screen.locationId,
           locationName: locationNames.get(screen.locationId) ?? "",
           orientation: screen.orientation,
+          fit: screen.fit ?? DEFAULT_FIT,
+          resolution: screen.resolution ?? DEFAULT_RESOLUTION,
           token: screen.token,
           lastSeenAt: screen.lastSeenAt ?? null,
           oldLinkExpiresAt: activePreviousToken(screen, Date.now())
@@ -193,6 +206,9 @@ const screenInput = {
   name: v.string(),
   locationId: v.id("locations"),
   orientation: orientationValidator,
+  // Left out by older clients: a new screen gets the default, an edit keeps the current value.
+  fit: v.optional(fitValidator),
+  resolution: v.optional(resolutionValidator),
 };
 
 export const createScreen = mutation({
@@ -209,6 +225,8 @@ export const createScreen = mutation({
       locationId: args.locationId,
       name: normalizeName(args.name),
       orientation: args.orientation,
+      fit: args.fit ?? DEFAULT_FIT,
+      resolution: args.resolution ?? DEFAULT_RESOLUTION,
       token: randomSecret(),
       playlist: [],
       updatedAt: Date.now(),
@@ -227,6 +245,8 @@ export const updateScreen = mutation({
       name: normalizeName(args.name),
       locationId: args.locationId,
       orientation: args.orientation,
+      fit: args.fit ?? screen.fit,
+      resolution: args.resolution ?? screen.resolution,
       updatedAt: Date.now(),
     });
     return null;
@@ -458,6 +478,8 @@ export const getPlayer = query({
     v.object({
       name: v.string(),
       orientation: orientationValidator,
+      fit: fitValidator,
+      resolution: resolutionValidator,
       items: v.array(
         v.object({
           key: v.string(),
@@ -494,6 +516,8 @@ export const getPlayer = query({
     return {
       name: screen.name,
       orientation: screen.orientation,
+      fit: screen.fit ?? DEFAULT_FIT,
+      resolution: screen.resolution ?? DEFAULT_RESOLUTION,
       items: items.filter((item) => item !== null),
     };
   },
