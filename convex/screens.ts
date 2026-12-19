@@ -63,6 +63,7 @@ const kindValidator = v.union(v.literal("image"), v.literal("video"));
 const playlistItemValidator = v.object({
   mediaId: v.id("screenMedia"),
   seconds: v.union(v.number(), v.null()),
+  fit: fitValidator,
 });
 
 async function requireScreenManager(ctx: QueryCtx | MutationCtx) {
@@ -136,7 +137,6 @@ export const overview = query({
         locationId: v.id("locations"),
         locationName: v.string(),
         orientation: orientationValidator,
-        fit: fitValidator,
         resolution: resolutionValidator,
         token: v.string(),
         lastSeenAt: v.union(v.number(), v.null()),
@@ -184,7 +184,6 @@ export const overview = query({
           locationId: screen.locationId,
           locationName: locationNames.get(screen.locationId) ?? "",
           orientation: screen.orientation,
-          fit: screen.fit ?? DEFAULT_FIT,
           resolution: screen.resolution ?? DEFAULT_RESOLUTION,
           token: screen.token,
           lastSeenAt: screen.lastSeenAt ?? null,
@@ -194,6 +193,7 @@ export const overview = query({
           playlist: screen.playlist.map((item) => ({
             mediaId: item.mediaId,
             seconds: item.seconds ?? null,
+            fit: item.fit ?? DEFAULT_FIT,
           })),
           deviceCount: devices.filter((device) => device.screenId === screen._id).length,
           displays: devices.flatMap((device) =>
@@ -285,7 +285,6 @@ export const createScreen = mutation({
       locationId: args.locationId,
       name,
       orientation: "landscape",
-      fit: DEFAULT_FIT,
       resolution: (display && recommendedResolution(display.modes)) ?? DEFAULT_RESOLUTION,
       token: randomSecret(),
       playlist: [],
@@ -302,7 +301,6 @@ export const updateScreen = mutation({
     ...screenInput,
     orientation: orientationValidator,
     // Left out by older clients: the current value is kept.
-    fit: v.optional(fitValidator),
     resolution: v.optional(resolutionValidator),
   },
   returns: v.null(),
@@ -314,7 +312,6 @@ export const updateScreen = mutation({
       name: normalizeName(args.name),
       locationId: args.locationId,
       orientation: args.orientation,
-      fit: args.fit ?? screen.fit,
       resolution: args.resolution ?? screen.resolution,
       updatedAt: Date.now(),
     });
@@ -432,7 +429,10 @@ export const expireOldLink = internalMutation({
 });
 
 export const savePlaylist = mutation({
-  args: { screenId: v.id("screens"), items: v.array(playlistItemValidator) },
+  args: {
+    screenId: v.id("screens"),
+    items: v.array(v.object({ ...playlistItemValidator.fields, fit: v.optional(fitValidator) })),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireScreenManager(ctx);
@@ -448,6 +448,7 @@ export const savePlaylist = mutation({
       playlist: args.items.map((item) => ({
         mediaId: item.mediaId,
         seconds: item.seconds ?? undefined,
+        fit: item.fit,
       })),
       updatedAt: Date.now(),
     });
@@ -573,7 +574,6 @@ export const getPlayer = query({
     v.object({
       name: v.string(),
       orientation: orientationValidator,
-      fit: fitValidator,
       resolution: resolutionValidator,
       items: v.array(
         v.object({
@@ -581,6 +581,7 @@ export const getPlayer = query({
           kind: kindValidator,
           url: v.string(),
           seconds: v.number(),
+          fit: fitValidator,
         }),
       ),
     }),
@@ -604,6 +605,7 @@ export const getPlayer = query({
               kind: entry.kind,
               url,
               seconds: item.seconds ?? entry.seconds,
+              fit: item.fit ?? DEFAULT_FIT,
             }
           : null;
       }),
@@ -611,7 +613,6 @@ export const getPlayer = query({
     return {
       name: screen.name,
       orientation: screen.orientation,
-      fit: screen.fit ?? DEFAULT_FIT,
       resolution: screen.resolution ?? DEFAULT_RESOLUTION,
       items: items.filter((item) => item !== null),
     };

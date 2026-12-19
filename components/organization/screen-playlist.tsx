@@ -19,6 +19,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Field, FieldLabel } from "@/components/ui/field";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
@@ -26,7 +27,14 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { MAX_PLAYLIST_ITEMS } from "@/lib/screens";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
-type DraftItem = { id: string; mediaId: Id<"screenMedia">; seconds: string };
+type Fit = "contain" | "cover" | "fill";
+type DraftItem = { id: string; mediaId: Id<"screenMedia">; seconds: string; fit: Fit };
+
+const fitOptions: { value: Fit; label: string }[] = [
+  { value: "contain", label: "Vis hele" },
+  { value: "cover", label: "Fyld skærmen" },
+  { value: "fill", label: "Stræk" },
+];
 
 export function ScreenPlaylist({ screenId }: { screenId: string }) {
   const canManage = usePermission("screens.manage");
@@ -60,11 +68,16 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
       id: `${index}:${item.mediaId}`,
       mediaId: item.mediaId,
       seconds: item.seconds === null ? "" : String(item.seconds),
+      fit: item.fit,
     }));
   const dirty = draft !== null;
 
+  function update(id: string, change: Partial<DraftItem>) {
+    setDraft(items.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
+  }
+
   function add(mediaId: Id<"screenMedia">) {
-    setDraft([...items, { id: crypto.randomUUID(), mediaId, seconds: "" }]);
+    setDraft([...items, { id: crypto.randomUUID(), mediaId, seconds: "", fit: "contain" }]);
   }
 
   async function save() {
@@ -78,6 +91,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
           .map((item) => ({
             mediaId: item.mediaId,
             seconds: item.seconds.trim() ? Number(item.seconds) : null,
+            fit: item.fit,
           })),
       });
       setDraft(null);
@@ -110,7 +124,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
               {screen.name}
               <HelpTooltip
                 label="playliste"
-                content="Træk medierne for at ændre rækkefølgen. Playlisten gentages hele tiden. Lad visningstiden stå tom for at bruge billedets egen tid. Videoer afspilles til ende."
+                content="Træk medierne for at ændre rækkefølgen. Playlisten gentages hele tiden. Lad visningstiden stå tom for at bruge billedets egen tid. Videoer afspilles til ende. Har et medie en anden form end skærmen, giver Vis hele sorte kanter, Fyld skærmen skærer kanterne af, og Stræk forvrænger det."
               />
             </CardTitle>
             <CardDescription>
@@ -175,6 +189,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                           position={index + 1}
                           disabled={saving}
                           roleDescription="medie, der kan flyttes"
+                          className="flex-wrap"
                           actions={
                             <Button
                               type="button"
@@ -196,32 +211,53 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                               {media.kind === "image" ? "Billede" : "Video"}
                             </span>
                           </div>
-                          {media.kind === "image" ? (
-                            <Field data-disabled={saving} className="relative w-20 shrink-0">
-                              <FieldLabel htmlFor={`playlist-seconds-${item.id}`} className="sr-only">
-                                Visningstid i sekunder for {media.name}
+                          {/* Below the name until there is room beside it. */}
+                          <div className="order-last flex basis-full gap-2 px-1 pb-1 min-[1280px]:order-none min-[1280px]:basis-auto min-[1280px]:p-0">
+                            {media.kind === "image" ? (
+                              <Field data-disabled={saving} className="relative w-24 shrink-0">
+                                <FieldLabel htmlFor={`playlist-seconds-${item.id}`} className="sr-only">
+                                  Visningstid i sekunder for {media.name}
+                                </FieldLabel>
+                                <Input
+                                  id={`playlist-seconds-${item.id}`}
+                                  className="h-11"
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  max={3600}
+                                  step={1}
+                                  placeholder={`${media.seconds} sek.`}
+                                  value={item.seconds}
+                                  disabled={saving}
+                                  onChange={(event) => update(item.id, { seconds: event.target.value })}
+                                />
+                              </Field>
+                            ) : null}
+                            <Field data-disabled={saving} className="relative min-w-0 flex-1 min-[1280px]:w-36 min-[1280px]:flex-none">
+                              <FieldLabel htmlFor={`playlist-fit-${item.id}`} className="sr-only">
+                                Billedformat for {media.name}
                               </FieldLabel>
-                              <Input
-                                id={`playlist-seconds-${item.id}`}
-                                className="h-11"
-                                type="number"
-                                inputMode="numeric"
-                                min={1}
-                                max={3600}
-                                step={1}
-                                placeholder={`${media.seconds} sek.`}
-                                value={item.seconds}
+                              <Select
+                                items={fitOptions}
+                                value={item.fit}
                                 disabled={saving}
-                                onChange={(event) =>
-                                  setDraft(
-                                    items.map((entry) =>
-                                      entry.id === item.id ? { ...entry, seconds: event.target.value } : entry,
-                                    ),
-                                  )
-                                }
-                              />
+                                onValueChange={(value) => value && update(item.id, { fit: value })}
+                              >
+                                <SelectTrigger id={`playlist-fit-${item.id}`} className="h-11! w-full">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent alignItemWithTrigger={false}>
+                                  <SelectGroup>
+                                    {fitOptions.map((option) => (
+                                      <SelectItem key={option.value} value={option.value}>
+                                        {option.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
                             </Field>
-                          ) : null}
+                          </div>
                         </SortableListRow>
                       );
                     })}

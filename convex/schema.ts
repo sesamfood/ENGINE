@@ -366,8 +366,6 @@ export default defineSchema({
       v.literal("landscape-flipped"),
       v.literal("portrait-flipped"),
     ),
-    // How media that does not match the screen's shape is scaled. Default contain.
-    fit: v.optional(v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"))),
     // The output the prebuilt player switches to. Default 1080p.
     resolution: v.optional(v.union(v.literal("720p"), v.literal("1080p"), v.literal("2160p"))),
     token: v.string(),
@@ -379,6 +377,8 @@ export default defineSchema({
         mediaId: v.id("screenMedia"),
         // Overrides the image's own duration on this screen.
         seconds: v.optional(v.number()),
+        // How the media is scaled when its shape differs from the screen's. Default contain.
+        fit: v.optional(v.union(v.literal("contain"), v.literal("cover"), v.literal("fill"))),
       }),
     ),
     lastSeenAt: v.optional(v.number()),

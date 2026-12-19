@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 type Player = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>;
 type Item = Player["items"][number];
 
-const fitClasses: Record<Player["fit"], string> = {
+const fitClasses: Record<Item["fit"], string> = {
   contain: "object-contain",
   cover: "object-cover",
   fill: "object-fill",
@@ -86,12 +86,10 @@ function useMediaSource(item: Item) {
 
 function Slide({
   item,
-  fit,
   loop,
   onDone,
 }: {
   item: Item;
-  fit: Player["fit"];
   loop: boolean;
   onDone: () => void;
 }) {
@@ -114,11 +112,11 @@ function Slide({
   if (!source || failed) return null;
   return item.kind === "image" ? (
     // eslint-disable-next-line @next/next/no-img-element -- blob URLs from the cache
-    <img src={source} alt="" className={cn("size-full", fitClasses[fit])} onError={() => setFailed(true)} />
+    <img src={source} alt="" className={cn("size-full", fitClasses[item.fit])} onError={() => setFailed(true)} />
   ) : (
     <video
       src={source}
-      className={cn("size-full", fitClasses[fit])}
+      className={cn("size-full", fitClasses[item.fit])}
       autoPlay
       muted
       playsInline
@@ -150,10 +148,14 @@ export function ScreenPlayer({
   );
   const saved = useMemo(() => {
     try {
+      if (!savedJson) return undefined;
       // Playlists saved before fit and resolution existed lack them.
-      return savedJson
-        ? ({ fit: "contain", resolution: "1080p", ...JSON.parse(savedJson) } as Player)
-        : undefined;
+      const parsed = JSON.parse(savedJson) as Player;
+      return {
+        ...parsed,
+        resolution: parsed.resolution ?? "1080p",
+        items: parsed.items.map((item) => ({ ...item, fit: item.fit ?? "contain" })),
+      };
     } catch {
       return undefined;
     }
@@ -165,7 +167,7 @@ export function ScreenPlayer({
 
   const items = player?.items;
   // Heartbeats re-run the query; only a real playlist change should restart playback.
-  const playlistKey = items?.map((item) => `${item.key}:${item.seconds}`).join("|") ?? "";
+  const playlistKey = items?.map((item) => `${item.key}:${item.seconds}:${item.fit}`).join("|") ?? "";
   const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -242,7 +244,6 @@ export function ScreenPlayer({
         <Slide
           key={`${index % playlist.length}:${current.key}`}
           item={current}
-          fit={player?.fit ?? "contain"}
           loop={playlist.length === 1}
           onDone={next}
         />

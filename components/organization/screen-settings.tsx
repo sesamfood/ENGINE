@@ -104,7 +104,6 @@ type Overview = FunctionReturnType<typeof api.screens.overview>;
 type Screen = Overview["screens"][number];
 type Media = Overview["media"][number];
 type Orientation = Screen["orientation"];
-type Fit = Screen["fit"];
 type Resolution = Screen["resolution"];
 
 export const orientationLabels: Record<Orientation, string> = {
@@ -112,12 +111,6 @@ export const orientationLabels: Record<Orientation, string> = {
   portrait: "Stående",
   "landscape-flipped": "Liggende, vendt",
   "portrait-flipped": "Stående, vendt",
-};
-
-const fitLabels: Record<Fit, string> = {
-  contain: "Vis hele",
-  cover: "Fyld skærmen",
-  fill: "Stræk",
 };
 
 const resolutionLabels: Record<Resolution, string> = {
@@ -242,6 +235,8 @@ export function ScreenSettings() {
   const overview = useQuery(api.screens.overview, canManage ? {} : "skip");
   const now = useNow(30_000);
   const [editing, setEditing] = useState<Id<"screens"> | "new" | null>(null);
+  // Just created from its code: only the display settings are left to choose.
+  const [created, setCreated] = useState(false);
   const [deleting, setDeleting] = useState<Screen | null>(null);
   const [relinking, setRelinking] = useState<Screen | null>(null);
   const [oldLinkLifetime, setOldLinkLifetime] = useState(oldLinkOptions[2].value);
@@ -330,7 +325,7 @@ export function ScreenSettings() {
                         <div className="flex min-w-0 flex-1 basis-full flex-col min-[640px]:basis-0">
                           <span className="truncate font-medium">{screen.name}</span>
                           <span className="truncate text-sm text-muted-foreground">
-                            {orientationLabels[screen.orientation]} · {fitLabels[screen.fit]} ·{" "}
+                            {orientationLabels[screen.orientation]} ·{" "}
                             {resolutionLabels[screen.resolution]} ·{" "}
                             {screen.playlist.length === 1 ? "1 medie" : `${screen.playlist.length} medier`}
                             {screen.deviceCount
@@ -437,9 +432,16 @@ export function ScreenSettings() {
         <ScreenDialog
           key={editing}
           screen={editingScreen ?? null}
-          onCreated={setEditing}
+          created={created}
+          onCreated={(screenId) => {
+            setCreated(true);
+            setEditing(screenId);
+          }}
           locations={overview.locations}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setEditing(null);
+            setCreated(false);
+          }}
         />
       ) : null}
 
@@ -670,15 +672,16 @@ function PairDialog({ screen, onClose }: { screen: Screen; onClose: () => void }
   );
 }
 
-// A new screen starts from the code on its box. Display settings appear once a box is attached,
-// so each change can be checked on the screen.
+// A new screen starts from the code on its box, then goes straight to its display settings.
 function ScreenDialog({
   screen,
+  created,
   locations,
   onCreated,
   onClose,
 }: {
   screen: Screen | null;
+  created: boolean;
   locations: Overview["locations"];
   onCreated: (screenId: Id<"screens">) => void;
   onClose: () => void;
@@ -691,7 +694,6 @@ function ScreenDialog({
     screen?.locationId ?? (locations.length === 1 ? locations[0].id : ""),
   );
   const [orientation, setOrientation] = useState<Orientation>(screen?.orientation ?? "landscape");
-  const [fit, setFit] = useState<Fit>(screen?.fit ?? "contain");
   const [resolution, setResolution] = useState<Resolution>(screen?.resolution ?? "1080p");
   const display = screen ? displayInfo(screen.displays) : null;
   const [saving, setSaving] = useState(false);
@@ -706,7 +708,7 @@ function ScreenDialog({
     try {
       const input = { name, locationId: locationId as Id<"locations"> };
       if (screen) {
-        await update({ screenId: screen.id, ...input, orientation, fit, resolution });
+        await update({ screenId: screen.id, ...input, orientation, resolution });
         toast.success("Skærmen er gemt");
         onClose();
         return;
@@ -716,7 +718,7 @@ function ScreenDialog({
         toast.error(result.error);
         return;
       }
-      toast.success("Skærmen er forbundet. Vælg, hvordan den viser indholdet.");
+      toast.success("Skærmen er forbundet");
       onCreated(result.screenId);
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Skærmen kunne ikke gemmes. Prøv igen."));
@@ -730,13 +732,13 @@ function ScreenDialog({
       <DialogContent>
         <form onSubmit={save} className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>{screen ? "Redigér skærm" : "Ny skærm"}</DialogTitle>
+            <DialogTitle>{created ? screen?.name : screen ? "Redigér skærm" : "Ny skærm"}</DialogTitle>
             <DialogDescription>
-              {!screen
-                ? "Tænd afspilleren. Den viser en kode på skærmen."
-                : screen.deviceCount
+              {created
+                ? "Skærmen er forbundet. Vælg retning og opløsning. Ændringerne vises på skærmen, når du gemmer."
+                : screen
                   ? "Ændringerne vises på skærmen, når du gemmer."
-                  : "Forbind en enhed for at vælge retning, billedformat og opløsning."}
+                  : "Tænd afspilleren. Den viser en kode på skærmen."}
             </DialogDescription>
           </DialogHeader>
           <FieldGroup>
@@ -759,30 +761,34 @@ function ScreenDialog({
                 />
               </Field>
             ) : null}
-            <Field data-disabled={saving}>
-              <FieldLabel htmlFor="screen-name">Navn</FieldLabel>
-              <Input
-                id="screen-name"
-                className="h-11"
-                value={name}
-                maxLength={100}
-                required
-                disabled={saving}
-                placeholder="Fx Ved kassen"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <Field data-disabled={saving}>
-              <FieldLabel htmlFor="screen-location">Lokation</FieldLabel>
-              <LocationField
-                id="screen-location"
-                locations={locations}
-                value={locationId}
-                disabled={saving}
-                onValueChange={setLocationId}
-              />
-            </Field>
-            {screen?.deviceCount ? (
+            {created ? null : (
+              <>
+              <Field data-disabled={saving}>
+                <FieldLabel htmlFor="screen-name">Navn</FieldLabel>
+                <Input
+                  id="screen-name"
+                  className="h-11"
+                  value={name}
+                  maxLength={100}
+                  required
+                  disabled={saving}
+                  placeholder="Fx Ved kassen"
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+              <Field data-disabled={saving}>
+                <FieldLabel htmlFor="screen-location">Lokation</FieldLabel>
+                <LocationField
+                  id="screen-location"
+                  locations={locations}
+                  value={locationId}
+                  disabled={saving}
+                  onValueChange={setLocationId}
+                />
+              </Field>
+              </>
+            )}
+            {screen ? (
               <>
                 <Field data-disabled={saving}>
                   <div className="flex items-center gap-1">
@@ -802,28 +808,6 @@ function ScreenDialog({
                     {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
                       <ToggleGroupItem key={value} value={value} className="min-h-11">
                         {orientationLabels[value]}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                </Field>
-                <Field data-disabled={saving}>
-                  <div className="flex items-center gap-1">
-                    <FieldLabel>Billedformat</FieldLabel>
-                    <HelpTooltip
-                      label="billedformat"
-                      content="Bruges, når et billede eller en video har en anden form end skærmen. Vis hele giver sorte kanter. Fyld skærmen skærer kanterne af. Stræk forvrænger mediet."
-                    />
-                  </div>
-                  <ToggleGroup
-                    variant="outline"
-                    className="grid w-full grid-cols-3"
-                    value={[fit]}
-                    disabled={saving}
-                    onValueChange={(value) => value[0] && setFit(value[0] as Fit)}
-                  >
-                    {(Object.keys(fitLabels) as Fit[]).map((value) => (
-                      <ToggleGroupItem key={value} value={value} className="min-h-11">
-                        {fitLabels[value]}
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
@@ -866,7 +850,7 @@ function ScreenDialog({
           </FieldGroup>
           <DialogFooter>
             <Button type="button" variant="outline" size="lg" disabled={saving} onClick={onClose}>
-              Annullér
+              {created ? "Spring over" : "Annullér"}
             </Button>
             <Button type="submit" size="lg" disabled={saving}>
               {saving ? <Spinner data-icon="inline-start" /> : null}
