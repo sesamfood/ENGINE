@@ -3,6 +3,7 @@
 # Usage, from the user that should run the player: sudo ./kiosk-setup.sh https://<app>
 # The box opens <app>/screen, which shows a code until it is attached to a screen
 # under Administration > Skærme > Forbind enhed. It remembers the screen after that.
+# Ready-to-flash images for the ROCK 3C come from github.com/sesamfood/screen-player.
 set -euo pipefail
 
 app="${1:?Usage: sudo $0 https://<app>}"
