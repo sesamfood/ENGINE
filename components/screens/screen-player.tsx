@@ -245,12 +245,9 @@ export function ScreenPlayer({
         )
       ) : guide ? (
         // Shown in the orientation being picked: it is right when the arrow points up.
-        <div className="flex size-full flex-col items-center justify-center gap-6 p-8 text-center">
+        <div className="flex size-full flex-col items-center justify-center gap-6">
           <ArrowUpIcon aria-hidden="true" className="size-64" strokeWidth={2.5} />
           <p className="text-8xl font-bold">Op</p>
-          <p className="max-w-xl text-2xl text-white/70">
-            {player?.name}: Peger pilen opad, og står teksten lige, er retningen rigtig.
-          </p>
         </div>
       ) : current ? (
         <Slide

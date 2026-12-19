@@ -698,20 +698,27 @@ function ScreenDialog({
   const [resolution, setResolution] = useState<Resolution>(screen?.resolution ?? "1080p");
   const display = screen ? displayInfo(screen.displays) : null;
   const [saving, setSaving] = useState(false);
-  // The screen shows an arrow for each picked orientation until the dialog closes.
-  const guided = useRef(false);
+  // The screen shows an arrow in the picked orientation until the dialog closes. A screen
+  // that was just connected shows it straight away.
+  const guide = useRef<Orientation | null>(created ? (screen?.orientation ?? "landscape") : null);
   const screenId = screen?.id;
-  useEffect(
-    () => () => {
-      if (guided.current && screenId) void showGuide({ screenId, orientation: null }).catch(() => undefined);
-    },
-    [screenId, showGuide],
-  );
+  useEffect(() => {
+    if (!screenId) return;
+    const send = (value: Orientation | null) =>
+      void showGuide({ screenId, orientation: value }).catch(() => undefined);
+    if (guide.current) send(guide.current);
+    // The server drops a guide after 2 minutes, so a closed tab cannot leave it behind.
+    const interval = window.setInterval(() => guide.current && send(guide.current), 60_000);
+    return () => {
+      window.clearInterval(interval);
+      if (guide.current) send(null);
+    };
+  }, [screenId, showGuide]);
 
   function pickOrientation(value: Orientation) {
     setOrientation(value);
     if (!screenId) return;
-    guided.current = true;
+    guide.current = value;
     void showGuide({ screenId, orientation: value }).catch(() => undefined);
   }
 
@@ -820,7 +827,7 @@ function ScreenDialog({
                     className="grid w-full grid-cols-2"
                     value={[orientation]}
                     disabled={saving}
-                    onValueChange={(value) => value[0] && pickOrientation(value[0] as Orientation)}
+                    onValueChange={(value) => pickOrientation((value[0] as Orientation | undefined) ?? orientation)}
                   >
                     {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
                       <ToggleGroupItem key={value} value={value} className="min-h-11">
