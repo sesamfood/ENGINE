@@ -260,6 +260,18 @@ export const operationFeatures: HelpFeature[] = [
             ],
           },
           {
+            id: "overblik",
+            title: "Følg alle lokationer",
+            paragraphs: [
+              "Har du adgang til flere lokationer, viser Overblik under Manager fremgangen mod målene for hver lokation. Vælg en lokation for at åbne dens mål.",
+            ],
+            bullets: [
+              "Lokationer, der er over et loft, vises først.",
+              "Overblikket viser målinger, som mindst én af lokationerne har et mål for. De øvrige lokationer viser deres tal og Intet mål.",
+              "Tallene gælder den dag, uge eller måned, målet er sat for. Uden mål vises ugen indtil nu.",
+            ],
+          },
+          {
             id: "paa-dashboardet",
             title: "Mål på dashboardet",
             bullets: [

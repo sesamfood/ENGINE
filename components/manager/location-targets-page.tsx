@@ -8,9 +8,7 @@ import { PencilIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { metricFeaturesAvailable, metricSourceAvailable } from "@/integrations/dashboard";
-import { useIntegrations } from "@/integrations/use-integrations";
-import { targetableMetrics, visualizationLabels, type MetricDefinition } from "@/lib/dashboard/registry";
+import { visualizationLabels, type MetricDefinition } from "@/lib/dashboard/registry";
 import { targetWidget } from "@/lib/dashboard/target-dashboard";
 import { locationTargetKindLabels, locationTargetKinds, targetPeriodLabels, targetUsesPeriod, targetVisualizations, type LocationTargetKind } from "@/lib/dashboard/target";
 import { targetPeriods, type TargetPeriod, type VisualizationId, type WidgetInstance, type WidgetSize } from "@/lib/dashboard/types";
@@ -20,6 +18,8 @@ import { useAccess, usePermission } from "@/components/app-shell";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { LocationField } from "@/components/location-field";
 import { ManagerNavigation } from "@/components/manager/manager-navigation";
+import { TargetProgress, periodTitles } from "@/components/manager/target-progress";
+import { useTargetMetrics } from "@/components/manager/use-target-metrics";
 import { useActiveOrganization } from "@/lib/active-organization";
 import { setManagerLocation, useManagerLocation } from "@/lib/manager-prefs";
 import {
@@ -40,7 +40,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
-import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -53,26 +52,15 @@ type Overview = NonNullable<FunctionReturnType<typeof api.locationTargets.getOve
 export function LocationTargetsPage() {
   const access = useAccess();
   const canView = usePermission("dashboard.view");
-  const integrations = useIntegrations();
   const organizationId = useActiveOrganization().data?.id;
   const storedLocationId = useManagerLocation(organizationId);
   const scopeOptions = useQuery(api.dashboard.listScopeOptions, canView ? {} : "skip");
-  const settings = useQuery(api.locationTargets.getSettings, canView ? {} : "skip");
   const locations = scopeOptions?.locations ?? [];
   const location = locations.find((item) => item.id === storedLocationId) ?? locations[0];
   const data = useQuery(api.locationTargets.list, location ? { locationId: location.id } : "skip");
   const board = useQuery(api.targetDashboards.get, location ? { locationId: location.id } : "skip");
   const now = useDashboardNow();
-  const canViewLegacySales = usePermission("dashboard.viewSales");
-  const canViewAggregateSales = usePermission("sales.viewAggregate");
-  const canViewDetailedSales = usePermission("sales.viewDetail");
-  const canViewSales = canViewLegacySales || canViewAggregateSales || canViewDetailedSales;
-  const disabledFeatures = access?.disabledFeatures ?? [];
-  const available = targetableMetrics.filter((metric) =>
-    settings?.targetMetricIds.includes(metric.id)
-    && metricSourceAvailable(metric.source, integrations)
-    && metricFeaturesAvailable(metric.features, disabledFeatures)
-    && (!metric.sensitive || (metric.source === "wolt" ? canViewAggregateSales || canViewDetailedSales : canViewSales)));
+  const available = useTargetMetrics();
 
   const header = (
     <AppPageHeader>
@@ -109,7 +97,7 @@ export function LocationTargetsPage() {
   return (
     <section className="mx-auto flex w-full max-w-(--container-page) flex-col gap-6">
       {header}
-      {scopeOptions === undefined || settings === undefined ? (
+      {scopeOptions === undefined || available === undefined ? (
         <div className="grid gap-4 md:grid-cols-2">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-40" />)}</div>
       ) : !location ? (
         <Empty appearance="outlined" className="min-h-64">
@@ -141,7 +129,6 @@ export function LocationTargetsPage() {
   );
 }
 
-const periodTitles: Record<TargetPeriod, string> = { day: "I dag", week: "Denne uge", month: "Denne måned" };
 const periodPhrases: Record<TargetPeriod, string> = { day: "pr. dag", week: "pr. uge", month: "pr. måned" };
 const levelPhrases: Record<TargetPeriod, string> = { day: "for dagen", week: "for ugen", month: "for måneden" };
 const previousLabels: Record<TargetPeriod, string> = { day: "I går", week: "Forrige uge", month: "Forrige måned" };
@@ -207,8 +194,6 @@ function TargetCard({ metric, locationId, target, widget, canManage, now }: {
   const ceiling = metric.direction === "down-good";
   const goal = target ? targetAmount(target.kind, target.value, overview) : null;
   const current = overview?.current ?? null;
-  const ratio = goal !== null && current !== null && goal > 0 ? current / goal : null;
-  const reached = goal !== null && current !== null && (ceiling ? current <= goal : current >= goal);
   const targetText = !target
     ? "Intet mål"
     : target.kind === "amount"
@@ -234,21 +219,7 @@ function TargetCard({ metric, locationId, target, widget, canManage, now }: {
                 {overview === undefined ? <Skeleton className="h-8 w-28" /> : <span className="text-2xl font-semibold tabular-nums">{format(current)}</span>}
                 <span className="text-sm text-muted-foreground">{periodTitles[period]}</span>
               </div>
-              <Progress
-                value={ratio === null ? 0 : Math.min(100, Math.round(ratio * 100))}
-                size="lg"
-                tone={reached ? "success" : ceiling && ratio !== null && ratio > 1 ? "destructive" : "default"}
-                aria-label={`Fremgang mod målet for ${metric.label}`}
-              />
-              <p className="text-sm text-muted-foreground">
-                {goal === null
-                  ? "Målet kan ikke beregnes uden data for sammenligningsperioden"
-                  : ratio === null
-                    ? "Ingen data endnu"
-                    : ceiling
-                      ? reached ? `${Math.round(ratio * 100)} % af loftet er brugt` : `${Math.round((ratio - 1) * 100)} % over loftet`
-                      : reached ? "Målet er nået" : `${Math.round(ratio * 100)} % af målet`}
-              </p>
+              <TargetProgress metric={metric} current={current} goal={goal} />
             </div>
           ) : null}
           <ReferenceFigures metric={metric} overview={overview} period={period} />

@@ -35,6 +35,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
   dateLabels: [{ href: "/date-labels", permission: "dateLabels.print" }],
   dashboard: [{ href: "/dashboard", permission: "dashboard.view" }],
   manager: [
+    { href: "/manager/overview", permission: "dashboard.manageTargets" },
     { href: "/manager/targets", permission: "dashboard.manageTargets" },
     { href: "/manager/staff-food", permission: "staffFood.report" },
     { href: "/manager/shrinkage", permission: "count.shrinkage" },

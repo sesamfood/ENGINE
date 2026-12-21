@@ -145,6 +145,48 @@ export const list = query({
   },
 });
 
+/** Date ranges for the current day, week or month and the periods it is compared with. */
+function periodRanges(period: TargetPeriod, today: string): {
+  start: string;
+  previous: [string, string];
+  lastYear: [string, string];
+  averageRange: [string, string];
+  averageCount: number;
+} {
+  if (period === "day") {
+    return {
+      start: today,
+      previous: [addDays(today, -1), addDays(today, -1)],
+      lastYear: [addDays(today, -364), addDays(today, -364)],
+      averageRange: [addDays(today, -28), addDays(today, -1)],
+      averageCount: 28,
+    };
+  }
+  if (period === "week") {
+    const start = addDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
+    return {
+      start,
+      previous: [addDays(start, -7), addDays(start, -1)],
+      lastYear: [addDays(start, -364), addDays(start, -358)],
+      averageRange: [addDays(start, -28), addDays(start, -1)],
+      averageCount: 4,
+    };
+  }
+  const start = `${today.slice(0, 8)}01`;
+  const monthsBack = (months: number) => {
+    const date = new Date(`${start}T12:00:00Z`);
+    date.setUTCMonth(date.getUTCMonth() - months);
+    return date.toISOString().slice(0, 10);
+  };
+  return {
+    start,
+    previous: [monthsBack(1), addDays(start, -1)],
+    lastYear: [monthsBack(12), addDays(monthsBack(11), -1)],
+    averageRange: [monthsBack(3), addDays(start, -1)],
+    averageCount: 3,
+  };
+}
+
 const valueOrNull = v.union(v.number(), v.null());
 
 /** Figures a manager can lean on when setting a target for the current day, week or month. */
@@ -166,38 +208,8 @@ export const getOverview = query({
     const { params } = resolved;
     const salesSource = resolveBuiltinSalesSource(args.metricId);
     const additive = targetUsesPeriod({ kind: "builtin", id: args.metricId });
-    const period: TargetPeriod = args.period;
     const today = dateKey(args.now, params.timeZone);
-    let start: string;
-    let previous: [string, string];
-    let lastYear: [string, string];
-    let averageRange: [string, string];
-    let averageCount: number;
-    if (period === "day") {
-      start = today;
-      previous = [addDays(today, -1), addDays(today, -1)];
-      lastYear = [addDays(today, -364), addDays(today, -364)];
-      averageRange = [addDays(today, -28), addDays(today, -1)];
-      averageCount = 28;
-    } else if (period === "week") {
-      start = addDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
-      previous = [addDays(start, -7), addDays(start, -1)];
-      lastYear = [addDays(start, -364), addDays(start, -358)];
-      averageRange = [addDays(start, -28), addDays(start, -1)];
-      averageCount = 4;
-    } else {
-      start = `${today.slice(0, 8)}01`;
-      const monthsBack = (months: number) => {
-        const date = new Date(`${start}T12:00:00Z`);
-        date.setUTCMonth(date.getUTCMonth() - months);
-        return date.toISOString().slice(0, 10);
-      };
-      previous = [monthsBack(1), addDays(start, -1)];
-      const lastYearStart = monthsBack(12);
-      lastYear = [lastYearStart, addDays(monthsBack(11), -1)];
-      averageRange = [monthsBack(3), addDays(start, -1)];
-      averageCount = 3;
-    }
+    const { start, previous, lastYear, averageRange, averageCount } = periodRanges(args.period, today);
     const lastYearToDate: [string, string] = [lastYear[0], addDays(lastYear[0], daysBetween(start, today))];
     const compute = ([from, to]: [string, string]) => computeRange(ctx, params, args.metricId, salesSource, from, to);
     const [current, previousResult, lastYearResult, lastYearToDateResult, averageResult] = await Promise.all([
@@ -213,6 +225,68 @@ export const getOverview = query({
       average: average === null ? null : additive ? average / averageCount : average,
       averageCount,
     };
+  },
+});
+
+/** Progress on one metric's target for every accessible location. Empty when none of them has a target. */
+export const getLocationProgress = query({
+  args: { metricId: metricIdValidator, now: v.number() },
+  returns: v.array(v.object({
+    locationId: v.id("locations"),
+    period: targetPeriodValidator,
+    hasTarget: v.boolean(),
+    currency: v.union(v.string(), v.null()),
+    current: valueOrNull,
+    goal: valueOrNull,
+  })),
+  handler: async (ctx, args) => {
+    const resolved = await viewerParams(ctx, args.metricId,
+      { mode: "aggregate", locationIds: null }, { preset: "today" }, args.now);
+    if (!resolved) return [];
+    const { auth, params } = resolved;
+    const rows = await Promise.all(params.locations.map((location) =>
+      ctx.db.query("locationTargets")
+        .withIndex("by_organizationId_and_locationId_and_metricId", (q) =>
+          q.eq("organizationId", auth.organizationId).eq("locationId", location.id).eq("metricId", args.metricId))
+        .unique()));
+    if (rows.every((row) => row === null)) return [];
+    const salesSource = resolveBuiltinSalesSource(args.metricId);
+    const today = dateKey(args.now, params.timeZone);
+    return Promise.all(params.locations.map(async (location, index) => {
+      const target = rows[index];
+      const period = target?.period ?? "week";
+      const { start, previous, lastYear } = periodRanges(period, today);
+      // One location at a time, so missing data at one of them does not hide the others.
+      const locationParams: MetricParams = {
+        ...params,
+        locations: [location],
+        scopeSelectsAllLocations: false,
+        canUseOrganizationSummaryRange: false,
+        skipFreshness: true,
+      };
+      const compute = async ([from, to]: [string, string]) => {
+        try {
+          return await computeRange(ctx, locationParams, args.metricId, salesSource, from, to);
+        } catch (error) {
+          if (error instanceof ConvexError) return null;
+          throw error;
+        }
+      };
+      const [current, base] = await Promise.all([
+        compute([start, today]),
+        target && target.kind !== "amount" ? compute(target.kind === "lastYear" ? lastYear : previous) : null,
+      ]);
+      const baseTotal = base && headline(base);
+      return {
+        locationId: location.id,
+        period,
+        hasTarget: target !== null,
+        currency: current?.currency ?? null,
+        current: current && headline(current),
+        // A percentage of nothing is not a target.
+        goal: target?.kind === "amount" ? target.value : target && baseTotal ? (baseTotal * target.value) / 100 : null,
+      };
+    }));
   },
 });
 
