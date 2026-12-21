@@ -690,57 +690,59 @@ export function LocationStock() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="w-full sm:w-56">
-          <InputGroupAddon align="inline-start">
-            <SearchIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Søg produkt eller kategori..."
-            aria-label="Søg produkt eller kategori"
-          />
-          {search ? (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label="Ryd søgning"
-                onClick={() => setSearch("")}
-              >
-                <XIcon />
-              </InputGroupButton>
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-1 lg:items-center">
+          <InputGroup className="w-full lg:min-w-48 lg:flex-1">
+            <InputGroupAddon align="inline-start">
+              <SearchIcon />
             </InputGroupAddon>
-          ) : null}
-        </InputGroup>
+            <InputGroupInput
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Søg produkt eller kategori..."
+              aria-label="Søg produkt eller kategori"
+            />
+            {search ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label="Ryd søgning"
+                  onClick={() => setSearch("")}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
 
-        <Select
-          value={categoryFilter}
-          onValueChange={(value) => {
-            if (value) setCategoryFilter(value);
-          }}
-        >
-          <SelectTrigger
-            className="w-full sm:w-44"
-            aria-label="Filtrér efter kategori"
+          <Select
+            value={categoryFilter}
+            onValueChange={(value) => {
+              if (value) setCategoryFilter(value);
+            }}
           >
-            <SelectValue appearance="truncate" placeholder="Alle kategorier">
-              {categoryFilter === "all" ? "Alle kategorier" : categoryFilter}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="all">Alle kategorier</SelectItem>
-              {categories.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              className="w-full lg:w-48"
+              aria-label="Filtrér efter kategori"
+            >
+              <SelectValue appearance="truncate" placeholder="Alle kategorier">
+                {categoryFilter === "all" ? "Alle kategorier" : categoryFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">Alle kategorier</SelectItem>
+                {categories.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {item}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
 
-        <div className="max-w-full overflow-x-auto">
+        <div className="w-full overflow-x-auto lg:w-auto lg:shrink-0">
           <ToggleGroup
             value={[statusFilter]}
             onValueChange={(value) => {
@@ -757,20 +759,29 @@ export function LocationStock() {
             }}
             variant="outline"
             spacing={0}
+            className="min-w-full sm:w-full lg:w-fit"
             aria-label="Filtrér efter lagerstatus"
           >
-            <ToggleGroupItem value="all">Alle</ToggleGroupItem>
-            <ToggleGroupItem value="negative">
+            <ToggleGroupItem value="all" className="sm:flex-1 lg:flex-none">
+              Alle
+            </ToggleGroupItem>
+            <ToggleGroupItem value="negative" className="sm:flex-1 lg:flex-none">
               I minus{kpis.negativeCount > 0 ? ` (${kpis.negativeCount})` : ""}
             </ToggleGroupItem>
-            <ToggleGroupItem value="lowOrZero">Nul / lav</ToggleGroupItem>
-            <ToggleGroupItem value="uncounted">Ikke talt</ToggleGroupItem>
-            <ToggleGroupItem value="incoming">På vej ind</ToggleGroupItem>
+            <ToggleGroupItem value="lowOrZero" className="sm:flex-1 lg:flex-none">
+              Nul / lav
+            </ToggleGroupItem>
+            <ToggleGroupItem value="uncounted" className="sm:flex-1 lg:flex-none">
+              Ikke talt
+            </ToggleGroupItem>
+            <ToggleGroupItem value="incoming" className="sm:flex-1 lg:flex-none">
+              På vej ind
+            </ToggleGroupItem>
           </ToggleGroup>
         </div>
 
         {hiddenNonStockedCount > 0 ? (
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Switch
               id="stock-hide-non-stocked"
               checked={hideNonStocked}
@@ -786,7 +797,7 @@ export function LocationStock() {
         ) : null}
 
         {!hasMultipleLocations ? (
-          <div className="ml-auto">{viewControls}</div>
+          <div className="shrink-0 lg:ml-auto">{viewControls}</div>
         ) : null}
       </div>
 
@@ -1002,17 +1013,17 @@ export function LocationStock() {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <TabsList className="w-full sm:w-fit">
-              <TabsTrigger value="location" appearance="standard">
+            <TabsList className="min-w-0 flex-1 sm:w-fit sm:flex-none">
+              <TabsTrigger value="location" appearance="compact">
                 Valgt lokation
               </TabsTrigger>
-              <TabsTrigger value="all" appearance="standard">
+              <TabsTrigger value="all" appearance="compact">
                 Alle lokationer ({locations.length})
               </TabsTrigger>
             </TabsList>
-            {activeScopeTab === "location" && locationId && stock?.length
-              ? viewControls
-              : null}
+            {activeScopeTab === "location" && locationId && stock?.length ? (
+              <div className="shrink-0">{viewControls}</div>
+            ) : null}
           </div>
 
           <TabsContent value="location" appearance="compact">

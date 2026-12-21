@@ -167,9 +167,9 @@ export function CrossLocationStock({
         </Alert>
       ) : null}
 
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <InputGroup className="w-full sm:max-w-xs">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-1 lg:items-center">
+          <InputGroup className="w-full lg:min-w-48 lg:flex-1">
             <InputGroupAddon align="inline-start">
               <SearchIcon />
             </InputGroupAddon>
@@ -198,7 +198,7 @@ export function CrossLocationStock({
               if (value) setCategory(value);
             }}
           >
-            <SelectTrigger className="w-full sm:w-52" aria-label="Filtrér efter kategori">
+            <SelectTrigger className="w-full lg:w-48" aria-label="Filtrér efter kategori">
               <SelectValue appearance="truncate" placeholder="Alle kategorier">
                 {category === "all" ? "Alle kategorier" : category}
               </SelectValue>
@@ -214,44 +214,51 @@ export function CrossLocationStock({
               </SelectGroup>
             </SelectContent>
           </Select>
-
-          <ToggleGroup
-            value={[filter]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (
-                next === "all" ||
-                next === "negative" ||
-                next === "imbalance"
-              ) {
-                setFilter(next);
-              }
-            }}
-            variant="outline"
-            spacing={0}
-            aria-label="Statusfilter for sammenligning"
-          >
-            <ToggleGroupItem value="all">Alle</ToggleGroupItem>
-            <ToggleGroupItem value="imbalance">Ubalance</ToggleGroupItem>
-            <ToggleGroupItem value="negative">I minus</ToggleGroupItem>
-          </ToggleGroup>
-
-          {hiddenNonStockedCount > 0 ? (
-            <div className="flex items-center gap-2 sm:ml-auto">
-              <Switch
-                id="cross-hide-non-stocked"
-                checked={hideNonStocked}
-                onCheckedChange={setHideNonStocked}
-              />
-              <Label
-                htmlFor="cross-hide-non-stocked"
-                className="cursor-pointer"
-              >
-                Skjul ikke-lagerførte ({hiddenNonStockedCount})
-              </Label>
-            </div>
-          ) : null}
         </div>
+
+        <ToggleGroup
+          value={[filter]}
+          onValueChange={(value) => {
+            const next = value[0];
+            if (
+              next === "all" ||
+              next === "negative" ||
+              next === "imbalance"
+            ) {
+              setFilter(next);
+            }
+          }}
+          variant="outline"
+          spacing={0}
+          className="w-full lg:w-fit lg:shrink-0"
+          aria-label="Statusfilter for sammenligning"
+        >
+          <ToggleGroupItem value="all" className="flex-1 lg:flex-none">
+            Alle
+          </ToggleGroupItem>
+          <ToggleGroupItem value="imbalance" className="flex-1 lg:flex-none">
+            Ubalance
+          </ToggleGroupItem>
+          <ToggleGroupItem value="negative" className="flex-1 lg:flex-none">
+            I minus
+          </ToggleGroupItem>
+        </ToggleGroup>
+
+        {hiddenNonStockedCount > 0 ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <Switch
+              id="cross-hide-non-stocked"
+              checked={hideNonStocked}
+              onCheckedChange={setHideNonStocked}
+            />
+            <Label
+              htmlFor="cross-hide-non-stocked"
+              className="cursor-pointer"
+            >
+              Skjul ikke-lagerførte ({hiddenNonStockedCount})
+            </Label>
+          </div>
+        ) : null}
       </div>
 
       {filteredRows.length === 0 ? (
