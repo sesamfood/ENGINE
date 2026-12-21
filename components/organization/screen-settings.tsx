@@ -912,25 +912,31 @@ function ScreenDialog({
               <>
                 <Field data-disabled={saving}>
                   <div className="flex items-center gap-1">
-                    <FieldLabel>Retning</FieldLabel>
+                    <FieldLabel htmlFor="screen-orientation">Retning</FieldLabel>
                     <HelpTooltip
                       label="retning"
                       content="Vælg Stående, hvis skærmen hænger på højkant: indholdet drejes 90° med uret. Vendt drejer det den modsatte vej, så du kan vælge efter, hvordan skærmen er hængt op."
                     />
                   </div>
-                  <ToggleGroup
-                    variant="outline"
-                    className="grid w-full grid-cols-2"
-                    value={[orientation]}
+                  <Select
+                    items={orientationLabels}
+                    value={orientation}
                     disabled={saving}
-                    onValueChange={(value) => pickOrientation((value[0] as Orientation | undefined) ?? orientation)}
+                    onValueChange={(value) => value && pickOrientation(value)}
                   >
-                    {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
-                      <ToggleGroupItem key={value} value={value} className="min-h-11">
-                        {orientationLabels[value]}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
+                    <SelectTrigger id="screen-orientation" className="h-11! w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {(Object.keys(orientationLabels) as Orientation[]).map((value) => (
+                          <SelectItem key={value} value={value} className="min-h-11">
+                            {orientationLabels[value]}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <FieldDescription>Skærmen viser en pil, når du vælger. Vælg den retning, hvor pilen peger opad.</FieldDescription>
                 </Field>
                 <Field data-disabled={saving}>
