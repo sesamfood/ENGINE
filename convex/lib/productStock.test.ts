@@ -406,5 +406,69 @@ test("createSalesStockResolver, consumptionStock, and createForecastConsumptionR
       { productId: f.cashewNutsId, unitId: f.kgUnitId, quantity: 0.4 },
       { productId: f.mayoId, unitId: f.kgUnitId, quantity: 0.6 },
     ]);
+
+    // Directly sold PREP-supplied product with a removable ingredient:
+    // removal line must be recognized (unmappedQuantity === 0) without crediting raw stock
+    const cashewRows = await ctx.db
+      .query("productIngredients")
+      .withIndex("by_organizationId_and_productId", (q) =>
+        q.eq("organizationId", f.organizationId).eq("productId", f.cashewDressingId),
+      )
+      .collect();
+    const cashewNutIngredient = cashewRows.find(
+      (row) => row.ingredientProductId === f.cashewNutsId,
+    )!;
+    await ctx.db.patch("productIngredients", cashewNutIngredient._id, {
+      removable: true,
+    });
+    await ctx.db.insert("onlinePosProductMappings", {
+      organizationId: f.organizationId,
+      integrationId,
+      productId: f.cashewDressingId,
+      onlinePosProductId: 105,
+    });
+    await ctx.db.insert("onlinePosModifierMappings", {
+      organizationId: f.organizationId,
+      integrationId,
+      ingredientProductId: f.cashewNutsId,
+      kind: "removal",
+      onlinePosProductId: 205,
+    });
+    const resolveDirectPrep = createSalesStockResolver(
+      ctx,
+      f.organizationId,
+      integrationId,
+      f.risskovId,
+    );
+    const directResult = await resolveDirectPrep(
+      [
+        {
+          externalId: "2:1",
+          externalProductId: "105",
+          quantity: 1,
+          occurredAt: f.now,
+          revenue: 2500,
+        },
+        {
+          externalId: "2:2",
+          externalProductId: "205",
+          quantity: 1,
+          occurredAt: f.now,
+          revenue: 0,
+        },
+      ],
+      "card",
+    );
+    expect(directResult.unmappedQuantity).toBe(0);
+    expect(directResult.entries).toEqual([
+      {
+        productId: f.cashewDressingId,
+        unitId: f.kgUnitId,
+        quantity: 1,
+        isRefund: false,
+        externalId: "2:1",
+        occurredAt: f.now,
+      },
+    ]);
   });
 });

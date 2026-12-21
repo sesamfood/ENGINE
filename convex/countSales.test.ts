@@ -427,6 +427,9 @@ test("buildCountWasteReport uses pre-aggregated stockMovements when onlinePosSto
       stockRevision: 5,
     });
     const connection = (await ctx.db.get("onlinePosLocationIntegrations", connectionId))!;
+    await ctx.db.patch("onlinePosIntegrations", connection.masterIntegrationId!, {
+      stockSyncStartedAt: from - DAY_MS,
+    });
     await ctx.db.insert("onlinePosStockSyncStatus", {
       organizationId: org._id,
       locationId,
@@ -436,6 +439,8 @@ test("buildCountWasteReport uses pre-aggregated stockMovements when onlinePosSto
       updatedAt: to,
       lastSuccessAt: to,
       syncedThroughAt: to + HOUR_MS,
+      salesStatusId: syncStatus!._id,
+      orderRevisionsVersion: 1,
       salesRevision: 5,
       mappingRevision: 1,
       connectionId,
@@ -760,4 +765,228 @@ test("buildCountWasteReport uses salesProductDaily for interior days in non-stoc
       wasteQuantity: 2,
     },
   ]);
+});
+
+test("buildCountWasteReport falls back to raw salesLines when Count starts before stockSyncStartedAt even with stockSyncSinceLastCount", async () => {
+  const t = convexTest(schema, modules);
+  const {
+    org,
+    asUser,
+    from,
+    to,
+    locationId,
+    productId,
+    unitId,
+    connectionId,
+    countId,
+  } = await setupCountSalesFixture(t);
+
+  await t.run(async (ctx) => {
+    const activationAt = from + DAY_MS; // After `from`, before `to`
+    const syncStatus = await ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", org._id).eq("locationId", locationId),
+      )
+      .unique();
+    await ctx.db.patch("onlinePosSyncStatus", syncStatus!._id, {
+      stockRevision: 2,
+    });
+    const connection = (await ctx.db.get("onlinePosLocationIntegrations", connectionId))!;
+    await ctx.db.patch("onlinePosIntegrations", connection.masterIntegrationId!, {
+      stockSyncStartedAt: activationAt,
+      stockSyncSinceLastCount: true,
+    });
+    await ctx.db.insert("onlinePosStockSyncStatus", {
+      organizationId: org._id,
+      locationId,
+      runToken: "run-2",
+      activationAt,
+      state: "idle",
+      updatedAt: to,
+      lastSuccessAt: to,
+      syncedThroughAt: to + HOUR_MS,
+      salesStatusId: syncStatus!._id,
+      orderRevisionsVersion: 1,
+      salesRevision: 2,
+      mappingRevision: 1,
+      connectionId,
+      connectedAt: connection.connectedAt,
+      unmappedQuantity: 0,
+    });
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "count",
+      quantity: 10,
+      occurredAt: to,
+      sourceId: countId,
+      previousCountAt: from,
+      previousCountQuantity: 20,
+      salesDeducted: true,
+    });
+    // Raw sale before activationAt (not logged in stockMovements)
+    const saleTime = from + HOUR_MS;
+    const orderId = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: saleTime,
+      dayStart: Date.UTC(2026, 5, 8, 0, 0),
+      orderNumber: 301,
+      revenue: 70_000,
+      itemCount: 7,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: saleTime,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId,
+      occurredAt: saleTime,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 7,
+      unitPrice: 10_000,
+      revenue: 70_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "301:1",
+    });
+  });
+
+  const report = await asUser.query(api.countSales.buildCountWasteReport, {
+    countId,
+  });
+
+  expect(report.salesIncluded).toBe(true);
+  // Must read the 7 pre-activation sales from raw salesLines, not 0 from stockMovements
+  expect(report.rows).toEqual([
+    {
+      productName: "Burger",
+      defaultUnitName: "stk",
+      expectedQuantity: 20,
+      salesQuantity: 7,
+      countedQuantity: 10,
+      wasteQuantity: 3,
+    },
+  ]);
+});
+
+test("buildCountWasteReport subtracts refund-to-waste included at Count on the stockMovements fast path", async () => {
+  const t = convexTest(schema, modules);
+  const {
+    org,
+    asUser,
+    from,
+    locationId,
+    productId,
+    unitId,
+    connectionId,
+    countId,
+  } = await setupCountSalesFixture(t);
+
+  await t.run(async (ctx) => {
+    // Place submittedAt after Date.now() so the inserted wasteRegistrations row has _creationTime <= submittedAt
+    const futureTo = Date.now() + HOUR_MS;
+    await ctx.db.patch("counts", countId, { submittedAt: futureTo });
+    const syncStatus = await ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", org._id).eq("locationId", locationId),
+      )
+      .unique();
+    await ctx.db.patch("onlinePosSyncStatus", syncStatus!._id, {
+      syncedThroughAt: futureTo + HOUR_MS,
+      stockRevision: 3,
+    });
+    const connection = (await ctx.db.get("onlinePosLocationIntegrations", connectionId))!;
+    await ctx.db.patch("onlinePosIntegrations", connection.masterIntegrationId!, {
+      stockSyncStartedAt: from - DAY_MS,
+    });
+    await ctx.db.insert("onlinePosStockSyncStatus", {
+      organizationId: org._id,
+      locationId,
+      runToken: "run-3",
+      activationAt: from - DAY_MS,
+      state: "idle",
+      updatedAt: futureTo,
+      lastSuccessAt: futureTo,
+      syncedThroughAt: futureTo + HOUR_MS,
+      salesStatusId: syncStatus!._id,
+      orderRevisionsVersion: 1,
+      salesRevision: 3,
+      mappingRevision: 1,
+      connectionId,
+      connectedAt: connection.connectedAt,
+      unmappedQuantity: 0,
+    });
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "count",
+      quantity: 10,
+      occurredAt: futureTo,
+      sourceId: countId,
+      previousCountAt: from,
+      previousCountQuantity: 20,
+      salesDeducted: true,
+    });
+    // Gross sale of 6 in stockMovements; 1 refund-to-waste was already deducted from expectedQuantity (19)
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "sale",
+      quantity: -6,
+      occurredAt: from + HOUR_MS,
+    });
+    const items = await ctx.db
+      .query("countReconciliationItems")
+      .withIndex("by_organizationId_and_countId", (q) =>
+        q.eq("organizationId", org._id).eq("countId", countId),
+      )
+      .collect();
+    await ctx.db.patch("countReconciliationItems", items[0]._id, {
+      expectedQuantity: 19,
+      countedQuantity: 14,
+    });
+    await ctx.db.insert("wasteRegistrations", {
+      organizationId: org._id,
+      locationId,
+      locationName: "Centrum",
+      productId,
+      productName: "Burger",
+      unitId,
+      unitName: "stk",
+      quantity: 1,
+      quantityKey: "1",
+      factorToDefault: 1,
+      defaultUnitId: unitId,
+      defaultUnitName: "stk",
+      defaultQuantity: 1,
+      status: "active",
+      source: "onlinePos",
+      activeIn30Days: true,
+      activeIn90Days: true,
+      registeredAt: from + 2 * HOUR_MS,
+      registeredBy: "system",
+      registeredByName: "OnlinePOS",
+    });
+  });
+
+  const report = await asUser.query(api.countSales.buildCountWasteReport, {
+    countId,
+  });
+
+  expect(report.salesIncluded).toBe(true);
+  // Sales: 6 (stockMovements) - 1 (includedAtCount refund-to-waste) = 5
+  // Waste: expected (19) - sales (5) - counted (14) = 0 -> omitted from waste rows
+  expect(report.rows).toEqual([]);
 });

@@ -34,7 +34,10 @@ import {
   setStock,
   toDefaultUnit,
 } from "./lib/stock";
-import { createProductStockResolver } from "./lib/productStock";
+import {
+  createProductStockResolver,
+  loadInternallySuppliedProducts,
+} from "./lib/productStock";
 import { unitNameFor } from "../lib/unit-system";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import {
@@ -1859,7 +1862,13 @@ export const listLocationStockPage = query({
     );
     return {
       ...result,
-      page: await hydrateLocationStock(ctx, organizationId, products, stockByProductId),
+      page: await hydrateLocationStock(
+        ctx,
+        organizationId,
+        args.locationId,
+        products,
+        stockByProductId,
+      ),
     };
   },
 });
@@ -1904,16 +1913,28 @@ export const listLocationStock = query({
         locationHasProduct(productAccess, product._id) ||
         (stockByProductId.get(product._id)?.quantity ?? 0) > 0,
     );
-    return await hydrateLocationStock(ctx, organizationId, products, stockByProductId);
+    return await hydrateLocationStock(
+      ctx,
+      organizationId,
+      args.locationId,
+      products,
+      stockByProductId,
+    );
   },
 });
 
 async function hydrateLocationStock(
   ctx: QueryCtx,
   organizationId: string,
+  locationId: Id<"locations">,
   products: Doc<"products">[],
   stockByProductId: ReadonlyMap<Id<"products">, Doc<"locationStock">>,
 ) {
+  const suppliedProducts = await loadInternallySuppliedProducts(
+    ctx,
+    organizationId,
+    locationId,
+  );
   const categoryCache = new Map<
     Id<"categories">,
     Promise<Doc<"categories"> | null>
@@ -1995,7 +2016,7 @@ async function hydrateLocationStock(
             : [];
         }),
         lastCountedAt: stock?.lastCountedAt ?? null,
-        hasIngredients: ingredient !== null,
+        hasIngredients: ingredient !== null && !suppliedProducts.has(product._id),
       };
     }),
   );

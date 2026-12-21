@@ -316,25 +316,31 @@ async function loadOnlinePos(
 
     // Fast path: when OnlinePOS stock sync is complete and up-to-date for this Count,
     // read pre-aggregated daily sale buckets from stockMovements instead of scanning raw salesLines.
-    const stockLogCoveredFrom =
-      master?.stockSyncSinceLastCount &&
-      stockStatus &&
-      connection &&
-      stockStatus.activationAt >= connection.connectedAt
-        ? (historyStart ?? Infinity)
-        : Math.max(
-            stockStatus?.activationAt ?? Infinity,
-            connection?.connectedAt ?? Infinity,
-          );
-    const stockStatusReady =
+    const stockLogCoveredFrom = Math.max(
+      stockStatus?.activationAt ?? Infinity,
+      connection?.connectedAt ?? Infinity,
+    );
+    const stockStatusCurrent =
       stockStatus !== null &&
       connection !== null &&
-      stockStatus.state === "idle" &&
-      stockStatus.unmappedQuantity === 0 &&
+      master?.stockSyncEnabled === true &&
+      stockStatus.activationAt === master.stockSyncStartedAt &&
+      stockStatus.salesStatusId === status?._id &&
+      stockStatus.orderRevisionsVersion === 1 &&
       stockStatus.connectionId === connection._id &&
       stockStatus.connectedAt === connection.connectedAt &&
-      stockStatus.mappingRevision === (master?.stockMappingRevision ?? 0) &&
-      stockStatus.salesRevision === (status?.stockRevision ?? 0) &&
+      stockStatus.mappingRevision === (master.stockMappingRevision ?? 0) &&
+      stockStatus.salesRevision === (status?.stockRevision ?? 0);
+    const stockStatusReady =
+      stockStatusCurrent &&
+      stockStatus.state === "idle" &&
+      stockStatus.unmappedQuantity === 0 &&
+      !(
+        stockStatus.recalculation &&
+        stockStatus.recalculation.stockDoneAt === undefined
+      ) &&
+      status?.dayStartRerollToken === undefined &&
+      status?.pendingReconcileDayStart === undefined &&
       stockStatus.syncedThroughAt !== undefined &&
       stockStatus.syncedThroughAt >= to &&
       stockLogCoveredFrom <= from;
@@ -363,7 +369,9 @@ async function loadOnlinePos(
       const allRowsLogged = report.rows.every((row) => {
         const logged = countMovementByProduct.get(row.productId);
         return (
-          logged?.previousCountAt !== undefined &&
+          logged?.salesDeducted === true &&
+          logged.occurredAt === report.submittedAt &&
+          logged.previousCountAt !== undefined &&
           logged.previousCountAt === row.expectedSinceAt
         );
       });
@@ -505,7 +513,7 @@ async function loadOnlinePos(
       .take(MAX_WASTE_SALES_LINES + 1);
     if (lines.length > MAX_WASTE_SALES_LINES) {
       health.usable = false;
-      if (stockStatus && stockStatus.unmappedQuantity > 0) {
+      if (stockStatusCurrent && stockStatus.unmappedQuantity > 0) {
         health.reason = "nogle OnlinePOS-salg mangler produktkoblinger";
         return {
           health,
