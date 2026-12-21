@@ -102,8 +102,9 @@ export function AdministrationHeader() {
   const canManageScreens = usePermission("screens.manage");
   const kioskMode = Boolean(useKiosk()?.kioskModeEnabled);
   const screensPath = `${administrationPath}/screens`;
-  const inScreens = pathname.startsWith(screensPath) && canManageScreens && !kioskMode;
   const onScreenMedia = pathname === `${screensPath}/media`;
+  // Not on a screen's playlist, which has its own way back.
+  const inScreens = (pathname === screensPath || onScreenMedia) && canManageScreens && !kioskMode;
   const inUsers = pathname.startsWith(`${administrationPath}/users`);
   const visibleUserSections = userSections.filter((item) =>
     item.permission === "members.manage" ? canManageMembers : canManageRoles,

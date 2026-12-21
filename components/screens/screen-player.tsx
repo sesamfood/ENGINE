@@ -1,6 +1,6 @@
 "use client";
 
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowUpIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -160,7 +160,7 @@ export function ScreenPlayer({
     }
   }, [savedJson]);
   const player = live === undefined ? saved : live;
-  const convex = useConvex();
+  const { isWebSocketConnected } = useConvexConnectionState();
   const heartbeat = useMutation(api.screens.heartbeat);
   const reportPlaying = useMutation(api.screens.reportPlaying);
   const [index, setIndex] = useState(0);
@@ -168,7 +168,9 @@ export function ScreenPlayer({
 
   const items = player?.items;
   // Other screen changes re-run the query; only a real playlist change should restart playback.
-  const playlistKey = items?.map((item) => `${item.key}:${item.seconds}:${item.fit}`).join("|") ?? "";
+  // mediaId is in the key because playlists saved before it existed lack it.
+  const playlistKey =
+    items?.map((item) => `${item.key}:${item.mediaId}:${item.seconds}:${item.fit}`).join("|") ?? "";
   const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -220,9 +222,9 @@ export function ScreenPlayer({
   // Not reported without network: the client would queue every slide and send them all later.
   const playingMediaId = playing ? current?.mediaId : undefined;
   useEffect(() => {
-    if (preview || !playingMediaId || !convex.connectionState().isWebSocketConnected) return;
+    if (preview || !playingMediaId || !isWebSocketConnected) return;
     void reportPlaying({ token, mediaId: playingMediaId }).catch(() => undefined);
-  }, [convex, playingMediaId, preview, reportPlaying, token]);
+  }, [isWebSocketConnected, playingMediaId, preview, reportPlaying, token]);
 
   const next = useCallback(
     () => setIndex((value) => (value + 1) % Math.max(playlist.length, 1)),

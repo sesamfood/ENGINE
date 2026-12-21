@@ -596,6 +596,13 @@ export const deleteMedia = mutation({
         updatedAt: Date.now(),
       });
     }
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+      .take(MAX_SCREENS);
+    for (const row of playing) {
+      if (row.mediaId === media._id) await ctx.db.delete("screenPlaying", row._id);
+    }
     await ctx.db.delete("screenMedia", media._id);
     await preserveStorageOwnership(ctx, auth.organizationId, media.storageId);
     return null;
