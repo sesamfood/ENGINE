@@ -1121,6 +1121,8 @@ export default defineSchema({
     expiry: v.optional(expiryValidator),
     // Including VAT, in integer minor units.
     salesPrice: v.optional(v.number()),
+    // Cost price per default unit, excluding VAT, in integer minor units.
+    costPrice: v.optional(v.number()),
     // Own allergens; ingredients add theirs when read.
     allergens: v.optional(v.array(allergenValidator)),
     status: v.union(v.literal("active"), v.literal("archived")),

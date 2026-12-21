@@ -334,6 +334,13 @@ const productWriteFields = {
     .nullable()
     .optional()
     .describe("Salgspris i mindste valutaenhed (fx øre: 4900 = 49,00 kr.), eller null."),
+  costPrice: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullable()
+    .optional()
+    .describe("Kostpris pr. standardenhed ekskl. moms i mindste valutaenhed (fx øre: 2500 = 25,00 kr.), eller null."),
   allergens: z
     .array(z.enum(allergenIds))
     .optional()
