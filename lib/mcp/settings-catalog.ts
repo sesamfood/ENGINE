@@ -41,6 +41,7 @@ export const SETTINGS_SECTION_IDS = [
   "integrations",
   "integration.onlinepos",
   "integration.economic",
+  "cashForecast",
   "integration.abcatering",
 ] as const;
 
@@ -1162,6 +1163,99 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         defaultValue: 5820,
         constraints: "Positivt heltal.",
         guidance: "Match præcis kontoplanen i e-conomic.",
+      },
+    ],
+  },
+  {
+    id: "cashForecast",
+    title: "Likviditet",
+    category: "data-og-integrationer",
+    scope: "organization",
+    integration: "economic",
+    requiresConnectedIntegration: true,
+    requiredPermissions: ["finance.settings"],
+    requiresAllLocations: true,
+    summary:
+      "Indstiller likviditetsoverblikket under Økonomi: kreditgrænse, udbetalingsregler, varekøb, løn, moms, faste udgifter, engangsbeløb og kundefakturaer.",
+    guidance: {
+      whenToUse:
+        "Når organisationen vil se en prognose for banksaldoen de næste 28 dage under Økonomi.",
+      questionsToAsk: [
+        "Hvor stor er kreditgrænsen i banken?",
+        "Hvornår udbetales hver betalingstype til banken, og hvor stor en andel tilbageholdes i gebyr, provision eller husleje?",
+        "Slås Wolt-salg også ind i kassen, og hvilken betalingstype bruges i så fald?",
+        "Hvilke leverandører står for varekøbet, hvor stor en andel af salget udgør de, og hvad er betalingsfristen?",
+        "Hvor meget koster løn ud over beløbet i Workfeed, og hvornår betales nettoløn, skat og feriepenge?",
+        "Hvilke momsbetalinger, faste udgifter og engangsbeløb er aftalt, og hvornår betales de?",
+      ],
+      recommendedDefaults:
+        "includeCustomerInvoices: false. Der er ingen standard for beløb, procenter og datoer. Spørg brugeren, og gæt ikke.",
+      caveats: [
+        "Kræver, at e-conomic er aktiveret og forbundet under Administration → Integrationer.",
+        "Lister erstattes helt. Læs de nuværende værdier først, og send hele listen med ændringen.",
+        "Banksaldoen kan ikke ændres via MCP. Den indtastes under Økonomi (/finance).",
+        "Husleje, der allerede er trukket fra en udbetaling, må ikke også oprettes som fast udgift.",
+        "Kobl en fast udgift til leverandøren (supplierId), hvis den også kommer som faktura. Ellers tælles den to gange.",
+      ],
+    },
+    fields: [
+      {
+        name: "creditLimit",
+        type: "integer | null",
+        description: "Kreditgrænsen i øre. 0 betyder, at der ikke er en kassekredit.",
+        defaultValue: null,
+        constraints: "0 eller et positivt heltal, eller null hvis den ikke er oplyst.",
+        guidance: "Brug beløbet fra bankaftalen.",
+      },
+      {
+        name: "includeCustomerInvoices",
+        type: "boolean",
+        description: "Om ubetalte kundefakturaer regnes som indbetalinger på forfaldsdagen.",
+        defaultValue: false,
+        guidance: "Slå kun til, hvis kunderne normalt betaler til tiden.",
+      },
+      {
+        name: "payoutRules",
+        type: "array<{ id, name, paymentTypes: string[], locationId: string | null, schedule, withheldPercent }>",
+        description:
+          "Hvornår salg når banken. schedule er { type: 'none' }, { type: 'daily', bankingDays }, { type: 'weekly', periodEndWeekday, payoutWeekday } eller { type: 'semiMonthly', delayDays }. Ugedage er 0 (søndag) til 6 (lørdag).",
+        defaultValue: [],
+        constraints:
+          "Højst 100 regler. Hver betalingstype kan kun have én regel pr. lokation. En regel med locationId går forud for en regel med null. bankingDays 1-30, delayDays 1-31, withheldPercent 0-100.",
+        guidance:
+          "Se betalingstyperne i options.paymentTypes. Brug 'integration:wolt' for Wolt-salg og { type: 'none' } for kontanter. Tilføj husleje, der trækkes af udbetalingen, i withheldPercent.",
+      },
+      {
+        name: "woltPosPaymentTypes",
+        type: "string[] | null",
+        description: "Betalingstyper i kassen med det samme salg som Wolt-integrationen. [] betyder, at Wolt ikke slås ind i kassen. null betyder ikke besvaret.",
+        defaultValue: null,
+        guidance: "Kun relevant, når options.hasWoltSales er true. Kassens tal bruges, når Wolt også slås ind dér.",
+      },
+      {
+        name: "purchaseRules",
+        type: "array<{ id, supplierId, supplierName, salesPercent, paymentTermDays }>",
+        description: "Skøn for varekøb, der ikke er faktureret endnu, som andel af salget pr. leverandør.",
+        defaultValue: [],
+        constraints: "Én regel pr. leverandør. salesPercent 0-100, paymentTermDays 0-120.",
+        guidance: "Find supplierId med operationen economic.listSuppliers. Skønnet dækker kun dage efter leverandørens seneste faktura.",
+      },
+      {
+        name: "payroll",
+        type: "{ periodStartDay, addedPercent, salary: { day, nextMonth }, tax: { percent, day, nextMonth }, holidayPay: { percent, day, nextMonth } } | null",
+        description:
+          "Lønnen er Workfeeds løn plus addedPercent. tax.percent og holidayPay.percent er andele af den samlede løn, og resten er nettoløn. nextMonth regnes fra måneden, hvor lønperioden slutter.",
+        defaultValue: null,
+        constraints: "periodStartDay 1-28, addedPercent 0-200, day 1-31. Skat og feriepenge må højst udgøre 100 procent tilsammen.",
+        guidance: "Brug options.workfeedPeriodStartDay som forslag til periodStartDay. Løn uden for Workfeed oprettes som fast udgift.",
+      },
+      {
+        name: "cashItems",
+        type: "array<{ id, type: 'fixed' | 'oneOff' | 'vat', label, amount, direction: 'in' | 'out', interval: 'once' | 'monthly' | 'quarterly' | 'yearly', date, supplierId, supplierName, locationId }>",
+        description: "Faste udgifter, engangsbeløb og momsbetalinger. amount er et positivt beløb i øre inkl. moms, og date (YYYY-MM-DD) er første betalingsdag.",
+        defaultValue: [],
+        constraints: "Højst 300. Kun 'fixed' kan gentages. Kun 'oneOff' kan have direction 'in'. supplierId, supplierName og locationId kan være null.",
+        guidance: "Opret hver momsbetaling for sig med beløb og dato.",
       },
     ],
   },

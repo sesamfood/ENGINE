@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
 import { z } from "zod";
+import type { AccountingData } from "../../../../lib/cash-forecast";
 
 // Classic REST API: https://restdocs.e-conomic.com/
 const REST = "https://restapi.e-conomic.com";
@@ -30,8 +31,10 @@ const selfSchema = z.object({
 const journalSchema = z.object({ journalNumber: identifier, name: z.string().max(1_000).default("") });
 const yearSchema = z.object({ year: z.string().max(20), fromDate: isoDate, toDate: isoDate });
 const supplierSchema = z.object({ supplierNumber: identifier, name: z.string().max(1_000).default("") });
+const invoiceNumber = z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional();
 const supplierInvoiceSchema = z.object({
   entryNumber: identifier,
+  supplierInvoiceNumber: invoiceNumber,
   date: isoDate,
   dueDate: isoDate.optional(),
   text: z.string().max(1_000).optional(),
@@ -48,6 +51,7 @@ const journalEntrySchema = z.object({
   exchangeRate: z.number().positive().optional(),
   account: z.object({ accountNumber: identifier }).optional(),
   supplier: z.object({ supplierNumber: identifier }).optional(),
+  supplierInvoiceNumber: invoiceNumber,
   voucher: z.object({ voucherNumber }).optional(),
 });
 const currencyCode = z.string().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase());
@@ -72,6 +76,11 @@ const draftEntrySchema = journalEntrySchema.extend({
   currency: z.object({ code: currencyCode }).optional(),
   contraAccount: z.object({ accountNumber: identifier }).optional(),
   customer: z.object({ customerNumber: identifier }).optional(),
+});
+const unpaidInvoiceSchema = z.object({
+  dueDate: isoDate.optional(),
+  remainderInBaseCurrency: amount,
+  recipient: z.object({ name: z.string().max(1_000).default("") }).optional(),
 });
 const accountSchema = z.object({ accountNumber: identifier, name: z.string().max(1_000).default(""), balance: amount.optional() });
 
@@ -218,6 +227,7 @@ async function openSupplierInvoices(credentials: EconomicCredentials, today: str
       dueDate: entry.dueDate ?? null,
       text: entry.text ?? "",
       voucherNumber: entry.voucherNumber ?? null,
+      invoiceNumber: entry.supplierInvoiceNumber || null,
       // Supplier invoices are credits, so the amount to pay is the negated remainder. Minor units.
       amount: Math.round(-entry.remainderInBaseCurrency * 100),
     }]
@@ -235,6 +245,7 @@ async function bankJournalEntries(credentials: EconomicCredentials, journalNumbe
     voucherNumber: entry.voucher?.voucherNumber || null,
     accountNumber: entry.account?.accountNumber ?? null,
     supplierNumber: entry.supplier?.supplierNumber ?? null,
+    invoiceNumber: entry.supplierInvoiceNumber || null,
     // Journal amounts are in the entry currency, and exchangeRate is per 100 units. Minor units in base currency.
     amount: Math.round(entry.amount * (entry.exchangeRate ?? 100)),
   }));
@@ -266,13 +277,74 @@ export async function getEconomicFinanceData(credentials: EconomicCredentials, o
   const supplierName = (number: number | null) => number === null ? null : names.get(number) ?? `Leverandør ${number}`;
   return {
     payments: invoices
-      .map(({ supplierNumber, ...invoice }) => ({ ...invoice, supplierName: supplierName(supplierNumber) ?? "" }))
+      .map(({ entryNumber, supplierNumber, date, dueDate, text, voucherNumber, amount }) =>
+        ({ entryNumber, date, dueDate, text, voucherNumber, amount, supplierName: supplierName(supplierNumber) ?? "" }))
       .sort((a, b) => (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date) || a.entryNumber - b.entryNumber),
     journalError: journalResult.error,
     journalEntries: journal === null ? null : journal
-      .map(({ supplierNumber, ...entry }) => ({ ...entry, supplierName: supplierName(supplierNumber) }))
+      .map(({ key, supplierNumber, date, dueDate, text, voucherNumber, accountNumber, amount }) =>
+        ({ key, date, dueDate, text, voucherNumber, accountNumber, amount, supplierName: supplierName(supplierNumber) }))
       .sort((a, b) => a.date.localeCompare(b.date)),
     bankAccountError: accountResult.error,
     bankBalance: account?.balance === undefined ? null : Math.round(account.balance * 100),
+  };
+}
+
+export async function listEconomicSuppliers(credentials: EconomicCredentials) {
+  const suppliers = await list(credentials, "/suppliers", supplierSchema);
+  requireEntryLimit(suppliers.length, "Leverandørerne kan ikke vises.");
+  return suppliers
+    .map((supplier) => ({ id: String(supplier.supplierNumber), name: supplier.name || `Leverandør ${supplier.supplierNumber}` }))
+    .sort((a, b) => a.name.localeCompare(b.name, "da"));
+}
+
+async function lastInvoiceDates(credentials: EconomicCredentials, from: string, today: string) {
+  const years = (await list(credentials, "/accounting-years", yearSchema)).filter((year) => year.fromDate <= today && year.toDate >= from);
+  const entries = (await Promise.all(years.map((year) => list(
+    credentials, `/accounting-years/${encodeURIComponent(year.year)}/entries`, supplierInvoiceSchema,
+    `entryType$eq:supplierInvoice$and:date$gte:${from}$and:supplier.supplierNumber$gt:0`,
+  )))).flat();
+  const dates: Record<string, string> = {};
+  for (const entry of entries) {
+    if (!entry.supplier) continue;
+    const id = String(entry.supplier.supplierNumber);
+    if (!dates[id] || entry.date > dates[id]) dates[id] = entry.date;
+  }
+  return dates;
+}
+
+/** e-conomic's data in the shape the cash forecast uses for any accounting system. */
+export async function getEconomicAccountingData(
+  credentials: EconomicCredentials,
+  options: { today: string; billsFrom: string; journalNumber: number | null; bankAccountNumber: number; includeReceivables: boolean },
+): Promise<AccountingData> {
+  const { journalNumber } = options;
+  const [invoices, journal, receivables, lastBillDates] = await Promise.all([
+    openSupplierInvoices(credentials, options.today),
+    journalNumber === null ? { value: null, error: null } : section(() => bankJournalEntries(credentials, journalNumber, options.bankAccountNumber)),
+    options.includeReceivables ? section(() => list(credentials, "/invoices/unpaid", unpaidInvoiceSchema)) : { value: null, error: null },
+    lastInvoiceDates(credentials, options.billsFrom, options.today),
+  ]);
+  const names = await supplierNames(credentials, [
+    ...invoices.map((invoice) => invoice.supplierNumber),
+    ...(journal.value ?? []).flatMap((entry) => entry.supplierNumber === null ? [] : [entry.supplierNumber]),
+  ]);
+  const supplierName = (number: number) => names.get(number) || `Leverandør ${number}`;
+  return {
+    bills: invoices.map((invoice) => ({
+      supplierId: String(invoice.supplierNumber), supplierName: supplierName(invoice.supplierNumber),
+      date: invoice.date, dueDate: invoice.dueDate, amount: invoice.amount, invoiceNumber: invoice.invoiceNumber,
+    })),
+    payments: journal.value?.map((entry) => ({
+      supplierId: entry.supplierNumber === null ? null : String(entry.supplierNumber),
+      supplierName: entry.supplierNumber === null ? null : supplierName(entry.supplierNumber),
+      date: entry.date, amount: entry.amount, invoiceNumber: entry.invoiceNumber,
+    })) ?? null,
+    paymentsError: journal.error,
+    receivables: receivables.value?.map((invoice) => ({
+      customerName: invoice.recipient?.name || "Kunde", dueDate: invoice.dueDate ?? null, amount: minor(invoice.remainderInBaseCurrency),
+    })) ?? null,
+    receivablesError: receivables.error,
+    lastBillDates,
   };
 }

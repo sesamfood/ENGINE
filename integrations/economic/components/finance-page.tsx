@@ -1,127 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useAction, useMutation } from "convex/react";
+import { useAction } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { PencilIcon, RefreshCwIcon } from "lucide-react";
-import { toast } from "sonner";
+import { RefreshCwIcon } from "lucide-react";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useAccess, usePermission } from "@/components/app-shell";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
+import { formatDate, useMoney } from "@/components/finance/amounts";
+import { CashForecastOverview } from "@/components/finance/cash-forecast";
 import { RowsSkeleton } from "@/components/page-skeletons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
-import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/convex/_generated/api";
 import { useActiveOrganization } from "@/lib/active-organization";
 import { getUserErrorMessage } from "@/lib/user-errors";
+import { BankBalanceButton, balanceEntered, type Connection, type Overview } from "./bank-balance";
 
-type Overview = FunctionReturnType<typeof api.economicFinance.getOverview>;
-type Connection = NonNullable<Overview["connection"]>;
 type FinanceData = FunctionReturnType<typeof api.economicFinance.fetchData>;
-
-const dateFormatter = new Intl.DateTimeFormat("da-DK", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const formatDate = (value: string) => dateFormatter.format(new Date(`${value}T00:00:00Z`));
-
-function useMoney(currency: string) {
-  return useCallback((minor: number) => new Intl.NumberFormat("da-DK", { style: "currency", currency }).format(minor / 100), [currency]);
-}
-
-// Danish format: optional "." thousands groups and "," decimals, for example -1.250.000,50.
-function parseAmount(value: string) {
-  const match = /^(-?)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/.exec(value.trim());
-  if (!match) return null;
-  const minor = Number(match[2].replaceAll(".", "")) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
-  return match[1] ? -minor : minor;
-}
-
-function BankBalanceCard({ organizationId, connection, balance, error, canEdit, loading }: {
-  organizationId: string; connection: Connection; balance: number | null | undefined; error: string | null | undefined; canEdit: boolean; loading: boolean;
-}) {
-  const money = useMoney(connection.currency);
-  const setManualBankBalance = useMutation(api.economicFinance.setManualBankBalance);
-  const manual = connection.manualBankBalance;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const parsed = draft === null ? null : parseAmount(draft);
-
-  async function save(amount: number | null) {
-    setSaving(true);
-    try {
-      await setManualBankBalance({ expectedOrganizationId: organizationId, expectedBankAccountNumber: connection.bankAccountNumber, expectedConnectedAt: connection.connectedAt, amount });
-      toast.success(amount === null ? "Den indtastede banksaldo er fjernet" : "Banksaldoen er gemt");
-      setDraft(null);
-    } catch (error) {
-      toast.error(getUserErrorMessage(error, "Banksaldoen kunne ikke gemmes. Prøv igen."));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle appearance="compact" className="flex items-center">
-          Banksaldo
-          <HelpTooltip label="banksaldo" content={`Den bogførte saldo på konto ${connection.bankAccountNumber} i e-conomic. Den følger først banken, når bankposteringerne er bogført. Indtast den aktuelle saldo fra banken, hvis den er mere præcis.`} />
-        </CardTitle>
-        {canEdit && draft === null ? (
-          <CardAction>
-            <Button variant="outline" className="min-h-11" onClick={() => setDraft(manual ? String(manual.amount / 100).replace(".", ",") : "")}>
-              <PencilIcon data-icon="inline-start" />Indtast saldo
-            </Button>
-          </CardAction>
-        ) : null}
-      </CardHeader>
-      <CardContent appearance="stacked" className="flex flex-col">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <p className="text-sm text-muted-foreground">e-conomic, konto {connection.bankAccountNumber}</p>
-            <p className="text-2xl font-semibold tabular-nums">
-              {loading ? <Spinner /> : balance === null || balance === undefined ? "Ikke tilgængelig" : money(balance)}
-            </p>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          </div>
-          <div>
-            <p className="text-sm text-muted-foreground">Indtastet banksaldo</p>
-            <p className="text-2xl font-semibold tabular-nums">{manual ? money(manual.amount) : "Ikke indtastet"}</p>
-            {manual ? (
-              <p className="text-sm text-muted-foreground">
-                {new Date(manual.enteredAt).toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" })} af {manual.enteredByName}
-              </p>
-            ) : null}
-          </div>
-        </div>
-        {draft !== null ? (
-          <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (parsed !== null) void save(parsed); }}>
-            <Field data-invalid={draft.trim() !== "" && parsed === null} className="sm:max-w-xs">
-              <FieldLabel htmlFor="finance-bank-balance">Nuværende banksaldo ({connection.currency})</FieldLabel>
-              <Input id="finance-bank-balance" className="h-11" inputMode="decimal" autoFocus disabled={saving}
-                value={draft} onChange={(event) => setDraft(event.target.value)} aria-invalid={draft.trim() !== "" && parsed === null} />
-              {draft.trim() !== "" && parsed === null ? <FieldError>Angiv et beløb, for eksempel 125.000,50.</FieldError> : null}
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" className="min-h-11" disabled={saving || parsed === null}>
-                {saving ? <Spinner data-icon="inline-start" /> : null}Gem saldo
-              </Button>
-              {manual ? <Button type="button" variant="outline" className="min-h-11" disabled={saving} onClick={() => void save(null)}>Fjern indtastet saldo</Button> : null}
-              <Button type="button" variant="ghost" className="min-h-11" disabled={saving} onClick={() => setDraft(null)}>Annullér</Button>
-            </div>
-          </form>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
 
 function PaymentsSection({ payments, today, currency }: { payments: FinanceData["payments"]; today: string; currency: string }) {
   const money = useMoney(currency);
@@ -271,6 +175,8 @@ function FinanceContent({ overview }: { overview: Overview & { connection: Conne
   const [version, setVersion] = useState(0);
   const [loaded, setLoaded] = useState<{ version: number; result: FinanceData | Error }>();
   const { connection } = overview;
+  const money = useMoney(connection.currency, 0);
+  const manual = connection.manualBankBalance;
   const current = loaded?.version === version ? loaded.result : undefined;
   const loading = current === undefined;
   // Keep showing the last result while a refresh runs.
@@ -301,7 +207,19 @@ function FinanceContent({ overview }: { overview: Overview & { connection: Conne
           <AlertDescription>{current.message}</AlertDescription>
         </Alert>
       ) : null}
-      <BankBalanceCard organizationId={overview.organizationId} connection={connection} balance={data?.bankBalance} error={data?.bankAccountError} canEdit={overview.canEditBankBalance} loading={loading && !data} />
+      <CashForecastOverview
+        version={version}
+        currency={connection.currency}
+        today={data?.today}
+        balance={manual && { amount: manual.amount, enteredAt: manual.enteredAt, entered: balanceEntered(manual) }}
+        balanceAction={overview.canEditBankBalance ? <BankBalanceButton organizationId={overview.organizationId} connection={connection} /> : null}
+        balanceNote={
+          <div className="flex items-center gap-1 text-sm text-muted-foreground">
+            {data?.bankAccountError ?? `Bogført i e-conomic: ${data ? data.bankBalance === null ? "ikke tilgængelig" : money(data.bankBalance) : "…"}`}
+            <HelpTooltip label="bogført saldo" content={`Den bogførte saldo på konto ${connection.bankAccountNumber}. Den mangler betalinger, der ikke er bogført endnu, og bruges derfor ikke i prognosen.`} />
+          </div>
+        }
+      />
       {data ? (
         <>
           <PaymentsSection payments={data.payments} today={data.today} currency={connection.currency} />

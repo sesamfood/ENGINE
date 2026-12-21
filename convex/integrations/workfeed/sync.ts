@@ -1,5 +1,5 @@
 import { isIntegrationEnabled } from "../state";
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -12,12 +12,14 @@ import {
   parseEmployees,
   parsePayPeriod,
   parseRoles,
+  parseShiftPay,
   parseShifts,
   requestWorkfeed,
   workfeedErrorMessage,
   type WorkfeedSettings,
 } from "./lib/api";
-import { payPeriodValidator } from "./schema";
+import { payPeriodValidator, plannedPayDayValidator } from "./schema";
+import { dateKey } from "../../../lib/date";
 import {
   dashboardSummaryTimeZone,
   reconcileDashboardSummaryContributions,
@@ -1254,6 +1256,61 @@ export const upsertShiftBatch = internalMutation({
   },
 });
 
+function plannedPayDays(
+  payload: unknown,
+  locationByDepartment: ReadonlyMap<string, Id<"locations">>,
+  timeZone: string,
+) {
+  const days = new Map<string, Infer<typeof plannedPayDayValidator>>();
+  for (const shift of parseShiftPay(payload)) {
+    const date = dateKey(shift.start, timeZone);
+    const locationId = locationByDepartment.get(shift.departmentId) ?? null;
+    const key = `${date}:${locationId}`;
+    const day = days.get(key) ?? { date, locationId, payMinor: 0, openShifts: 0, unpaidShifts: 0 };
+    day.payMinor += shift.payMinor;
+    if (shift.open) day.openShifts += 1;
+    else if (shift.payMinor === 0) day.unpaidShifts += 1;
+    days.set(key, day);
+  }
+  return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, day]) => day);
+}
+
+// Pay periods reach back about three months.
+const PLANNED_PAY_RETENTION_MS = 120 * DAY_MS;
+
+export const storePlannedPay = internalMutation({
+  args: {
+    organizationId: v.string(),
+    companyId: v.string(),
+    runToken: v.string(),
+    weekStart: v.number(),
+    days: v.array(plannedPayDayValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, { runToken, ...args }) => {
+    if (!await isIntegrationEnabled(ctx, args.organizationId, "workfeed")) return null;
+    const status = await ctx.db
+      .query("workfeedSyncStatus")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", args.organizationId))
+      .unique();
+    if (status?.runToken !== runToken) return null;
+    const current = await ctx.db.query("workfeedPlannedPay")
+      .withIndex("by_organizationId_and_companyId_and_weekStart", (q) =>
+        q.eq("organizationId", args.organizationId).eq("companyId", args.companyId).eq("weekStart", args.weekStart))
+      .unique();
+    if (!current) await ctx.db.insert("workfeedPlannedPay", { ...args, updatedAt: Date.now() });
+    else if (JSON.stringify(current.days) !== JSON.stringify(args.days)) {
+      await ctx.db.patch("workfeedPlannedPay", current._id, { days: args.days, updatedAt: Date.now() });
+    }
+    const expired = await ctx.db.query("workfeedPlannedPay")
+      .withIndex("by_organizationId_and_companyId_and_weekStart", (q) =>
+        q.eq("organizationId", args.organizationId).eq("companyId", args.companyId).lt("weekStart", Date.now() - PLANNED_PAY_RETENTION_MS))
+      .take(10);
+    for (const row of expired) await ctx.db.delete("workfeedPlannedPay", row._id);
+    return null;
+  },
+});
+
 export const syncShiftChunk = internalAction({
   args: {
     organizationId: v.string(),
@@ -1352,6 +1409,13 @@ export const syncShiftChunk = internalAction({
           location.locationId,
         ]),
       );
+      await ctx.runMutation(internal.workfeedSync.storePlannedPay, {
+        organizationId: args.organizationId,
+        companyId: context.settings.companyId,
+        runToken: args.runToken,
+        weekStart: args.from,
+        days: plannedPayDays(payload, locationByDepartment, runState.summaryTimeZone),
+      });
       const linkedShifts = sourceShifts.filter((shift) =>
         locationByDepartment.has(shift.departmentId),
       );

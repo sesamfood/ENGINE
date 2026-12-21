@@ -11,6 +11,15 @@ export const payPeriodValidator = v.object({
   monthDay: v.union(v.number(), v.null()),
 });
 
+export const plannedPayDayValidator = v.object({
+  date: v.string(),
+  // Null when the shift's department is not linked to a location.
+  locationId: v.union(v.id("locations"), v.null()),
+  payMinor: v.number(),
+  openShifts: v.number(),
+  unpaidShifts: v.number(),
+});
+
 export const workfeedTables = {
   workfeedLaborDaily: defineTable({
     organizationId: v.string(),
@@ -47,6 +56,16 @@ export const workfeedTables = {
   }).index("by_organizationId_and_locationId_and_month", [
     "organizationId", "locationId", "month",
   ]),
+
+  // Released shifts' pay per day and location, one row per synced week. Totals only:
+  // pay for single shifts or employees is never stored.
+  workfeedPlannedPay: defineTable({
+    organizationId: v.string(),
+    companyId: v.string(),
+    weekStart: v.number(),
+    days: v.array(plannedPayDayValidator),
+    updatedAt: v.number(),
+  }).index("by_organizationId_and_companyId_and_weekStart", ["organizationId", "companyId", "weekStart"]),
 
   workfeedIntegrations: defineTable({
     organizationId: v.string(),

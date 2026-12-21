@@ -1,4 +1,4 @@
-import type { FunctionReference, FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -1001,6 +1001,39 @@ async function readSettingsSectionWithRuntime(
             companyName: settings.connection.companyName,
             currency: settings.connection.currency,
           },
+        };
+      }
+
+      case "cashForecast": {
+        const current = await client.query(api.cashForecast.getSettings, {});
+        if (!current.connected) {
+          const notConnected: SectionAvailability = {
+            available: false,
+            canRead: false,
+            canWrite: false,
+            status: "integration_not_connected",
+            reason: "e-conomic er aktiveret, men ikke forbundet med legitimationsoplysninger endnu.",
+            actionHint:
+              "Forbind e-conomic i Administration → Integrationer først.",
+          };
+          return {
+            ok: false,
+            section: sectionId,
+            errorCode: "integration_not_connected",
+            message: notConnected.reason!,
+            availability: notConnected,
+            actionHint: notConnected.actionHint,
+          };
+        }
+        return {
+          ok: true,
+          section: sectionId,
+          title: section.title,
+          scope: section.scope,
+          availability,
+          values: current.settings,
+          options: { ...current.options, currency: current.currency },
+          notes: ["Banksaldoen indtastes under Økonomi (/finance) og kan ikke ændres via MCP."],
         };
       }
 
@@ -2007,6 +2040,37 @@ async function updateSettingsSectionWithRuntime(
           expectedOrganizationId: runtime.organizationId,
           journalNumber: merged.journalNumber,
           bankAccountNumber: merged.bankAccountNumber,
+        });
+        return {
+          ok: true,
+          applied: true,
+          dryRun: false,
+          section: sectionId,
+          title: section.title,
+          availability,
+          before,
+          after: merged,
+        };
+      }
+
+      case "cashForecast": {
+        const merged = { ...before, ...changes };
+        if (dryRun) {
+          return {
+            ok: true,
+            applied: false,
+            dryRun: true,
+            section: sectionId,
+            title: section.title,
+            availability,
+            before,
+            after: merged,
+            warnings: ["Værdierne kontrolleres først, når ændringen gemmes."],
+          };
+        }
+        await client.mutation(api.cashForecast.saveSettings, {
+          expectedOrganizationId: runtime.organizationId,
+          changes: changes as FunctionArgs<typeof api.cashForecast.saveSettings>["changes"],
         });
         return {
           ok: true,
