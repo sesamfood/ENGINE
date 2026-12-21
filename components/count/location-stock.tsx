@@ -110,7 +110,7 @@ function hourTimestamp() {
 
 export function LocationStock() {
   const [scopeTab, setScopeTab] = useState<"location" | "all">("location");
-  const [view, setView] = useState<"grid" | "detail">("detail");
+  const [view, setView] = useState<"grid" | "detail">("grid");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -766,13 +766,13 @@ export function LocationStock() {
               spacing={0}
               aria-label="Visning af lager"
             >
-              <ToggleGroupItem value="detail" aria-label="Vis detaljer">
-                <ListIcon />
-                <span className="hidden sm:inline">Detaljer</span>
-              </ToggleGroupItem>
               <ToggleGroupItem value="grid" aria-label="Vis som kort">
                 <Grid2X2Icon />
                 <span className="hidden sm:inline">Kort</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="detail" aria-label="Vis detaljer">
+                <ListIcon />
+                <span className="hidden sm:inline">Detaljer</span>
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
@@ -1037,9 +1037,9 @@ export function LocationStock() {
             }
           }}
         >
-          <TabsList>
+          <TabsList className="w-full sm:w-fit">
             <TabsTrigger value="location" appearance="standard">
-              {currentLocationName ?? "Valgt lokation"}
+              Valgt lokation
             </TabsTrigger>
             <TabsTrigger value="all" appearance="standard">
               Alle lokationer ({locations.length})
