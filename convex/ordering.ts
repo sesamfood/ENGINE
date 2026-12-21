@@ -536,7 +536,9 @@ export const listOperationalConsumption = query({
             )
             .paginate(pagination),
     ]);
-    const resolve = createForecastConsumptionResolver(ctx, organizationId);
+    const resolve = createForecastConsumptionResolver(ctx, organizationId, {
+      locationId: args.locationId,
+    });
     const page = [];
     for (const row of result.page) {
       if (row.status !== "active") continue;

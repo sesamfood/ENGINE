@@ -14,6 +14,9 @@ import {
 import { resolveWoltMapping } from "./integrations/wolt/lib/mappings";
 import { normalizeStock, toDefaultUnit } from "./lib/stock";
 import { createSalesStockResolver, stockApplication, stockSalesFingerprint } from "./lib/salesStock";
+import { addDays, dateKey, zonedStart } from "../lib/date";
+import { dayStartOf } from "./lib/salesRollup";
+import { resolveTimeZone } from "./lib/timeZone";
 import {
   woltConnectionStateValidator,
 } from "./integrations/wolt/lib/validators";
@@ -21,6 +24,9 @@ import {
 const MAX_LOCATIONS = 200;
 const MAX_MAPPINGS = 500;
 const MAX_WASTE_SALES_LINES = 5_000;
+const MAX_STOCK_MOVEMENT_SALES = 10_000;
+const MAX_PRODUCT_DAILY_ROWS = 10_000;
+const MAX_BOUNDARY_DAYS = 10;
 const MAX_WOLT_SALES_LINES = 5_000;
 const ORDER_PREFETCH_BATCH_SIZE = 25;
 // All lines of an OnlinePOS order share its local calendar day (26h safely covers DST).
@@ -114,6 +120,7 @@ const wasteReportResultValidator = v.object({
 
 type SalesSource = Doc<"countSalesSourceSettings">["salesSource"];
 type ReportContext = {
+  countId: Id<"counts">;
   organizationId: string;
   locationId: Id<"locations">;
   locationName: string;
@@ -200,7 +207,7 @@ async function loadOnlinePos(
   const catalogMaster = await getOnlinePosLocationMaster(
     ctx, report.organizationId, report.locationId,
   );
-  const [master, connection, status, mappings] = await Promise.all([
+  const [master, connection, status, stockStatus, mappings] = await Promise.all([
     getOnlinePosOrganizationSettings(ctx, report.organizationId),
     ctx.db
       .query("onlinePosLocationIntegrations")
@@ -212,6 +219,14 @@ async function loadOnlinePos(
       .unique(),
     ctx.db
       .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q
+          .eq("organizationId", report.organizationId)
+          .eq("locationId", report.locationId),
+      )
+      .unique(),
+    ctx.db
+      .query("onlinePosStockSyncStatus")
       .withIndex("by_organizationId_and_locationId", (q) =>
         q
           .eq("organizationId", report.organizationId)
@@ -278,30 +293,236 @@ async function loadOnlinePos(
     ]),
   );
   const rowByProduct = new Map(report.rows.map((row) => [row.productId, row]));
-  const lines = await ctx.db
-    .query("salesLines")
-    .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
-      q
-        .eq("organizationId", report.organizationId)
-        .eq("locationId", report.locationId)
-        .gte("occurredAt", from)
-        .lte("occurredAt", to),
-    )
-    .take(MAX_WASTE_SALES_LINES + 1);
-  if (lines.length > MAX_WASTE_SALES_LINES) {
-    health.usable = false;
-    health.reason = "der er for mange salgslinjer til at beregne sikkert";
-    return { health, salesByProduct, unmappedSalesQuantity: 0 };
-  }
 
-  if (report.rows.some(row => row.onlinePosStockAccounting)) {
-    const resolve = createSalesStockResolver(ctx, report.organizationId, catalogMaster?._id);
+  if (report.rows.some((row) => row.onlinePosStockAccounting)) {
     const factors = new Map<string, Promise<number | null>>();
-    const toReportUnit = (productId: Id<"products">, unitId: Id<"units">, quantity: number) => {
+    const toReportUnit = (
+      productId: Id<"products">,
+      unitId: Id<"units">,
+      quantity: number,
+    ) => {
       const key = `${productId}:${unitId}`;
-      if (!factors.has(key)) factors.set(key, toDefaultUnit(ctx, report.organizationId, productId, unitId, 1));
-      return factors.get(key)!.then((factor) => factor === null ? null : normalizeStock(quantity * factor));
+      if (!factors.has(key))
+        factors.set(
+          key,
+          toDefaultUnit(ctx, report.organizationId, productId, unitId, 1),
+        );
+      return factors
+        .get(key)!
+        .then((factor) =>
+          factor === null ? null : normalizeStock(quantity * factor),
+        );
     };
+
+    // Fast path: when OnlinePOS stock sync is complete and up-to-date for this Count,
+    // read pre-aggregated daily sale buckets from stockMovements instead of scanning raw salesLines.
+    const stockLogCoveredFrom =
+      master?.stockSyncSinceLastCount &&
+      stockStatus &&
+      connection &&
+      stockStatus.activationAt >= connection.connectedAt
+        ? (historyStart ?? Infinity)
+        : Math.max(
+            stockStatus?.activationAt ?? Infinity,
+            connection?.connectedAt ?? Infinity,
+          );
+    const stockStatusReady =
+      stockStatus !== null &&
+      connection !== null &&
+      stockStatus.state === "idle" &&
+      stockStatus.unmappedQuantity === 0 &&
+      stockStatus.connectionId === connection._id &&
+      stockStatus.connectedAt === connection.connectedAt &&
+      stockStatus.mappingRevision === (master?.stockMappingRevision ?? 0) &&
+      stockStatus.salesRevision === (status?.stockRevision ?? 0) &&
+      stockStatus.syncedThroughAt !== undefined &&
+      stockStatus.syncedThroughAt >= to &&
+      stockLogCoveredFrom <= from;
+
+    if (stockStatusReady) {
+      const countMovements = await ctx.db
+        .query("stockMovements")
+        .withIndex("by_organizationId_and_sourceId", (q) =>
+          q
+            .eq("organizationId", report.organizationId)
+            .eq("sourceId", report.countId),
+        )
+        .take(5_001);
+      const countMovementByProduct = new Map<
+        Id<"products">,
+        Doc<"stockMovements">
+      >();
+      for (const movement of countMovements) {
+        if (
+          movement.kind === "count" &&
+          movement.locationId === report.locationId
+        ) {
+          countMovementByProduct.set(movement.productId, movement);
+        }
+      }
+      const allRowsLogged = report.rows.every((row) => {
+        const logged = countMovementByProduct.get(row.productId);
+        return (
+          logged?.previousCountAt !== undefined &&
+          logged.previousCountAt === row.expectedSinceAt
+        );
+      });
+
+      if (allRowsLogged) {
+        const querySalesMovements = (
+          row: ReportContext["rows"][number],
+          limit: number,
+        ) =>
+          ctx.db
+            .query("stockMovements")
+            .withIndex("by_org_location_product_kind_occurredAt", (q) =>
+              q
+                .eq("organizationId", report.organizationId)
+                .eq("locationId", report.locationId)
+                .eq("productId", row.productId)
+                .eq("kind", "sale")
+                .gte("occurredAt", row.expectedSinceAt)
+                .lt("occurredAt", report.submittedAt),
+            )
+            .take(limit);
+        const share =
+          Math.floor(
+            MAX_STOCK_MOVEMENT_SALES / Math.max(report.rows.length, 1),
+          ) + 1;
+        const pages = await Promise.all(
+          report.rows.map((row) => querySalesMovements(row, share)),
+        );
+        let movementsRead = 0;
+        const movementsByProduct = new Map<
+          Id<"products">,
+          Doc<"stockMovements">[]
+        >();
+        const partial: ReportContext["rows"] = [];
+        report.rows.forEach((row, index) => {
+          const page = pages[index];
+          if (page.length === share) {
+            partial.push(row);
+            return;
+          }
+          movementsRead += page.length;
+          movementsByProduct.set(row.productId, page);
+        });
+        for (const row of partial) {
+          const page = await querySalesMovements(
+            row,
+            MAX_STOCK_MOVEMENT_SALES - movementsRead + 1,
+          );
+          movementsRead += page.length;
+          if (movementsRead > MAX_STOCK_MOVEMENT_SALES) {
+            health.usable = false;
+            health.reason = "der er for mange salgslinjer til at beregne sikkert";
+            return { health, salesByProduct: new Map(), unmappedSalesQuantity: 0 };
+          }
+          movementsByProduct.set(row.productId, page);
+        }
+
+        for (const row of report.rows) {
+          const reportUnitFactor = row.defaultUnitId
+            ? await toReportUnit(row.productId, row.defaultUnitId, 1)
+            : 1;
+          if (!reportUnitFactor) {
+            throw new ConvexError(
+              "En lagerenhed mangler sin omregning i Count-rapporten",
+            );
+          }
+          for (const movement of movementsByProduct.get(row.productId) ?? []) {
+            const quantity = await toReportUnit(
+              row.productId,
+              movement.unitId,
+              -movement.quantity,
+            );
+            if (quantity === null) {
+              throw new ConvexError(
+                "En lagerenhed mangler sin omregning i Count-rapporten",
+              );
+            }
+            addQuantity(
+              salesByProduct,
+              row.productId,
+              quantity / reportUnitFactor,
+            );
+          }
+        }
+
+        const refunds = await ctx.db
+          .query("wasteRegistrations")
+          .withIndex("by_org_location_source_time", (q) =>
+            q
+              .eq("organizationId", report.organizationId)
+              .eq("locationId", report.locationId)
+              .eq("source", "onlinePos")
+              .gte("registeredAt", from)
+              .lt("registeredAt", report.submittedAt),
+          )
+          .take(MAX_WASTE_SALES_LINES + 1);
+        if (refunds.length > MAX_WASTE_SALES_LINES) {
+          health.usable = false;
+          health.reason = "der er for mange refunderinger til at beregne sikkert";
+          return { health, salesByProduct: new Map(), unmappedSalesQuantity: 0 };
+        }
+        // Refund-to-waste orders are excluded from stockMovements(sale), while their
+        // Waste was already subtracted from expectedQuantity when included at Count.
+        for (const refund of refunds) {
+          const row = rowByProduct.get(refund.productId);
+          if (!row || refund.registeredAt < row.expectedSinceAt) continue;
+          const includedAtCount =
+            refund._creationTime <= report.submittedAt &&
+            (refund.voidedAt === undefined ||
+              refund.voidedAt > report.submittedAt);
+          if (!includedAtCount) continue;
+          const quantity = await toReportUnit(
+            refund.productId,
+            refund.defaultUnitId,
+            refund.defaultQuantity,
+          );
+          const factor = row.defaultUnitId
+            ? await toReportUnit(refund.productId, row.defaultUnitId, 1)
+            : 1;
+          if (quantity === null || !factor)
+            throw new ConvexError(
+              "En Waste-enhed mangler sin omregning i Count-rapporten",
+            );
+          addQuantity(salesByProduct, refund.productId, -quantity / factor);
+        }
+        return { health, salesByProduct, unmappedSalesQuantity: 0 };
+      }
+    }
+
+    const lines = await ctx.db
+      .query("salesLines")
+      .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
+        q
+          .eq("organizationId", report.organizationId)
+          .eq("locationId", report.locationId)
+          .gte("occurredAt", from)
+          .lte("occurredAt", to),
+      )
+      .take(MAX_WASTE_SALES_LINES + 1);
+    if (lines.length > MAX_WASTE_SALES_LINES) {
+      health.usable = false;
+      if (stockStatus && stockStatus.unmappedQuantity > 0) {
+        health.reason = "nogle OnlinePOS-salg mangler produktkoblinger";
+        return {
+          health,
+          salesByProduct,
+          unmappedSalesQuantity: stockStatus.unmappedQuantity,
+        };
+      }
+      health.reason = "der er for mange salgslinjer til at beregne sikkert";
+      return { health, salesByProduct, unmappedSalesQuantity: 0 };
+    }
+
+    const resolve = createSalesStockResolver(
+      ctx,
+      report.organizationId,
+      catalogMaster?._id,
+      report.locationId,
+    );
     let unmappedSalesQuantity = 0;
     const fetchedByOrder = new Map<Id<"salesOrders">, Doc<"salesLines">[]>();
     for (const line of lines) {
@@ -434,6 +655,115 @@ async function loadOnlinePos(
       health.reason = "nogle OnlinePOS-salg mangler produktkoblinger";
     }
     return { health, salesByProduct, unmappedSalesQuantity };
+  }
+
+  // Non-stock-accounting path: use salesProductDaily for full interior days when covered,
+  // reading raw salesLines only for partial boundary days.
+  const timeZone = await resolveTimeZone(
+    ctx,
+    report.organizationId,
+    report.locationId,
+  );
+  const fromDayStart = dayStartOf(from, timeZone);
+  const toDayStart = dayStartOf(to, timeZone);
+  const boundaryDayStarts = new Set<number>([toDayStart]);
+  for (const row of report.rows) {
+    const rowDayStart = dayStartOf(row.expectedSinceAt, timeZone);
+    if (row.expectedSinceAt > rowDayStart) {
+      boundaryDayStarts.add(rowDayStart);
+    }
+  }
+  if (
+    status?.productDailyFrom !== undefined &&
+    status.productDailyFrom <= fromDayStart &&
+    status.dayStartRerollToken === undefined &&
+    boundaryDayStarts.size <= MAX_BOUNDARY_DAYS
+  ) {
+    const dailyRows = await ctx.db
+      .query("salesProductDaily")
+      .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+        q
+          .eq("organizationId", report.organizationId)
+          .eq("locationId", report.locationId)
+          .gte("dayStart", fromDayStart)
+          .lte("dayStart", toDayStart),
+      )
+      .take(MAX_PRODUCT_DAILY_ROWS + 1);
+    if (dailyRows.length <= MAX_PRODUCT_DAILY_ROWS) {
+      for (const daily of dailyRows) {
+        if (daily.source !== "onlinePos") continue;
+        if (boundaryDayStarts.has(daily.dayStart)) continue;
+        const productId = productByExternalId.get(daily.externalProductId);
+        const row = productId ? rowByProduct.get(productId) : null;
+        if (
+          !productId ||
+          !row ||
+          daily.dayStart < row.expectedSinceAt ||
+          daily.dayStart > report.submittedAt
+        ) {
+          continue;
+        }
+        addQuantity(salesByProduct, productId, daily.quantity);
+      }
+      let boundaryLinesRead = 0;
+      for (const boundaryDay of boundaryDayStarts) {
+        const nextDay = zonedStart(
+          addDays(dateKey(boundaryDay, timeZone), 1),
+          timeZone,
+        );
+        const windowFrom = Math.max(from, boundaryDay);
+        const remaining = MAX_WASTE_SALES_LINES - boundaryLinesRead + 1;
+        const boundaryLines = await ctx.db
+          .query("salesLines")
+          .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) => {
+            const ranged = q
+              .eq("organizationId", report.organizationId)
+              .eq("locationId", report.locationId)
+              .gte("occurredAt", windowFrom);
+            return to < nextDay
+              ? ranged.lte("occurredAt", to)
+              : ranged.lt("occurredAt", nextDay);
+          })
+          .take(remaining);
+        boundaryLinesRead += boundaryLines.length;
+        if (boundaryLinesRead > MAX_WASTE_SALES_LINES) {
+          health.usable = false;
+          health.reason = "der er for mange salgslinjer til at beregne sikkert";
+          return { health, salesByProduct: new Map(), unmappedSalesQuantity: 0 };
+        }
+        for (const line of boundaryLines) {
+          if (line.source !== "onlinePos") continue;
+          const productId = productByExternalId.get(line.externalProductId);
+          const row = productId ? rowByProduct.get(productId) : null;
+          if (
+            !productId ||
+            !row ||
+            line.occurredAt < row.expectedSinceAt ||
+            line.occurredAt > report.submittedAt
+          ) {
+            continue;
+          }
+          addQuantity(salesByProduct, productId, line.quantity);
+        }
+      }
+      return { health, salesByProduct, unmappedSalesQuantity: 0 };
+    }
+  }
+
+  const lines = await ctx.db
+    .query("salesLines")
+    .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
+      q
+        .eq("organizationId", report.organizationId)
+        .eq("locationId", report.locationId)
+        .gte("occurredAt", from)
+        .lte("occurredAt", to),
+    )
+    .take(MAX_WASTE_SALES_LINES + 1);
+  if (lines.length > MAX_WASTE_SALES_LINES) {
+    health.usable = false;
+    health.reason = "der er for mange salgslinjer til at beregne sikkert";
+    return { health, salesByProduct, unmappedSalesQuantity: 0 };
   }
 
   for (const line of lines) {
@@ -826,10 +1156,13 @@ export const buildCountWasteReportData = internalQuery({
   args: { countId: v.id("counts"), omitSales: v.optional(v.boolean()) },
   returns: wasteReportResultValidator,
   handler: async (ctx, args) => {
-    const report: ReportContext = await ctx.runQuery(
-      internal.count.getWasteReportContext,
-      { countId: args.countId },
-    );
+    const report: ReportContext = {
+      countId: args.countId,
+      ...(await ctx.runQuery(
+        internal.count.getWasteReportContext,
+        { countId: args.countId },
+      )),
+    };
     const saved = await settingsForLocation(
       ctx,
       report.organizationId,
@@ -985,6 +1318,7 @@ export const refreshCountSales = internalMutation({
     const location = await ctx.db.get("locations", count.locationId);
     if (location?.organizationId !== args.organizationId) return false;
     const report: ReportContext = {
+      countId: count._id,
       organizationId: args.organizationId,
       locationId: count.locationId,
       locationName: location.name,

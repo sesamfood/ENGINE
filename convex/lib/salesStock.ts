@@ -64,10 +64,12 @@ export function createSalesStockResolver(
   ctx: ReadCtx,
   organizationId: string,
   integrationId?: Id<"onlinePosIntegrations">,
+  locationId?: Id<"locations">,
 ) {
   const { expand, recipe, recipeYield } = createProductStockResolver(
     ctx,
     organizationId,
+    locationId,
   );
   const additions = new Map<
     Id<"products">,

@@ -401,3 +401,363 @@ test("buildCountWasteReport reuses fetched salesLines for stored and completed-d
     },
   ]);
 });
+
+test("buildCountWasteReport uses pre-aggregated stockMovements when onlinePosStockAccounting is active and skips the 5,000 salesLines cap", async () => {
+  const t = convexTest(schema, modules);
+  const {
+    org,
+    asUser,
+    from,
+    to,
+    locationId,
+    productId,
+    unitId,
+    connectionId,
+    countId,
+  } = await setupCountSalesFixture(t);
+
+  await t.run(async (ctx) => {
+    const syncStatus = await ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", org._id).eq("locationId", locationId),
+      )
+      .unique();
+    await ctx.db.patch("onlinePosSyncStatus", syncStatus!._id, {
+      stockRevision: 5,
+    });
+    const connection = (await ctx.db.get("onlinePosLocationIntegrations", connectionId))!;
+    await ctx.db.insert("onlinePosStockSyncStatus", {
+      organizationId: org._id,
+      locationId,
+      runToken: "run-1",
+      activationAt: from - DAY_MS,
+      state: "idle",
+      updatedAt: to,
+      lastSuccessAt: to,
+      syncedThroughAt: to + HOUR_MS,
+      salesRevision: 5,
+      mappingRevision: 1,
+      connectionId,
+      connectedAt: connection.connectedAt,
+      unmappedQuantity: 0,
+    });
+
+    // Previous Count movement + current Count movement linked via previousCountAt
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "count",
+      quantity: 20,
+      occurredAt: from,
+    });
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "count",
+      quantity: 10,
+      occurredAt: to,
+      sourceId: countId,
+      previousCountAt: from,
+      previousCountQuantity: 20,
+      salesDeducted: true,
+    });
+
+    // Daily pre-aggregated sale movements inside [from, to) totaling 6 sold
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "sale",
+      quantity: -4,
+      occurredAt: from,
+    });
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "sale",
+      quantity: -2,
+      occurredAt: from + DAY_MS,
+    });
+    // Sale outside the Count window must be ignored
+    await ctx.db.insert("stockMovements", {
+      organizationId: org._id,
+      locationId,
+      productId,
+      unitId,
+      kind: "sale",
+      quantity: -99,
+      occurredAt: from - HOUR_MS,
+    });
+
+    // Refund-to-waste included before Count reduces salesQuantity by 1 (6 - 1 = 5)
+    // Note: _creationTime is Date.now() in convex-test, so set count.submittedAt in future
+    // or test refund after Count; here we test a refund synced AFTER Count (_creationTime > to)
+    // which must NOT reduce salesQuantity because expectedQuantity didn't include it.
+    await ctx.db.insert("wasteRegistrations", {
+      organizationId: org._id,
+      locationId,
+      locationName: "Centrum",
+      productId,
+      productName: "Burger",
+      unitId,
+      unitName: "stk",
+      quantity: 1,
+      quantityKey: "1",
+      factorToDefault: 1,
+      defaultUnitId: unitId,
+      defaultUnitName: "stk",
+      defaultQuantity: 1,
+      status: "active",
+      source: "onlinePos",
+      activeIn30Days: true,
+      activeIn90Days: true,
+      registeredAt: from + 2 * HOUR_MS,
+      registeredBy: "system",
+      registeredByName: "OnlinePOS",
+    });
+
+    // Insert 5,005 raw salesLines to prove the 5,000-line cap is bypassed
+    const orderId = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: from + HOUR_MS,
+      dayStart: Date.UTC(2026, 5, 8, 0, 0),
+      orderNumber: 999,
+      revenue: 1000,
+      itemCount: 5005,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: from + HOUR_MS,
+    });
+    for (let i = 0; i < 5_005; i++) {
+      await ctx.db.insert("salesLines", {
+        organizationId: org._id,
+        locationId,
+        orderId,
+        occurredAt: from + HOUR_MS + i,
+        externalProductId: "1001",
+        productName: "Burger",
+        quantity: 1,
+        unitPrice: 100,
+        revenue: 100,
+        pricingVersion: 1,
+        source: "onlinePos",
+        externalId: `999:${i}`,
+      });
+    }
+  });
+
+  const report = await asUser.query(api.countSales.buildCountWasteReport, {
+    countId,
+  });
+
+  expect(report.salesIncluded).toBe(true);
+  expect(report.salesOmittedReason).toBeNull();
+  // Sales from stockMovements: 4 + 2 = 6; Waste: expected (20) - sales (6) - counted (10) = 4
+  expect(report.rows).toEqual([
+    {
+      productName: "Burger",
+      defaultUnitName: "stk",
+      expectedQuantity: 20,
+      salesQuantity: 6,
+      countedQuantity: 10,
+      wasteQuantity: 4,
+    },
+  ]);
+});
+
+test("buildCountWasteReport uses salesProductDaily for interior days in non-stock-accounting mode", async () => {
+  const t = convexTest(schema, modules);
+  const {
+    org,
+    asUser,
+    from,
+    to,
+    locationId,
+    productId,
+    countId,
+  } = await setupCountSalesFixture(t);
+
+  await t.run(async (ctx) => {
+    // Switch Count reconciliation row to non-stock-accounting mode
+    const items = await ctx.db
+      .query("countReconciliationItems")
+      .withIndex("by_organizationId_and_countId", (q) =>
+        q.eq("organizationId", org._id).eq("countId", countId),
+      )
+      .collect();
+    for (const item of items) {
+      await ctx.db.patch("countReconciliationItems", item._id, {
+        onlinePosStockAccounting: false,
+      });
+    }
+
+    // Europe/Copenhagen in June is UTC+2:
+    // 2026-06-08 00:00 CEST = 2026-06-07T22:00:00Z
+    // 2026-06-09 00:00 CEST = 2026-06-08T22:00:00Z (interior full day)
+    // 2026-06-10 00:00 CEST = 2026-06-09T22:00:00Z
+    const day8Start = Date.UTC(2026, 5, 7, 22, 0);
+    const day9Start = Date.UTC(2026, 5, 8, 22, 0);
+    const day10Start = Date.UTC(2026, 5, 9, 22, 0);
+
+    const syncStatus = await ctx.db
+      .query("onlinePosSyncStatus")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", org._id).eq("locationId", locationId),
+      )
+      .unique();
+    await ctx.db.patch("onlinePosSyncStatus", syncStatus!._id, {
+      productDailyFrom: day8Start,
+    });
+
+    // Interior day (June 9) rolled up in salesProductDaily: 5 sold
+    await ctx.db.insert("salesProductDaily", {
+      organizationId: org._id,
+      locationId,
+      dayStart: day9Start,
+      date: "2026-06-09",
+      source: "onlinePos",
+      externalProductId: "1001",
+      quantity: 5,
+      revenue: 50_000,
+      updatedAt: to,
+    });
+    // Boundary days in salesProductDaily must NOT be double-counted
+    await ctx.db.insert("salesProductDaily", {
+      organizationId: org._id,
+      locationId,
+      dayStart: day8Start,
+      date: "2026-06-08",
+      source: "onlinePos",
+      externalProductId: "1001",
+      quantity: 99,
+      revenue: 990_000,
+      updatedAt: to,
+    });
+    await ctx.db.insert("salesProductDaily", {
+      organizationId: org._id,
+      locationId,
+      dayStart: day10Start,
+      date: "2026-06-10",
+      source: "onlinePos",
+      externalProductId: "1001",
+      quantity: 88,
+      revenue: 880_000,
+      updatedAt: to,
+    });
+
+    // Boundary day 1 (June 8): 1 line before `from` (ignored) + 1 line after `from` (qty 2)
+    const orderId = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: from + HOUR_MS,
+      dayStart: day8Start,
+      orderNumber: 201,
+      revenue: 20_000,
+      itemCount: 2,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: from + HOUR_MS,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId,
+      occurredAt: from - HOUR_MS,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 10,
+      unitPrice: 10_000,
+      revenue: 100_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "201:1",
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId,
+      occurredAt: from + HOUR_MS,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 2,
+      unitPrice: 10_000,
+      revenue: 20_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "201:2",
+    });
+
+    // Boundary day 2 (June 10): 1 line before `to` (qty 1) + 1 line after `to` (ignored)
+    const order2Id = await ctx.db.insert("salesOrders", {
+      organizationId: org._id,
+      locationId,
+      occurredAt: to - HOUR_MS,
+      dayStart: day10Start,
+      orderNumber: 202,
+      revenue: 10_000,
+      itemCount: 1,
+      paymentType: "card",
+      department: "Main",
+      source: "onlinePos",
+      updatedAt: to - HOUR_MS,
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order2Id,
+      occurredAt: to - HOUR_MS,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 1,
+      unitPrice: 10_000,
+      revenue: 10_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "202:1",
+    });
+    await ctx.db.insert("salesLines", {
+      organizationId: org._id,
+      locationId,
+      orderId: order2Id,
+      occurredAt: to + HOUR_MS,
+      externalProductId: "1001",
+      productName: "Burger",
+      quantity: 7,
+      unitPrice: 10_000,
+      revenue: 70_000,
+      pricingVersion: 1,
+      source: "onlinePos",
+      externalId: "202:2",
+    });
+  });
+
+  const report = await asUser.query(api.countSales.buildCountWasteReport, {
+    countId,
+  });
+
+  expect(report.salesIncluded).toBe(true);
+  expect(report.salesOmittedReason).toBeNull();
+  // Sales: 2 (June 8 after from) + 5 (June 9 from salesProductDaily) + 1 (June 10 before to) = 8
+  // Waste: expected (20) - sales (8) - counted (10) = 2
+  expect(report.rows).toEqual([
+    {
+      productName: "Burger",
+      defaultUnitName: "stk",
+      expectedQuantity: 20,
+      salesQuantity: 8,
+      countedQuantity: 10,
+      wasteQuantity: 2,
+    },
+  ]);
+});

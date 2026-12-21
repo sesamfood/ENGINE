@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { loadInternallySuppliedProducts } from "./productStock";
 import { normalizeStock, toDefaultUnit } from "./stock";
 
 type Consumption = {
@@ -12,11 +13,15 @@ type Consumption = {
 export function createForecastConsumptionResolver(
   ctx: QueryCtx,
   organizationId: string,
-  { expandRecipes = true } = {},
+  {
+    expandRecipes = true,
+    locationId,
+  }: { expandRecipes?: boolean; locationId?: Id<"locations"> } = {},
 ) {
   const products = new Map<Id<"products">, Doc<"products"> | null>();
   const conversions = new Map<string, number | null>();
   const recipes = new Map<Id<"products">, Doc<"productIngredients">[]>();
+  let suppliedProducts: Promise<Set<Id<"products">>> | undefined;
   let recipeRows = 0;
   async function expand(
     productId: Id<"products">,
@@ -51,6 +56,12 @@ export function createForecastConsumptionResolver(
     const amount = normalizeStock(quantity * factor);
     if (!expandRecipes)
       return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
+    if (locationId) {
+      const supplied = await (suppliedProducts ??=
+        loadInternallySuppliedProducts(ctx, organizationId, locationId));
+      if (supplied.has(productId))
+        return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
+    }
     let ingredients = recipes.get(productId);
     if (!ingredients) {
       ingredients = await ctx.db
