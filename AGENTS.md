@@ -8,7 +8,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # Project overview
 
-This project is a backend system for multi-restaurant chains. It is a white-label product and must remain company-agnostic. Do not introduce branding, terminology, workflows, or assumptions that tie the system to a single restaurant company unless explicitly requested.
+This project is a backend system for multi-restaurant chains. It is an in-house product, not a white-label one: terminology, workflows, and defaults may follow how the chain that uses it works. It still supports multiple organizations by default, so every feature must work for more than one organization, with their data kept separate.
 
 The system should support practical customization without becoming a general-purpose platform. Prioritize user and role management, especially clear control over which actions each role is allowed to perform.
 
@@ -57,7 +57,7 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 # Technology stack
 
 - Use Next.js for the application and target deployment on Vercel.
-- Use Better Auth for authentication, organization management, users, and roles. Treat Better Auth organizations as the tenant boundary that enables the white-label model.
+- Use Better Auth for authentication, organization management, users, and roles. Treat Better Auth organizations as the tenant boundary.
 - Use Convex for database storage and synchronization.
 - Use shadcn/ui components wherever a suitable component exists. Prefer composing or adapting those components over creating replacements from scratch. Always use the shadcn skill when creating UI.
 
@@ -88,11 +88,11 @@ Integrations are built-in modules deployed with the app. Follow [integrations/RE
 - Grant users only the permissions required for their role.
 - Keep permission checks centralized and consistent so the same action is governed by the same rules throughout the system.
 
-# White-label customization
+# Organization customization
 
-- Allow organizations to customize their name, logo, colors, and enabled features.
+- Organizations can customize their name, logo, colors, and enabled features. Extend this only when asked.
 - Keep customization within defined options rather than introducing organization-specific code paths.
-- Do not hardcode company names, branding, organization IDs, or location IDs.
+- Read company names, branding, organization IDs, and location IDs from organization data; do not hardcode them.
 
 # User experience and accessibility
 
