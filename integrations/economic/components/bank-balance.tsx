@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { getUserErrorMessage } from "@/lib/user-errors";
@@ -85,6 +86,7 @@ export function BankBalanceSetting() {
   const { connection } = overview;
   const manual = connection.manualBankBalance;
   return (
+    <>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <p className="font-medium">Banksaldo</p>
@@ -93,5 +95,7 @@ export function BankBalanceSetting() {
       </div>
       {overview.canEditBankBalance ? <BankBalanceButton organizationId={overview.organizationId} connection={connection} /> : null}
     </div>
+    <Separator />
+    </>
   );
 }

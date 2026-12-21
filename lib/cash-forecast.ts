@@ -18,6 +18,10 @@ export const LABOR_LOOKBACK_DAYS = 100;
 export const WOLT_SALES = "integration:wolt";
 const MIX_DAYS = 28;
 const FORECAST_MAX_AGE_HOURS = 26;
+// Days without Wolt sales before the data counts as old.
+const WOLT_MAX_QUIET_DAYS = 3;
+// A payment naming its invoice settles it when the rest is this small, such as an exchange rate difference.
+const SETTLED_SHARE = 0.02;
 
 type LocationId = Id<"locations">;
 
@@ -131,7 +135,11 @@ export function openBillsAfterPayments(bills: AccountingData["bills"], payments:
   const byNumber = supplierPayments.map((payment) => {
     const bill = payment.invoiceNumber === null ? undefined : open.find((entry) =>
       entry.supplierId === payment.supplierId && entry.invoiceNumber === payment.invoiceNumber && entry.amount > 0);
-    return { ...payment, amount: bill ? pay(bill, payment.amount) : payment.amount };
+    if (!bill) return payment;
+    const rounding = bill.amount * SETTLED_SHARE;
+    const rest = pay(bill, payment.amount);
+    if (bill.amount <= rounding) bill.amount = 0;
+    return { ...payment, amount: rest <= rounding ? 0 : rest };
   });
   for (const payment of byNumber) {
     if (payment.amount <= 0) continue;
@@ -190,7 +198,7 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
   let unansweredWolt = false;
 
   for (const location of input.locations) {
-    if (!location.sales.length && !location.forecast.length && !location.woltSales.length) {
+    if (!location.sales.length && !location.woltSales.length) {
       withoutSales.push(location.name);
       continue;
     }
@@ -198,7 +206,7 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
     const mix = new Map<string, number>();
     let mixTotal = 0;
     for (const row of location.sales) {
-      if (row.date < mixFrom || !row.paymentTypes) continue;
+      if (row.date < mixFrom || row.date >= today || !row.paymentTypes) continue;
       for (const entry of row.paymentTypes) {
         const key = woltPosTypes.has(entry.paymentType) ? WOLT_SALES : entry.paymentType;
         mix.set(key, (mix.get(key) ?? 0) + entry.revenue);
@@ -227,22 +235,29 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
       payouts.set(id, current);
     };
     const split = (date: string, revenue: number, forecast: boolean) => {
-      if (mixTotal <= 0) return false;
-      for (const [key, amount] of mix) record(date, key, revenue * amount / mixTotal, forecast);
-      return true;
+      // Without payment types the payout day is unknown, but purchases still follow the sales.
+      if (mixTotal <= 0) totalSales.set(date, (totalSales.get(date) ?? 0) + revenue);
+      else for (const [key, amount] of mix) record(date, key, revenue * amount / mixTotal, forecast);
     };
+    const posWoltDates = new Set<string>();
 
     let unsplitDays = 0;
     for (const row of location.sales) {
       if (row.date < salesFrom || row.date >= today) continue;
       if (row.paymentTypes) {
-        for (const entry of row.paymentTypes) record(row.date, woltPosTypes.has(entry.paymentType) ? WOLT_SALES : entry.paymentType, entry.revenue, false);
+        for (const entry of row.paymentTypes) {
+          const isWolt = woltPosTypes.has(entry.paymentType);
+          if (isWolt) posWoltDates.add(row.date);
+          record(row.date, isWolt ? WOLT_SALES : entry.paymentType, entry.revenue, false);
+        }
       } else {
         split(row.date, row.revenue, true);
         unsplitDays += 1;
       }
     }
-    if (unsplitDays) warn(`${location.name}: ${plural(unsplitDays, "dag", "dage")} mangler fordeling på betalingstyper. Fordelingen er skønnet ud fra de seneste ${MIX_DAYS} dage.`);
+    if (location.sales.length && mixTotal <= 0) {
+      warn(`${location.name}: Salget de seneste ${MIX_DAYS} dage har ingen fordeling på betalingstyper. Udbetalinger af salget og af det forventede salg kan ikke beregnes og er ikke med.`);
+    } else if (unsplitDays) warn(`${location.name}: ${plural(unsplitDays, "dag", "dage")} mangler fordeling på betalingstyper. Fordelingen er skønnet ud fra de seneste ${MIX_DAYS} dage.`);
 
     if (location.sales.length || location.salesThrough) {
       const yesterday = addDays(today, -1);
@@ -257,8 +272,12 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
       for (let day = 0; day < CASH_FORECAST_DAYS; day += 1) {
         const date = addDays(today, day);
         const point = location.forecast.find((entry) => entry.date === date);
-        if (!point || !split(date, point.value, true)) missing += 1;
+        if (point) split(date, point.value, true);
+        else missing += 1;
       }
+      // The sales forecast ends the day before. Only purchases paid the same day need the last day.
+      const last = location.forecast.find((entry) => entry.date === end) ?? location.forecast.find((entry) => entry.date === addDays(end, -7));
+      if (last) split(end, last.value, true);
       if (missing === CASH_FORECAST_DAYS) withoutForecast.push(location.name);
       else if (missing) warn(`${location.name}: Salgsprognosen mangler for ${plural(missing, "dag", "dage")}.`);
       if (missing < CASH_FORECAST_DAYS && (location.forecastAgeHours ?? 0) > FORECAST_MAX_AGE_HOURS) {
@@ -269,6 +288,10 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
     // The POS forecast already includes Wolt where Wolt is rung up in the POS, so use one source per location.
     if (location.woltSales.length && settings.woltPosPaymentTypes === null) unansweredWolt = true;
     else if (location.woltSales.length && (mix.get(WOLT_SALES) ?? 0) <= 0) {
+      const lastWolt = location.woltSales.at(-1)!.date;
+      if (daysBetween(lastWolt, today) > WOLT_MAX_QUIET_DAYS) {
+        warn(`${location.name}: Seneste salg fra Wolt-integrationen er fra ${shortDate(lastWolt)}. Kontrollér forbindelsen. Kommende Wolt-salg kan være sat for lavt.`);
+      }
       const byWeekday = Array.from({ length: 7 }, () => ({ revenue: 0, days: 0 }));
       const revenueByDate = new Map(location.woltSales.map((row) => [row.date, row.revenue]));
       const first = location.woltSales[0].date;
@@ -277,8 +300,8 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
         weekday.revenue += revenueByDate.get(date) ?? 0;
         weekday.days += 1;
       }
-      for (const row of location.woltSales) if (row.date >= salesFrom && row.date < today) record(row.date, WOLT_SALES, row.revenue, false);
-      for (let day = 0; day < CASH_FORECAST_DAYS; day += 1) {
+      for (const row of location.woltSales) if (row.date >= salesFrom && row.date < today && !posWoltDates.has(row.date)) record(row.date, WOLT_SALES, row.revenue, false);
+      for (let day = 0; day <= CASH_FORECAST_DAYS; day += 1) {
         const date = addDays(today, day);
         const weekday = byWeekday[weekdayOf(date)];
         if (weekday.days) record(date, WOLT_SALES, weekday.revenue / weekday.days, true);
@@ -346,7 +369,7 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
     if (!lastBill) warn(`Ingen faktura fra ${rule.supplierName} de seneste ${SALES_LOOKBACK_DAYS} dage. Varekøb er kun skønnet fra i dag.`);
     else if (daysBetween(lastBill, today) > 35) inform(`Seneste faktura fra ${rule.supplierName} er fra ${shortDate(lastBill)}. Alle køb siden da er skønnet.`);
     const estimates = new Map<string, { amount: number; from: string; to: string }>();
-    for (let date = lastBill ? addDays(lastBill, 1) : today; date < end; date = addDays(date, 1)) {
+    for (let date = lastBill ? addDays(lastBill, 1) : today; date <= end; date = addDays(date, 1)) {
       const sales = totalSales.get(date) ?? 0;
       const due = nextBankingDay(addDays(date, rule.paymentTermDays));
       const paid = due < today ? firstPaymentDay : due;
@@ -369,9 +392,11 @@ export function computeCashForecast(input: CashForecastInput): CashForecast {
   // ── VAT, fixed costs and one-off items ───────────────────────────────────
   if (!settings.cashItems.some((item) => item.type === "vat" && item.date >= today)) warn("Der er ingen kommende momsbetaling i indstillingerne.");
   if (!settings.cashItems.some((item) => item.type === "fixed")) warn("Der er ingen faste udgifter i indstillingerne.");
+  // An invoice already sent to the bank only counts as its payment.
   const invoiced = [
-    ...accounting.bills.filter((bill) => bill.amount > 0).map((bill) => ({ supplierId: bill.supplierId, date: bill.dueDate ?? bill.date })),
-    ...payments.filter((payment) => payment.supplierId !== null).map((payment) => ({ supplierId: payment.supplierId!, date: payment.date })),
+    ...openBills.map((bill) => ({ supplierId: bill.supplierId, date: bill.dueDate ?? bill.date })),
+    ...payments.filter((payment) => payment.supplierId !== null && payment.amount > 0 && !openBills.some((bill) =>
+      bill.supplierId === payment.supplierId && bill.invoiceNumber !== null && bill.invoiceNumber === payment.invoiceNumber)).map((payment) => ({ supplierId: payment.supplierId!, date: payment.date })),
   ];
   for (const item of settings.cashItems) {
     for (const { planned, paid } of occurrences(item, today, end)) {

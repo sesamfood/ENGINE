@@ -208,10 +208,11 @@ function FinanceContent({ overview }: { overview: Overview & { connection: Conne
         </Alert>
       ) : null}
       <CashForecastOverview
+        organizationId={overview.organizationId}
         version={version}
         currency={connection.currency}
         today={data?.today}
-        balance={manual && { amount: manual.amount, enteredAt: manual.enteredAt, entered: balanceEntered(manual) }}
+        balance={manual && { amount: manual.amount, enteredAt: manual.enteredAt, enteredOn: manual.enteredOn, entered: balanceEntered(manual) }}
         balanceAction={overview.canEditBankBalance ? <BankBalanceButton organizationId={overview.organizationId} connection={connection} /> : null}
         balanceNote={
           <div className="flex items-center gap-1 text-sm text-muted-foreground">
@@ -234,14 +235,14 @@ function FinanceAccess() {
   const organization = useActiveOrganization();
   const access = useAccess();
   const canView = usePermission("finance.view");
-  const allowed = canView && access?.locationScope.all === true && !access.kiosk?.kioskModeEnabled;
+  const allowed = canView && access?.locationScope.all === true && access.granularity === "detail" && !access.kiosk?.kioskModeEnabled;
   const overview = useQuery(api.economicFinance.getOverview, allowed && organization.data ? {} : "skip");
   if (!access) return <RowsSkeleton rows={6} rowClassName="h-14" />;
   if (!allowed) {
     return (
       <Alert variant="destructive" className="max-w-xl">
         <AlertTitle>Ingen adgang</AlertTitle>
-        <AlertDescription>Økonomi kræver adgang til Økonomi og til alle lokationer.</AlertDescription>
+        <AlertDescription>Økonomi kræver adgang til Økonomi, til detaljerede data og til alle lokationer.</AlertDescription>
       </Alert>
     );
   }

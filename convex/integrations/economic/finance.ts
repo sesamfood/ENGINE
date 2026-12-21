@@ -45,19 +45,24 @@ export const getOverview = query({
     connection: v.union(v.null(), v.object({
       agreementNumber: v.union(v.number(), v.null()), companyName: v.string(), currency: v.string(), connectedAt: v.number(),
       journalNumber: v.union(v.number(), v.null()), bankAccountNumber: v.number(),
-      manualBankBalance: v.union(v.null(), v.object({ amount: v.number(), enteredAt: v.number(), enteredByName: v.string() })),
+      manualBankBalance: v.union(v.null(), v.object({
+        amount: v.number(), enteredAt: v.number(), enteredByName: v.string(),
+        // The day it was entered in the organization's time zone.
+        enteredOn: v.string(),
+      })),
     })),
     canEditBankBalance: v.boolean(),
   }),
   handler: async (ctx) => {
     const auth = await requireFinance(ctx);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
+    const manual = settings?.manualBankBalance;
     return {
       organizationId: auth.organizationId,
       connection: settings && {
         agreementNumber: settings.agreementNumber, companyName: settings.companyName, currency: settings.currency, connectedAt: settings.connectedAt,
         journalNumber: settings.journalNumber, bankAccountNumber: settings.bankAccountNumber,
-        manualBankBalance: settings.manualBankBalance ?? null,
+        manualBankBalance: manual ? { ...manual, enteredOn: dateKey(manual.enteredAt, await resolveTimeZone(ctx, auth.organizationId)) } : null,
       },
       canEditBankBalance: hasPermission(auth.role, auth.permissions, "finance.editBankBalance"),
     };

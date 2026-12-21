@@ -46,7 +46,12 @@ function groupByWeek(days: Day[]) {
     const monday = mondayOf(day.date);
     weeks.set(monday, [...weeks.get(monday) ?? [], day]);
   }
-  return [...weeks].map(([monday, weekDays]) => ({ monday, days: weekDays }));
+  return [...weeks].map(([monday, weekDays]) => ({
+    monday,
+    days: weekDays,
+    inflow: weekDays.reduce((sum, day) => sum + day.inflow, 0),
+    outflow: weekDays.reduce((sum, day) => sum + day.outflow, 0),
+  }));
 }
 
 function Warnings({ warnings }: { warnings: Result["forecast"]["warnings"] }) {
@@ -95,7 +100,7 @@ function ForecastChart({ result }: { result: Result }) {
   const money = useMoney(result.currency, 0);
   const { days, lowest } = result.forecast;
   const hasBalance = lowest !== null;
-  const limit = hasBalance && result.creditLimit ? -result.creditLimit : null;
+  const limit = hasBalance && result.creditLimit !== null ? 0 - result.creditLimit : null;
   const ticks = amountTicks([limit ?? 0, ...days.flatMap((day) => day.balance === null ? [day.inflow, day.outflow] : [day.balance])]);
   return (
     <Card size="sm">
@@ -186,7 +191,7 @@ function ForecastTable({ result }: { result: Result }) {
             <TableHead className="text-right">Saldo</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {groupByWeek(result.forecast.days).map(({ monday, days }) => (
+            {groupByWeek(result.forecast.days).map(({ monday, days, inflow, outflow }) => (
               <Fragment key={monday}>
                 {days.map((day) => {
                   const open = openDates.has(day.date);
@@ -218,8 +223,8 @@ function ForecastTable({ result }: { result: Result }) {
                 })}
                 <TableRow appearance="section">
                   <TableCell appearance="heading">Uge {weekNumber(monday)}</TableCell>
-                  <TableCell appearance="total" className="text-right">{whole(days.reduce((sum, day) => sum + day.inflow, 0))}</TableCell>
-                  <TableCell appearance="total" className="text-right">{whole(-days.reduce((sum, day) => sum + day.outflow, 0))}</TableCell>
+                  <TableCell appearance="total" className="text-right">{inflow ? whole(inflow) : "–"}</TableCell>
+                  <TableCell appearance="total" className="text-right">{outflow ? whole(-outflow) : "–"}</TableCell>
                   <TableCell appearance="total" className="text-right">{days.at(-1)!.balance === null ? "–" : whole(days.at(-1)!.balance!)}</TableCell>
                 </TableRow>
               </Fragment>
@@ -231,22 +236,25 @@ function ForecastTable({ result }: { result: Result }) {
   );
 }
 
-function balanceAge(enteredAt: number, today: string) {
-  const days = daysBetween(new Date(enteredAt).toLocaleDateString("sv-SE"), today);
+function balanceAge(enteredOn: string, today: string) {
+  const days = daysBetween(enteredOn, today);
   return days <= 0 ? null : days === 1 ? "1 dag gammel" : `${days} dage gammel`;
 }
 
-export function CashForecastOverview({ version, currency, today, balance, balanceAction, balanceNote }: {
+export function CashForecastOverview({ organizationId, version, currency, today, balance, balanceAction, balanceNote }: {
+  organizationId: string;
   /** Changes when the user asks for fresh data. */
   version: number;
   currency: string;
   today: string | undefined;
-  balance: { amount: number; enteredAt: number; entered: string } | null;
+  balance: { amount: number; enteredAt: number; enteredOn: string; entered: string } | null;
   balanceAction: ReactNode;
   balanceNote: ReactNode;
 }) {
   const money = useMoney(currency, 0);
-  const status = useQuery(api.cashForecast.getStatus, {});
+  const cachedStatus = useQuery(api.cashForecast.getStatus, {});
+  // The cache may still hold the previous organization.
+  const status = cachedStatus?.organizationId === organizationId ? cachedStatus : undefined;
   const getForecast = useAction(api.cashForecast.getForecast);
   const settingsUpdatedAt = status?.settingsUpdatedAt ?? null;
   const key = `${version}:${settingsUpdatedAt}:${balance?.enteredAt ?? ""}`;
@@ -266,7 +274,7 @@ export function CashForecastOverview({ version, currency, today, balance, balanc
   }, [getForecast, key, settingsUpdatedAt]);
 
   if (!status) return <RowsSkeleton rows={4} rowClassName="h-24" />;
-  const age = balance && (result?.today ?? today) ? balanceAge(balance.enteredAt, (result?.today ?? today)!) : null;
+  const age = balance && (result?.today ?? today) ? balanceAge(balance.enteredOn, (result?.today ?? today)!) : null;
   const loading = settingsUpdatedAt !== null && current === undefined;
   const lowest = result?.forecast.lowest ?? null;
   const headroom = result?.forecast.headroom ?? null;

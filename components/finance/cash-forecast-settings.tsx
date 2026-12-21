@@ -262,7 +262,6 @@ function CreditCard({ data, save, bankBalance }: { data: Data; save: Save; bankB
       <CardHeader><CardTitle>Saldo og kreditgrænse</CardTitle></CardHeader>
       <CardContent appearance="stacked">
         {bankBalance}
-        <Separator />
         <form onSubmit={(event) => { event.preventDefault(); if (!invalid) void submit({ creditLimit: parsed }, "Kreditgrænsen er gemt"); }}>
           <Field data-invalid={invalid}>
             <div className="flex items-center gap-1">
@@ -435,7 +434,7 @@ function PayoutCard({ data, save }: { data: Data; save: Save }) {
             </div>
           </div>
         ) : null}
-        {options.hasWoltSales || settings.woltPosPaymentTypes?.length ? <WoltQuestion data={data} save={save} /> : null}
+        {options.hasWoltSales || settings.woltPosPaymentTypes?.length ? <WoltQuestion key={JSON.stringify(settings.woltPosPaymentTypes)} data={data} save={save} /> : null}
       </ListCard>
       {editing ? <PayoutEditor data={data} rule={editing.rule} initialTypes={editing.types} save={save} onClose={() => setEditing(null)} /> : null}
     </>
@@ -674,7 +673,7 @@ function SettingsContent({ data, bankBalance }: { data: Data; bankBalance: React
 
   return (
     <>
-      <CreditCard data={data} save={save} bankBalance={bankBalance} />
+      <CreditCard key={`credit:${data.settings.creditLimit}`} data={data} save={save} bankBalance={bankBalance} />
       <PayoutCard data={data} save={save} />
       <PurchaseCard data={data} suppliers={suppliers} save={save} />
       <PayrollCard data={data} save={save} />
@@ -689,14 +688,14 @@ function SettingsAccess({ bankBalance }: { bankBalance: ReactNode }) {
   const organization = useActiveOrganization();
   const access = useAccess();
   const canManage = usePermission("finance.settings");
-  const allowed = canManage && access?.locationScope.all === true && !access.kiosk?.kioskModeEnabled;
+  const allowed = canManage && access?.locationScope.all === true && access.granularity === "detail" && !access.kiosk?.kioskModeEnabled;
   const data = useQuery(api.cashForecast.getSettings, allowed && organization.data ? {} : "skip");
   if (!access) return <FormCardSkeleton />;
   if (!allowed) {
     return (
       <Alert variant="destructive">
         <AlertTitle>Ingen adgang</AlertTitle>
-        <AlertDescription>Likviditet kræver adgang til likviditetsindstillingerne og til alle lokationer.</AlertDescription>
+        <AlertDescription>Likviditet kræver adgang til likviditetsindstillingerne, til detaljerede data og til alle lokationer.</AlertDescription>
       </Alert>
     );
   }

@@ -34,7 +34,8 @@ import {
 import { resolveLocationCurrency } from "./lib/masterData";
 import { resolveTimeZone } from "./lib/timeZone";
 
-const MAX_LOCATIONS = 200;
+// Keeps the daily sales and pay rows within what one query may read.
+const MAX_LOCATIONS = 120;
 const MAX_RULES = 100;
 const MAX_CASH_ITEMS = 300;
 const HOUR_MS = 3_600_000;
@@ -327,7 +328,9 @@ async function readLabor(ctx: QueryCtx, organizationId: string, locations: Doc<"
       .take(60),
   ]);
   const linked = new Set(mappings.map((mapping) => mapping.locationId));
+  const locationByDepartment = new Map(mappings.map((mapping) => [mapping.departmentId, mapping.locationId]));
   const laborLocations = locations.filter((location) => linked.has(location._id));
+  const laborLocationIds = new Set(laborLocations.map((location) => location._id));
   const worked = await Promise.all(laborLocations.map((location) =>
     ctx.db.query("workfeedLaborDaily")
       .withIndex("by_organizationId_and_locationId_and_date", (q) =>
@@ -339,7 +342,9 @@ async function readLabor(ctx: QueryCtx, organizationId: string, locations: Doc<"
       ...worked.flat().map((row) => ({ date: row.date, locationId: row.locationId, amount: row.laborCostMinor, openShifts: 0, unpaidShifts: 0 })),
       // Past days use Workfeed's daily labor cost, which only covers linked departments.
       ...weeks.flatMap((week) => week.days)
-        .filter((day) => day.date >= today || day.locationId === null)
+        .map((day) => ({ ...day, locationId: locationByDepartment.get(day.departmentId) ?? null }))
+        // Linked locations missing from the list use another currency.
+        .filter((day) => day.locationId === null || (day.date >= today && laborLocationIds.has(day.locationId)))
         .map((day) => ({
           date: day.date, locationId: day.locationId, amount: day.payMinor,
           openShifts: day.date >= today ? day.openShifts : 0, unpaidShifts: day.date >= today ? day.unpaidShifts : 0,
@@ -359,7 +364,7 @@ export const collectInputs = internalQuery({
       organizationLocations(ctx, organizationId),
       resolveTimeZone(ctx, organizationId),
     ]);
-    if (!settings || !connection) return null;
+    if (!settings || !connection || !await isIntegrationEnabled(ctx, organizationId, "economic")) return null;
     const now = Date.now();
     const today = dateKey(now, timeZone);
     const from = addDays(today, -SALES_LOOKBACK_DAYS);

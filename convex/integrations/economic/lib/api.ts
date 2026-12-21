@@ -31,15 +31,16 @@ const selfSchema = z.object({
 const journalSchema = z.object({ journalNumber: identifier, name: z.string().max(1_000).default("") });
 const yearSchema = z.object({ year: z.string().max(20), fromDate: isoDate, toDate: isoDate });
 const supplierSchema = z.object({ supplierNumber: identifier, name: z.string().max(1_000).default("") });
-const invoiceNumber = z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional();
+const invoiceNumber = z.union([z.string(), z.number()]).transform((value) => String(value).trim()).nullish();
 const supplierInvoiceSchema = z.object({
   entryNumber: identifier,
   supplierInvoiceNumber: invoiceNumber,
   date: isoDate,
   dueDate: isoDate.optional(),
   text: z.string().max(1_000).optional(),
-  voucherNumber: identifier.optional(),
+  voucherNumber: voucherNumber.optional(),
   supplier: z.object({ supplierNumber: identifier }).optional(),
+  amountInBaseCurrency: amount.optional(),
   remainderInBaseCurrency: amount.optional(),
 });
 const journalEntrySchema = z.object({
@@ -226,7 +227,7 @@ async function openSupplierInvoices(credentials: EconomicCredentials, today: str
       date: entry.date,
       dueDate: entry.dueDate ?? null,
       text: entry.text ?? "",
-      voucherNumber: entry.voucherNumber ?? null,
+      voucherNumber: entry.voucherNumber || null,
       invoiceNumber: entry.supplierInvoiceNumber || null,
       // Supplier invoices are credits, so the amount to pay is the negated remainder. Minor units.
       amount: Math.round(-entry.remainderInBaseCurrency * 100),
@@ -306,7 +307,8 @@ async function lastInvoiceDates(credentials: EconomicCredentials, from: string, 
   )))).flat();
   const dates: Record<string, string> = {};
   for (const entry of entries) {
-    if (!entry.supplier) continue;
+    // Invoices are credits. A credit note says nothing about which purchases are invoiced.
+    if (!entry.supplier || (entry.amountInBaseCurrency ?? -1) >= 0) continue;
     const id = String(entry.supplier.supplierNumber);
     if (!dates[id] || entry.date > dates[id]) dates[id] = entry.date;
   }

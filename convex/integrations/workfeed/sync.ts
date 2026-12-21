@@ -1256,17 +1256,12 @@ export const upsertShiftBatch = internalMutation({
   },
 });
 
-function plannedPayDays(
-  payload: unknown,
-  locationByDepartment: ReadonlyMap<string, Id<"locations">>,
-  timeZone: string,
-) {
+function plannedPayDays(payload: unknown, timeZone: string) {
   const days = new Map<string, Infer<typeof plannedPayDayValidator>>();
   for (const shift of parseShiftPay(payload)) {
     const date = dateKey(shift.start, timeZone);
-    const locationId = locationByDepartment.get(shift.departmentId) ?? null;
-    const key = `${date}:${locationId}`;
-    const day = days.get(key) ?? { date, locationId, payMinor: 0, openShifts: 0, unpaidShifts: 0 };
+    const key = `${date}:${shift.departmentId}`;
+    const day = days.get(key) ?? { date, departmentId: shift.departmentId, payMinor: 0, openShifts: 0, unpaidShifts: 0 };
     day.payMinor += shift.payMinor;
     if (shift.open) day.openShifts += 1;
     else if (shift.payMinor === 0) day.unpaidShifts += 1;
@@ -1414,7 +1409,7 @@ export const syncShiftChunk = internalAction({
         companyId: context.settings.companyId,
         runToken: args.runToken,
         weekStart: args.from,
-        days: plannedPayDays(payload, locationByDepartment, runState.summaryTimeZone),
+        days: plannedPayDays(payload, runState.summaryTimeZone),
       });
       const linkedShifts = sourceShifts.filter((shift) =>
         locationByDepartment.has(shift.departmentId),

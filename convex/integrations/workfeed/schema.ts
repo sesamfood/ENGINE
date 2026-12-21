@@ -13,8 +13,8 @@ export const payPeriodValidator = v.object({
 
 export const plannedPayDayValidator = v.object({
   date: v.string(),
-  // Null when the shift's department is not linked to a location.
-  locationId: v.union(v.id("locations"), v.null()),
+  // The forecast finds the location, so linking a department later also covers stored days.
+  departmentId: v.string(),
   payMinor: v.number(),
   openShifts: v.number(),
   unpaidShifts: v.number(),
