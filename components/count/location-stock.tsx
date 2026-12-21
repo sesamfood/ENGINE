@@ -518,14 +518,44 @@ export function LocationStock() {
         .join(" · ") || "Ingen afventende"
     : "Indlæser...";
 
+  const viewControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {deductableCount > 1 ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setPending("all")}
+        >
+          Træk ingredienser for alle ({deductableCount})
+        </Button>
+      ) : null}
+
+      <ToggleGroup
+        value={[view]}
+        onValueChange={(value) => {
+          if (value[0] === "grid" || value[0] === "detail") {
+            setView(value[0]);
+          }
+        }}
+        variant="outline"
+        spacing={0}
+        aria-label="Visning af lager"
+      >
+        <ToggleGroupItem value="grid" aria-label="Vis som kort">
+          <Grid2X2Icon />
+          <span className="hidden sm:inline">Kort</span>
+        </ToggleGroupItem>
+        <ToggleGroupItem value="detail" aria-label="Vis detaljer">
+          <ListIcon />
+          <span className="hidden sm:inline">Detaljer</span>
+        </ToggleGroupItem>
+      </ToggleGroup>
+    </div>
+  );
+
   const singleLocationContent = !locations || (locationId && !stock) ? (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-      </div>
+    <div className="flex flex-col gap-3">
+      <Skeleton className="h-14 w-full" />
       <Skeleton className="h-11 w-full" />
       <ProductGridSkeleton>
         <CardHeader appearance="product">
@@ -562,268 +592,202 @@ export function LocationStock() {
       </EmptyHeader>
     </Empty>
   ) : (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card size="sm">
-          <CardHeader appearance="dense">
-            <CardDescription>Produkter i oversigt</CardDescription>
-            <CardTitle appearance="large">
-              <span className="tabular-nums">{kpis.totalCount}</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent appearance="tightText">
-            <p className="text-xs text-muted-foreground">
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 divide-y overflow-hidden rounded-xl border bg-card sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="flex flex-col justify-center gap-0.5 px-3 py-2">
+          <span className="text-xs text-muted-foreground">
+            Produkter i oversigt
+          </span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-base font-semibold tabular-nums">
+              {kpis.totalCount}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              ·{" "}
               {kpis.valuedProductCount > 0
-                ? `Anslået værdi: ${formatDkkWhole(kpis.totalValueMinor)}`
+                ? formatDkkWhole(kpis.totalValueMinor)
                 : `${kpis.inStockCount} på lager`}
-            </p>
-          </CardContent>
-        </Card>
+            </span>
+          </div>
+        </div>
 
-        <Card
-          size="sm"
-          appearance={kpis.negativeCount > 0 ? "danger" : undefined}
-          highlight={statusFilter === "negative" ? "choice" : undefined}
-          className="cursor-pointer"
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
+          aria-pressed={statusFilter === "negative"}
           onClick={() =>
             setStatusFilter((current) =>
               current === "negative" ? "all" : "negative",
             )
           }
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              setStatusFilter((current) =>
-                current === "negative" ? "all" : "negative",
-              );
-            }
-          }}
+          className={
+            statusFilter === "negative"
+              ? "flex cursor-pointer flex-col justify-center gap-0.5 border-l bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:border-l-0"
+              : "flex cursor-pointer flex-col justify-center gap-0.5 border-l px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:border-l-0"
+          }
         >
-          <CardHeader appearance="dense">
-            <CardDescription>I minus</CardDescription>
-            <CardTitle appearance="large">
-              <span
-                className={
-                  kpis.negativeCount > 0
-                    ? "tabular-nums text-destructive"
-                    : "tabular-nums"
-                }
-              >
-                {kpis.negativeCount}
+          <span className="text-xs text-muted-foreground">I minus</span>
+          <div className="flex items-baseline gap-1.5">
+            <span
+              className={
+                kpis.negativeCount > 0
+                  ? "text-base font-semibold tabular-nums text-destructive"
+                  : "text-base font-semibold tabular-nums"
+              }
+            >
+              {kpis.negativeCount}
+            </span>
+            {kpis.negativeCount > 0 ? (
+              <span className="truncate text-xs text-muted-foreground">
+                · filtrér
               </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent appearance="tightText">
-            <p className="text-xs text-muted-foreground">
-              {kpis.negativeCount > 0
-                ? "Tryk for at filtrere"
-                : "Ingen produkter i minus"}
-            </p>
-          </CardContent>
-        </Card>
+            ) : null}
+          </div>
+        </button>
 
-        <Card
-          size="sm"
-          highlight={statusFilter === "uncounted" ? "choice" : undefined}
-          className="cursor-pointer"
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
+          aria-pressed={statusFilter === "uncounted"}
           onClick={() =>
             setStatusFilter((current) =>
               current === "uncounted" ? "all" : "uncounted",
             )
           }
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              setStatusFilter((current) =>
-                current === "uncounted" ? "all" : "uncounted",
-              );
-            }
-          }}
+          className={
+            statusFilter === "uncounted"
+              ? "flex cursor-pointer flex-col justify-center gap-0.5 bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              : "flex cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          }
         >
-          <CardHeader appearance="dense">
-            <CardDescription>Ikke talt endnu</CardDescription>
-            <CardTitle appearance="large">
-              <span className="tabular-nums">{kpis.uncountedCount}</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent appearance="tightText">
-            <p className="text-xs text-muted-foreground">
-              {kpis.uncountedCount > 0
-                ? "Mangler første Count"
-                : "Alle produkter er talt"}
-            </p>
-          </CardContent>
-        </Card>
+          <span className="text-xs text-muted-foreground">Ikke talt endnu</span>
+          <span className="text-base font-semibold tabular-nums">
+            {kpis.uncountedCount}
+          </span>
+        </button>
 
-        <Card
-          size="sm"
-          highlight={statusFilter === "incoming" ? "choice" : undefined}
-          className="cursor-pointer"
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
+          aria-pressed={statusFilter === "incoming"}
           onClick={() =>
             setStatusFilter((current) =>
               current === "incoming" ? "all" : "incoming",
             )
           }
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              setStatusFilter((current) =>
-                current === "incoming" ? "all" : "incoming",
-              );
-            }
-          }}
+          className={
+            statusFilter === "incoming"
+              ? "flex cursor-pointer flex-col justify-center gap-0.5 border-l bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:border-l-0"
+              : "flex cursor-pointer flex-col justify-center gap-0.5 border-l px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:border-l-0"
+          }
         >
-          <CardHeader appearance="dense">
-            <CardDescription>På vej ind</CardDescription>
-            <CardTitle appearance="large">
-              <span className="tabular-nums">{kpis.incomingProductCount}</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent appearance="tightText">
-            <p className="truncate text-xs text-muted-foreground">
-              {pendingDeliveriesLabel}
-            </p>
-          </CardContent>
-        </Card>
+          <span className="text-xs text-muted-foreground">På vej ind</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-base font-semibold tabular-nums">
+              {kpis.incomingProductCount}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              · {pendingDeliveriesLabel}
+            </span>
+          </div>
+        </button>
       </div>
 
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <InputGroup className="w-full sm:max-w-xs">
-            <InputGroupAddon align="inline-start">
-              <SearchIcon />
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="w-full sm:w-56">
+          <InputGroupAddon align="inline-start">
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Søg produkt eller kategori..."
+            aria-label="Søg produkt eller kategori"
+          />
+          {search ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label="Ryd søgning"
+                onClick={() => setSearch("")}
+              >
+                <XIcon />
+              </InputGroupButton>
             </InputGroupAddon>
-            <InputGroupInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Søg produkt eller kategori..."
-              aria-label="Søg produkt eller kategori"
-            />
-            {search ? (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label="Ryd søgning"
-                  onClick={() => setSearch("")}
-                >
-                  <XIcon />
-                </InputGroupButton>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
-
-          <Select
-            value={categoryFilter}
-            onValueChange={(value) => {
-              if (value) setCategoryFilter(value);
-            }}
-          >
-            <SelectTrigger
-              className="w-full sm:w-52"
-              aria-label="Filtrér efter kategori"
-            >
-              <SelectValue appearance="truncate" placeholder="Alle kategorier">
-                {categoryFilter === "all" ? "Alle kategorier" : categoryFilter}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="all">Alle kategorier</SelectItem>
-                {categories.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {item}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-
-          <div className="ml-auto flex flex-wrap items-center gap-3">
-            {deductableCount > 1 ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setPending("all")}
-              >
-                Træk ingredienser for alle ({deductableCount})
-              </Button>
-            ) : null}
-
-            <ToggleGroup
-              value={[view]}
-              onValueChange={(value) => {
-                if (value[0] === "grid" || value[0] === "detail") {
-                  setView(value[0]);
-                }
-              }}
-              variant="outline"
-              spacing={0}
-              aria-label="Visning af lager"
-            >
-              <ToggleGroupItem value="grid" aria-label="Vis som kort">
-                <Grid2X2Icon />
-                <span className="hidden sm:inline">Kort</span>
-              </ToggleGroupItem>
-              <ToggleGroupItem value="detail" aria-label="Vis detaljer">
-                <ListIcon />
-                <span className="hidden sm:inline">Detaljer</span>
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="max-w-full overflow-x-auto">
-            <ToggleGroup
-              value={[statusFilter]}
-              onValueChange={(value) => {
-                const next = value[0];
-                if (
-                  next === "all" ||
-                  next === "negative" ||
-                  next === "lowOrZero" ||
-                  next === "uncounted" ||
-                  next === "incoming"
-                ) {
-                  setStatusFilter(next);
-                }
-              }}
-              variant="outline"
-              spacing={0}
-              aria-label="Filtrér efter lagerstatus"
-            >
-              <ToggleGroupItem value="all">Alle</ToggleGroupItem>
-              <ToggleGroupItem value="negative">
-                I minus{kpis.negativeCount > 0 ? ` (${kpis.negativeCount})` : ""}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="lowOrZero">Nul / lav</ToggleGroupItem>
-              <ToggleGroupItem value="uncounted">Ikke talt</ToggleGroupItem>
-              <ToggleGroupItem value="incoming">På vej ind</ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-
-          {hiddenNonStockedCount > 0 ? (
-            <div className="flex items-center gap-2">
-              <Switch
-                id="stock-hide-non-stocked"
-                checked={hideNonStocked}
-                onCheckedChange={setHideNonStocked}
-              />
-              <Label
-                htmlFor="stock-hide-non-stocked"
-                className="cursor-pointer"
-              >
-                Skjul ikke-lagerførte ({hiddenNonStockedCount})
-              </Label>
-            </div>
           ) : null}
+        </InputGroup>
+
+        <Select
+          value={categoryFilter}
+          onValueChange={(value) => {
+            if (value) setCategoryFilter(value);
+          }}
+        >
+          <SelectTrigger
+            className="w-full sm:w-44"
+            aria-label="Filtrér efter kategori"
+          >
+            <SelectValue appearance="truncate" placeholder="Alle kategorier">
+              {categoryFilter === "all" ? "Alle kategorier" : categoryFilter}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">Alle kategorier</SelectItem>
+              {categories.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {item}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+
+        <div className="max-w-full overflow-x-auto">
+          <ToggleGroup
+            value={[statusFilter]}
+            onValueChange={(value) => {
+              const next = value[0];
+              if (
+                next === "all" ||
+                next === "negative" ||
+                next === "lowOrZero" ||
+                next === "uncounted" ||
+                next === "incoming"
+              ) {
+                setStatusFilter(next);
+              }
+            }}
+            variant="outline"
+            spacing={0}
+            aria-label="Filtrér efter lagerstatus"
+          >
+            <ToggleGroupItem value="all">Alle</ToggleGroupItem>
+            <ToggleGroupItem value="negative">
+              I minus{kpis.negativeCount > 0 ? ` (${kpis.negativeCount})` : ""}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="lowOrZero">Nul / lav</ToggleGroupItem>
+            <ToggleGroupItem value="uncounted">Ikke talt</ToggleGroupItem>
+            <ToggleGroupItem value="incoming">På vej ind</ToggleGroupItem>
+          </ToggleGroup>
         </div>
+
+        {hiddenNonStockedCount > 0 ? (
+          <div className="flex items-center gap-2">
+            <Switch
+              id="stock-hide-non-stocked"
+              checked={hideNonStocked}
+              onCheckedChange={setHideNonStocked}
+            />
+            <Label
+              htmlFor="stock-hide-non-stocked"
+              className="cursor-pointer"
+            >
+              Skjul ikke-lagerførte ({hiddenNonStockedCount})
+            </Label>
+          </div>
+        ) : null}
+
+        {!hasMultipleLocations ? (
+          <div className="ml-auto">{viewControls}</div>
+        ) : null}
       </div>
 
       {filteredStock.length === 0 ? (
@@ -1037,20 +1001,25 @@ export function LocationStock() {
             }
           }}
         >
-          <TabsList className="w-full sm:w-fit">
-            <TabsTrigger value="location" appearance="standard">
-              Valgt lokation
-            </TabsTrigger>
-            <TabsTrigger value="all" appearance="standard">
-              Alle lokationer ({locations.length})
-            </TabsTrigger>
-          </TabsList>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <TabsList className="w-full sm:w-fit">
+              <TabsTrigger value="location" appearance="standard">
+                Valgt lokation
+              </TabsTrigger>
+              <TabsTrigger value="all" appearance="standard">
+                Alle lokationer ({locations.length})
+              </TabsTrigger>
+            </TabsList>
+            {activeScopeTab === "location" && locationId && stock?.length
+              ? viewControls
+              : null}
+          </div>
 
-          <TabsContent value="location" appearance="standard">
+          <TabsContent value="location" appearance="compact">
             {singleLocationContent}
           </TabsContent>
 
-          <TabsContent value="all" appearance="standard">
+          <TabsContent value="all" appearance="compact">
             <CrossLocationStock
               enabled={activeScopeTab === "all"}
               onSelectCell={(target) => setSelectedMovementTarget(target)}
