@@ -156,7 +156,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                   <EmptyTitle>Playlisten er tom</EmptyTitle>
                   <EmptyDescription>
                     {overview.media.length === 0
-                      ? "Upload medier på skærmoversigten først."
+                      ? "Upload medier under fanen Medier først."
                       : "Tilføj de billeder og videoer, skærmen skal vise."}
                   </EmptyDescription>
                 </EmptyHeader>

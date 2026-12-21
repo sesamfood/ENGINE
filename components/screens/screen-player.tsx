@@ -1,22 +1,16 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowUpIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SCREEN_TOKEN_KEY, ScreenPairing } from "@/components/screens/screen-pairing";
 import { api } from "@/convex/_generated/api";
-import { HEARTBEAT_INTERVAL_MS, SCREEN_RESOLUTION_MODES } from "@/lib/screens";
+import { HEARTBEAT_INTERVAL_MS, SCREEN_FIT_CLASSES, SCREEN_RESOLUTION_MODES } from "@/lib/screens";
 import { cn } from "@/lib/utils";
 
 type Player = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>;
 type Item = Player["items"][number];
-
-const fitClasses: Record<Item["fit"], string> = {
-  contain: "object-contain",
-  cover: "object-cover",
-  fill: "object-fill",
-};
 
 const CACHE_NAME = "screen-media-v1";
 // public/sw.js serves this page and its scripts from here when the network is down.
@@ -117,11 +111,11 @@ function Slide({
   if (!source || failed) return null;
   return item.kind === "image" ? (
     // eslint-disable-next-line @next/next/no-img-element -- blob URLs from the cache
-    <img src={source} alt="" className={cn("size-full", fitClasses[item.fit])} onError={() => setFailed(true)} />
+    <img src={source} alt="" className={cn("size-full", SCREEN_FIT_CLASSES[item.fit])} onError={() => setFailed(true)} />
   ) : (
     <video
       src={source}
-      className={cn("size-full", fitClasses[item.fit])}
+      className={cn("size-full", SCREEN_FIT_CLASSES[item.fit])}
       autoPlay
       muted
       playsInline
@@ -166,13 +160,17 @@ export function ScreenPlayer({
     }
   }, [savedJson]);
   const player = live === undefined ? saved : live;
+  const { isWebSocketConnected } = useConvexConnectionState();
   const heartbeat = useMutation(api.screens.heartbeat);
+  const reportPlaying = useMutation(api.screens.reportPlaying);
   const [index, setIndex] = useState(0);
   const [landscapeViewport, setLandscapeViewport] = useState(true);
 
   const items = player?.items;
   // Other screen changes re-run the query; only a real playlist change should restart playback.
-  const playlistKey = items?.map((item) => `${item.key}:${item.seconds}:${item.fit}`).join("|") ?? "";
+  // mediaId is in the key because playlists saved before it existed lack it.
+  const playlistKey =
+    items?.map((item) => `${item.key}:${item.mediaId}:${item.seconds}:${item.fit}`).join("|") ?? "";
   const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -221,6 +219,13 @@ export function ScreenPlayer({
   }, []);
 
   const current = playlist.length ? playlist[index % playlist.length] : null;
+  // Not reported without network: the client would queue every slide and send them all later.
+  const playingMediaId = playing ? current?.mediaId : undefined;
+  useEffect(() => {
+    if (preview || !playingMediaId || !isWebSocketConnected) return;
+    void reportPlaying({ token, mediaId: playingMediaId }).catch(() => undefined);
+  }, [isWebSocketConnected, playingMediaId, preview, reportPlaying, token]);
+
   const next = useCallback(
     () => setIndex((value) => (value + 1) % Math.max(playlist.length, 1)),
     [playlist.length],

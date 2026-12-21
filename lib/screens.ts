@@ -23,6 +23,12 @@ export function recommendedResolution(modes: string[]): ScreenResolution | null 
   return null;
 }
 
+export const SCREEN_FIT_CLASSES = {
+  contain: "object-contain",
+  cover: "object-cover",
+  fill: "object-fill",
+} as const;
+
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 // A screen counts as online for three missed beats.
 export const SCREEN_ONLINE_WINDOW_MS = 3 * HEARTBEAT_INTERVAL_MS;

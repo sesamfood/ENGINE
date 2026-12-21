@@ -223,6 +223,20 @@ export const overview = query({
   },
 });
 
+// Separate from overview, so a slide change does not re-read every screen and media file.
+export const nowPlaying = query({
+  args: {},
+  returns: v.array(v.object({ screenId: v.id("screens"), mediaId: v.id("screenMedia") })),
+  handler: async (ctx) => {
+    const { organizationId } = await requireScreenManager(ctx);
+    const rows = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+      .take(MAX_SCREENS);
+    return rows.map((row) => ({ screenId: row.screenId, mediaId: row.mediaId }));
+  },
+});
+
 const screenInput = {
   name: v.string(),
   locationId: v.id("locations"),
@@ -335,6 +349,11 @@ export const deleteScreen = mutation({
       .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
       .unique();
     if (beat) await ctx.db.delete("screenHeartbeats", beat._id);
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+      .unique();
+    if (playing) await ctx.db.delete("screenPlaying", playing._id);
     await ctx.db.delete("screens", screen._id);
     return null;
   },
@@ -577,6 +596,13 @@ export const deleteMedia = mutation({
         updatedAt: Date.now(),
       });
     }
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+      .take(MAX_SCREENS);
+    for (const row of playing) {
+      if (row.mediaId === media._id) await ctx.db.delete("screenPlaying", row._id);
+    }
     await ctx.db.delete("screenMedia", media._id);
     await preserveStorageOwnership(ctx, auth.organizationId, media.storageId);
     return null;
@@ -613,6 +639,7 @@ export const getPlayer = query({
       items: v.array(
         v.object({
           key: v.string(),
+          mediaId: v.id("screenMedia"),
           kind: kindValidator,
           url: v.string(),
           seconds: v.number(),
@@ -637,6 +664,7 @@ export const getPlayer = query({
           ? {
               // Stable per stored file, so the player can cache by it.
               key: entry.storageId,
+              mediaId: entry._id,
               kind: entry.kind,
               url,
               seconds: item.seconds ?? entry.seconds,
@@ -673,6 +701,30 @@ export const heartbeat = mutation({
         screenId: screen._id,
         lastSeenAt: Date.now(),
       });
+    }
+    return null;
+  },
+});
+
+// Public: the player reports each slide it starts.
+export const reportPlaying = mutation({
+  args: { token: v.string(), mediaId: v.id("screenMedia") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const screen = await getActiveScreen(ctx, args.token);
+    if (!screen?.playlist.some((item) => item.mediaId === args.mediaId)) return null;
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+      .unique();
+    if (!playing) {
+      await ctx.db.insert("screenPlaying", {
+        organizationId: screen.organizationId,
+        screenId: screen._id,
+        mediaId: args.mediaId,
+      });
+    } else if (playing.mediaId !== args.mediaId) {
+      await ctx.db.patch("screenPlaying", playing._id, { mediaId: args.mediaId });
     }
     return null;
   },

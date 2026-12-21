@@ -49,6 +49,7 @@ const skippedTables = new Set<string>([
   "screens",
   "screenDevices",
   "screenHeartbeats",
+  "screenPlaying",
   // Access is read from the source organization.
   "memberLocationAccess",
   "addressSearchCache",
