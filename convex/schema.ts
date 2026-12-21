@@ -409,6 +409,15 @@ export default defineSchema({
     .index("by_screenId", ["screenId"])
     .index("by_organizationId", ["organizationId"]),
 
+  // What each screen plays right now. Kept apart from heartbeats: it changes with every slide.
+  screenPlaying: defineTable({
+    organizationId: v.string(),
+    screenId: v.id("screens"),
+    mediaId: v.id("screenMedia"),
+  })
+    .index("by_screenId", ["screenId"])
+    .index("by_organizationId", ["organizationId"]),
+
   // A box without a link shows a code; an administrator enters it to attach the box to a screen.
   screenPairings: defineTable({
     code: v.string(),
