@@ -34,7 +34,10 @@ import {
   setStock,
   toDefaultUnit,
 } from "./lib/stock";
-import { createProductStockResolver } from "./lib/productStock";
+import {
+  createProductStockResolver,
+  loadInternallySuppliedProducts,
+} from "./lib/productStock";
 import { unitNameFor } from "../lib/unit-system";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import {
@@ -1537,6 +1540,7 @@ async function deductIngredientsToZero(
     .unique();
   const missing = -(stock?.quantity ?? 0);
   if (missing <= 0) return false;
+  if (await resolver.isInternallySupplied(productId)) return false;
   const ingredients = await resolver.recipe(productId);
   if (!ingredients.length) return false;
   const batches = missing / (await resolver.recipeYield(productId));
@@ -1578,7 +1582,16 @@ export const deductIngredientsForNegativeStock = mutation({
     ) {
       throw new ConvexError("Produktet blev ikke fundet");
     }
-    const resolver = createProductStockResolver(ctx, organizationId);
+    const resolver = createProductStockResolver(
+      ctx,
+      organizationId,
+      location._id,
+    );
+    if (await resolver.isInternallySupplied(product._id)) {
+      throw new ConvexError(
+        "Produktet leveres af en intern leverandør og kan ikke trækkes ned i ingredienser",
+      );
+    }
     if (!(await resolver.recipe(product._id)).length) {
       throw new ConvexError("Produktet har ingen ingredienser");
     }
@@ -1606,7 +1619,11 @@ export const deductAllIngredientsForNegativeStock = mutation({
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
     const location = await requireLocation(ctx, organizationId, args.locationId);
-    const resolver = createProductStockResolver(ctx, organizationId);
+    const resolver = createProductStockResolver(
+      ctx,
+      organizationId,
+      location._id,
+    );
     const deducted = new Set<Id<"products">>();
     // Deducting can push an intermediate ingredient negative, so repeat until
     // nothing changes. Recipes are at most 20 levels deep.
@@ -1845,7 +1862,13 @@ export const listLocationStockPage = query({
     );
     return {
       ...result,
-      page: await hydrateLocationStock(ctx, organizationId, products, stockByProductId),
+      page: await hydrateLocationStock(
+        ctx,
+        organizationId,
+        args.locationId,
+        products,
+        stockByProductId,
+      ),
     };
   },
 });
@@ -1890,16 +1913,28 @@ export const listLocationStock = query({
         locationHasProduct(productAccess, product._id) ||
         (stockByProductId.get(product._id)?.quantity ?? 0) > 0,
     );
-    return await hydrateLocationStock(ctx, organizationId, products, stockByProductId);
+    return await hydrateLocationStock(
+      ctx,
+      organizationId,
+      args.locationId,
+      products,
+      stockByProductId,
+    );
   },
 });
 
 async function hydrateLocationStock(
   ctx: QueryCtx,
   organizationId: string,
+  locationId: Id<"locations">,
   products: Doc<"products">[],
   stockByProductId: ReadonlyMap<Id<"products">, Doc<"locationStock">>,
 ) {
+  const suppliedProducts = await loadInternallySuppliedProducts(
+    ctx,
+    organizationId,
+    locationId,
+  );
   const categoryCache = new Map<
     Id<"categories">,
     Promise<Doc<"categories"> | null>
@@ -1981,7 +2016,7 @@ async function hydrateLocationStock(
             : [];
         }),
         lastCountedAt: stock?.lastCountedAt ?? null,
-        hasIngredients: ingredient !== null,
+        hasIngredients: ingredient !== null && !suppliedProducts.has(product._id),
       };
     }),
   );

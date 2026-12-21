@@ -371,7 +371,11 @@ export const create = mutation({
         throw new ConvexError("Billedet er allerede i brug");
       }
     }
-    const { expand } = createProductStockResolver(ctx, organizationId);
+    const { expand } = createProductStockResolver(
+      ctx,
+      organizationId,
+      location._id,
+    );
     const productAccess = await getLocationProductAccess(
       ctx,
       organizationId,

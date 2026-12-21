@@ -64,11 +64,10 @@ export function createSalesStockResolver(
   ctx: ReadCtx,
   organizationId: string,
   integrationId?: Id<"onlinePosIntegrations">,
+  locationId?: Id<"locations">,
 ) {
-  const { expand, recipe, recipeYield } = createProductStockResolver(
-    ctx,
-    organizationId,
-  );
+  const { expand, isInternallySupplied, recipe, recipeYield } =
+    createProductStockResolver(ctx, organizationId, locationId);
   const additions = new Map<
     Id<"products">,
     Doc<"productIngredientAdditions">[]
@@ -265,7 +264,8 @@ export function createSalesStockResolver(
     }
     const defaults = await (modifierDefaults ??= loadModifierDefaults(settings));
     for (const id of soldIds) {
-      const batchesPerSale = 1 / (await recipeYield(id));
+      const supplied = await isInternallySupplied(id);
+      const batchesPerSale = supplied ? 0 : 1 / (await recipeYield(id));
       for (const ingredient of await recipe(id, online)) {
         if (!settings || !ingredient.removable) continue;
         // A per-product link overrides every shared default.
@@ -286,7 +286,9 @@ export function createSalesStockResolver(
         for (const removalId of removalIds) {
           addModifier(removalId, {
             productId: ingredient.ingredientProductId,
-            quantity: -ingredient.quantity * batchesPerSale,
+            // A directly sold internally supplied product is deducted whole, not expanded,
+            // so removing one of its sub-ingredients must recognize the line without crediting raw stock.
+            quantity: supplied ? 0 : -ingredient.quantity * batchesPerSale,
             unitId: ingredient.unitId,
           });
         }
@@ -374,25 +376,29 @@ export function createSalesStockResolver(
         continue;
       }
       const rules = modifiers.get(line.externalProductId);
-      let values;
+      let values: Awaited<ReturnType<typeof expand>>;
       if (rules) {
         if (rules.length !== 1)
           throw new ConvexError(
             "Et tilvalg eller fravalg har flere mulige lagerkoblinger på samme ordre",
           );
         const rule = rules[0];
-        const quantity = await toDefaultUnit(
-          ctx,
-          organizationId,
-          rule.productId,
-          rule.unitId,
-          rule.quantity * line.quantity,
-        );
-        if (quantity === null)
-          throw new ConvexError(
-            "Et tilvalg eller fravalg mangler en gyldig enhedsomregning",
+        if (rule.quantity === 0) {
+          values = [];
+        } else {
+          const quantity = await toDefaultUnit(
+            ctx,
+            organizationId,
+            rule.productId,
+            rule.unitId,
+            rule.quantity * line.quantity,
           );
-        values = await expand(rule.productId, quantity, online);
+          if (quantity === null)
+            throw new ConvexError(
+              "Et tilvalg eller fravalg mangler en gyldig enhedsomregning",
+            );
+          values = await expand(rule.productId, quantity, online);
+        }
       } else {
         const id = mapped.get(line.externalProductId);
         if (!id) {

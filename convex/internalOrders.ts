@@ -18,6 +18,7 @@ import {
 import { recordAudit } from "./lib/audit";
 import { orderChangeReader } from "./lib/orderChanges";
 import { listProductUnitOptions } from "./lib/productUnits";
+import { invalidateSalesStockMappings } from "./lib/salesStock";
 import {
   forecastSettings,
   forecastSettingsFields,
@@ -41,6 +42,12 @@ const unitOverrideValidator = v.object({
 });
 const MAX_OPEN_ORDERS = 100;
 const MAX_ORDER_LINES = 200;
+
+function sameIdSet<T extends string>(a: readonly T[], b: readonly T[]) {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((id) => set.has(id));
+}
 
 export function getInternalSupplier(
   ctx: QueryCtx,
@@ -310,6 +317,12 @@ export const saveSupplier = mutation({
       ...requireForecastSettings(args),
       updatedAt: Date.now(),
     };
+    const supplyChanged =
+      !current ||
+      (current.active !== false) !== args.active ||
+      (current.allLocations !== false) !== args.allLocations ||
+      !sameIdSet(current.orderingLocationIds, orderingLocationIds) ||
+      !sameIdSet(current.productIds, productIds);
     const id = current
       ? (await ctx.db.patch("internalSuppliers", current._id, next),
         current._id)
@@ -318,6 +331,9 @@ export const saveSupplier = mutation({
           locationId: args.locationId,
           ...next,
         });
+    if (supplyChanged) {
+      await invalidateSalesStockMappings(ctx, organizationId);
+    }
     await recordAudit(ctx, auth, {
       action: "internalOrders.supplierSaved",
       entityTable: "internalSuppliers",
@@ -404,6 +420,7 @@ export const removeSupplier = mutation({
     if (!current) return null;
     // Open orders stay visible under Transfer, so they can still be fulfilled.
     await ctx.db.delete("internalSuppliers", current._id);
+    await invalidateSalesStockMappings(ctx, auth.organizationId);
     await recordAudit(ctx, auth, {
       action: "internalOrders.supplierRemoved",
       entityTable: "internalSuppliers",

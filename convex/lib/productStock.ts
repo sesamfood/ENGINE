@@ -3,12 +3,51 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { normalizeStock, toDefaultUnit } from "./stock";
 
+export async function loadInternallySuppliedProducts(
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+): Promise<Set<Id<"products">>> {
+  const suppliers = await ctx.db
+    .query("internalSuppliers")
+    .withIndex("by_organizationId_and_locationId", (q) =>
+      q.eq("organizationId", organizationId),
+    )
+    .take(200);
+  const supplied = new Set<Id<"products">>();
+  for (const supplier of suppliers) {
+    if (
+      supplier.active !== false &&
+      supplier.locationId !== locationId &&
+      (supplier.allLocations !== false ||
+        supplier.orderingLocationIds.includes(locationId))
+    ) {
+      for (const productId of supplier.productIds) {
+        supplied.add(productId);
+      }
+    }
+  }
+  return supplied;
+}
+
 export function createProductStockResolver(
   ctx: QueryCtx | MutationCtx,
   organizationId: string,
+  locationId?: Id<"locations">,
 ) {
   const products = new Map<Id<"products">, Doc<"products">>();
   const recipes = new Map<Id<"products">, Doc<"productIngredients">[]>();
+  let suppliedProducts: Promise<Set<Id<"products">>> | undefined;
+
+  async function isInternallySupplied(id: Id<"products">) {
+    if (!locationId) return false;
+    const supplied = await (suppliedProducts ??= loadInternallySuppliedProducts(
+      ctx,
+      organizationId,
+      locationId,
+    ));
+    return supplied.has(id);
+  }
 
   async function product(id: Id<"products">) {
     const cached = products.get(id);
@@ -75,8 +114,9 @@ export function createProductStockResolver(
         "Opskriften er cirkulær eller for dyb til lagersynkronisering",
       );
     const row = await product(id);
-    // A product with only other-channel rows is still a recipe, not stock.
-    if (!(await allRecipeRows(id)).length)
+    // Stop at semi-finished products supplied to this location by an active internal supplier,
+    // or leaf products with no recipe rows. A product with only other-channel rows is still a recipe, not stock.
+    if ((await isInternallySupplied(id)) || !(await allRecipeRows(id)).length)
       return [
         {
           productId: id,
@@ -114,7 +154,7 @@ export function createProductStockResolver(
     return result;
   }
 
-  return { expand, recipe, recipeYield };
+  return { expand, isInternallySupplied, recipe, recipeYield };
 }
 
 /**
@@ -131,10 +171,8 @@ export async function consumptionStock(
   removedIngredientIds: Id<"products">[],
   additions: Array<{ productId: Id<"products">; unitId: Id<"units">; quantity: number }>,
 ) {
-  const { expand, recipe, recipeYield } = createProductStockResolver(
-    ctx,
-    organizationId,
-  );
+  const { expand, isInternallySupplied, recipe, recipeYield } =
+    createProductStockResolver(ctx, organizationId, locationId);
   const totals = new Map<Id<"products">, number>();
   const add = (
     entries: Array<{ productId: Id<"products">; quantity: number }>,
@@ -163,7 +201,9 @@ export async function consumptionStock(
     return converted;
   };
 
-  const ingredients = await recipe(product._id);
+  const ingredients = (await isInternallySupplied(product._id))
+    ? []
+    : await recipe(product._id);
   let fromRecipe = 0;
   if (ingredients.length && product.salesPrice !== undefined) {
     const stock = await ctx.db

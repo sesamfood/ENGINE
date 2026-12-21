@@ -584,6 +584,7 @@ export const applyPage = internalMutation({
         ctx,
         args.organizationId,
         connection.masterIntegrationId,
+        args.locationId,
       );
       for (const order of page.page) {
         if (order.occurredAt < args.from) continue;
