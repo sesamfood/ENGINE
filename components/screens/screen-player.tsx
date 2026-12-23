@@ -3,7 +3,7 @@
 import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowUpIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
 import { SCREEN_TOKEN_KEY, ScreenPairing } from "@/components/screens/screen-pairing";
 import { api } from "@/convex/_generated/api";
 import { HEARTBEAT_INTERVAL_MS, SCREEN_FIT_CLASSES, SCREEN_RESOLUTION_MODES } from "@/lib/screens";
@@ -138,6 +138,7 @@ export function ScreenPlayer({
   device?: boolean;
 }) {
   const live = useQuery(api.screens.getPlayer, { token });
+  const watched = useQuery(api.screens.isWatched, preview ? "skip" : { token });
   // The last playlist, so a reload without network still plays.
   const storageKey = `screen-player:${token}`;
   const savedJson = useSyncExternalStore(
@@ -172,14 +173,6 @@ export function ScreenPlayer({
   const playlistKey =
     items?.map((item) => `${item.key}:${item.mediaId}:${item.seconds}:${item.fit}`).join("|") ?? "";
   const playlist = useMemo(() => items ?? [], [playlistKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (preview) return;
-    const beat = () => void heartbeat({ token }).catch(() => undefined);
-    beat();
-    const interval = window.setInterval(beat, HEARTBEAT_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [heartbeat, preview, token]);
 
   useEffect(() => {
     void syncCache(playlist).catch(() => undefined);
@@ -219,12 +212,25 @@ export function ScreenPlayer({
   }, []);
 
   const current = playlist.length ? playlist[index % playlist.length] : null;
-  // Not reported without network: the client would queue every slide and send them all later.
   const playingMediaId = playing ? current?.mediaId : undefined;
+  const beat = useEffectEvent(
+    () => void heartbeat({ token, mediaId: playingMediaId }).catch(() => undefined),
+  );
+  // Beats again when playback starts, so a new screen's first slide shows at once.
+  const started = playingMediaId !== undefined;
   useEffect(() => {
-    if (preview || !playingMediaId || !isWebSocketConnected) return;
+    if (preview) return;
+    beat();
+    const interval = window.setInterval(beat, HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(interval);
+  }, [preview, started, token]);
+
+  // Every slide is only worth a write while someone watches the screens page.
+  // Not reported without network: the client would queue every slide and send them all later.
+  useEffect(() => {
+    if (!watched || !playingMediaId || !isWebSocketConnected) return;
     void reportPlaying({ token, mediaId: playingMediaId }).catch(() => undefined);
-  }, [isWebSocketConnected, playingMediaId, preview, reportPlaying, token]);
+  }, [isWebSocketConnected, playingMediaId, reportPlaying, token, watched]);
 
   const next = useCallback(
     () => setIndex((value) => (value + 1) % Math.max(playlist.length, 1)),

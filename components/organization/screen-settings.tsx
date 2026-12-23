@@ -413,6 +413,21 @@ export function ScreenSettings() {
   const screenAccess = useScreenAccess();
   const overview = useQuery(api.screens.overview, screenAccess.allowed ? {} : "skip");
   const playing = useQuery(api.screens.nowPlaying, screenAccess.allowed ? {} : "skip");
+  const watchPlaying = useMutation(api.screens.watchPlaying);
+  useEffect(() => {
+    if (!screenAccess.allowed) return;
+    const watch = () => {
+      if (document.visibilityState === "visible") void watchPlaying({}).catch(() => undefined);
+    };
+    watch();
+    // The server forgets a watch after 2 minutes, so screens stop reporting when the page closes.
+    const interval = window.setInterval(watch, 60_000);
+    document.addEventListener("visibilitychange", watch);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", watch);
+    };
+  }, [screenAccess.allowed, watchPlaying]);
   const now = useNow(30_000);
   const [editing, setEditing] = useState<Id<"screens"> | "new" | null>(null);
   // Just created from its code: only the display settings are left to choose.

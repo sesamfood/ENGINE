@@ -90,6 +90,7 @@ The first four rows were measured on a second branch deployment with its own cop
 
 - A Prepplan tick reads 16 to 19 documents instead of 92 to 95.
 - Saving 200 unchanged sales lines reads 252 documents instead of 452.
+- A screen with 10-second slides makes 1,440 calls a day instead of 10,080 when nobody has the screens page open (calculated). It sends its current slide with the online signal every minute, and reports every slide only while the page is open.
 - A sales sync makes 2 OnlinePOS calls per time window instead of 3 or 4.
 - The 30-day widget failed because one location without OnlinePOS made the query read raw sales lines for every location. Each location now uses its own daily totals when they cover the period.
 

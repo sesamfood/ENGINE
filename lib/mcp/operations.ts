@@ -2511,7 +2511,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     id: "screens.nowPlaying",
     group: "screens",
     title: "Hent det, skærmene viser nu",
-    description: "Henter det medie, hver skærm senest har meldt, at den viser. Skærme, der aldrig har afspillet noget, mangler på listen. Er skærmen offline, er det det sidste, den viste. Brug screens.overview til navne og lastSeenAt.",
+    description: "Henter det medie, hver skærm senest har meldt, at den viser. Skærme, der aldrig har afspillet noget, mangler på listen. Svaret kan være op til 1 minut gammelt. Er skærmen offline, er det det sidste, den viste. Brug screens.overview til navne og lastSeenAt.",
     convexKind: "query",
     effect: "read",
     ref: api.screens.nowPlaying,
@@ -5059,6 +5059,14 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     pagePath: "/administration/kiosk",
     instruction: "Skift til kiosktilstand direkte på den relevante tablet i browseren.",
     reason: "Påvirker kun brugerens egen browsersession.",
+  },
+  {
+    ref: "api.screens.watchPlaying",
+    category: "out_of_scope",
+    title: "Følg skærmenes afspilning live",
+    pagePath: "/administration/screens",
+    instruction: "Åbn Administration → Skærme (/administration/screens) for at følge hvert skift. Brug screens.nowPlaying til det senest meldte medie.",
+    reason: "Holdes kun aktiv, mens siden er åben i browseren.",
   },
   {
     ref: "api.economicFinance.getOverview",
