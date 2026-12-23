@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { AppBottomBar } from "@/components/app-bottom-bar";
+import { InvoiceForm } from "@/components/invoices/invoice-form";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -28,13 +29,6 @@ const tabSkeletons = {
   ),
 };
 
-const InvoiceForm = dynamic(
-  () =>
-    import("@/components/invoices/invoice-form").then(
-      (module) => module.InvoiceForm,
-    ),
-  { loading: () => tabSkeletons.new },
-);
 const InvoiceHistory = dynamic(
   () =>
     import("@/components/invoices/invoice-history").then(
@@ -44,6 +38,11 @@ const InvoiceHistory = dynamic(
 );
 
 function InvoicesContent() {
+  // Ready before the other tabs are opened.
+  useEffect(() => {
+    void import("@/components/invoices/invoice-history");
+  }, []);
+
   const pathname = usePathname();
   const router = useRouter();
   const access = useAccess();

@@ -11,8 +11,7 @@ import {
 } from "../../lib/auth-permissions";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internal } from "../_generated/api";
-import { getDatabaseAdapter } from "../auth";
+import { components, internal } from "../_generated/api";
 import { kioskDestination, type KioskDestinationId } from "../../lib/kiosk";
 import { otherFeaturesLocked } from "./countLock";
 import { startOfDayAllowedPages } from "./kioskDay";
@@ -32,22 +31,6 @@ type AuthContext = QueryCtx | MutationCtx | ActionCtx;
 function apiAuthError(code: string, message: string) {
   return new ConvexError({ code, message });
 }
-
-type AuthMember = {
-  id: string;
-  organizationId: string;
-  userId: string;
-  role: OrganizationRole;
-  kioskLocationId?: string | null;
-};
-
-type AuthSession = {
-  userId: string;
-  expiresAt: number;
-  activeOrganizationId?: string | null;
-  isKioskAccount?: boolean | null;
-  kioskModeEnabled?: boolean | null;
-};
 
 type StoredLocationAccess = {
   scope: "all" | "selected" | "operator";
@@ -94,16 +77,23 @@ export function isApiKeyIdentity(identity: { issuer: string }) {
   );
 }
 
-export async function getUserSession(
+// The session and the user's membership of its active organization.
+export async function getSessionMember(
   ctx: QueryCtx | MutationCtx,
   identity: UserIdentity,
 ) {
   if (typeof identity.sessionId !== "string") return null;
-  const session = await getDatabaseAdapter(ctx).findOne<AuthSession>({
-    model: "session",
-    where: [{ field: "id", value: identity.sessionId }],
+  const found = await ctx.runQuery(components.betterAuth.lookup.sessionMember, {
+    sessionId: identity.sessionId,
   });
-  return session && session.expiresAt >= Date.now() ? session : null;
+  return found && found.session.expiresAt >= Date.now() ? found : null;
+}
+
+export async function getUserSession(
+  ctx: QueryCtx | MutationCtx,
+  identity: UserIdentity,
+) {
+  return (await getSessionMember(ctx, identity))?.session ?? null;
 }
 
 export type AuthEntitlements = {
@@ -158,27 +148,26 @@ async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
       : await getApiKeyOrganization(ctx, identity);
   }
 
-  const adapter = getDatabaseAdapter(ctx);
-  const session = await getUserSession(ctx, identity);
-  if (!session) throw new ConvexError("Ingen aktiv organisation");
+  const found = await getSessionMember(ctx, identity);
+  if (!found) throw new ConvexError("Ingen aktiv organisation");
+  return await getSessionOrganization(
+    ctx,
+    identity,
+    found,
+    await getActiveSupportGrant(ctx, found.session.userId),
+  );
+}
+
+// requireOrganization for callers that already read the session and support grant.
+export async function getSessionOrganization(
+  ctx: QueryCtx | MutationCtx,
+  identity: UserIdentity,
+  { session, member }: NonNullable<Awaited<ReturnType<typeof getSessionMember>>>,
+  grant: Doc<"supportGrants"> | null,
+): Promise<OrganizationAuth> {
   // An active support grant takes precedence over the user's own membership.
-  const activeOrganizationId = session.activeOrganizationId;
-  const [grant, member] = await Promise.all([
-    getActiveSupportGrant(ctx, session.userId),
-    activeOrganizationId
-      ? adapter.findOne<AuthMember>({
-          model: "member",
-          where: [
-            { field: "organizationId", value: activeOrganizationId },
-            { field: "userId", value: session.userId },
-          ],
-        })
-      : Promise.resolve(null),
-  ]);
   if (grant) return await getSupportOrganization(ctx, identity, grant);
-  if (!activeOrganizationId || !member) {
-    throw new ConvexError("Ingen aktiv organisation");
-  }
+  if (!member) throw new ConvexError("Ingen aktiv organisation");
   const [
     organizationAccess,
     testOrganization,
@@ -377,19 +366,9 @@ async function getOAuthOrganization(
   ) {
     throw new ConvexError("Ingen aktiv organisation");
   }
-  const adapter = getDatabaseAdapter(ctx);
   const [member, user] = await Promise.all([
-    adapter.findOne<AuthMember>({
-      model: "member",
-      where: [
-        { field: "organizationId", value: organizationId },
-        { field: "userId", value: userId },
-      ],
-    }),
-    adapter.findOne<{ name?: string | null; email?: string | null }>({
-      model: "user",
-      where: [{ field: "id", value: userId }],
-    }),
+    ctx.runQuery(components.betterAuth.lookup.member, { organizationId, userId }),
+    ctx.runQuery(components.betterAuth.lookup.user, { userId }),
   ]);
   if (!member || member.kioskLocationId) {
     throw new ConvexError("Ingen aktiv organisation");

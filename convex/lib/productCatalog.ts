@@ -7,13 +7,20 @@ import {
   MAX_CATEGORIES_PER_ORGANIZATION,
 } from "./categoryHierarchy";
 import { getLocationProductAccess } from "./locationProducts";
-import { getProductCategoryIds } from "./productCategories";
+import {
+  getProductCategoryIds,
+  getProductsCategoryIds,
+} from "./productCategories";
+import { MAX_PRODUCT_UNITS, productUnitsByProduct } from "./rowsByProduct";
 
 const MAX_PRODUCTS = 500;
-const MAX_PRODUCT_UNITS = 200;
 const MAX_COMPLETE_UNITS = 200;
-const MAX_HYDRATED_PAGE_SIZE = 50;
-const MAX_FALLBACK_PAGE_SIZE = 25;
+// Forms wait for the whole catalog, so most catalogs should fit on one page.
+const MAX_CATALOG_PAGE_SIZE = 250;
+const MAX_FALLBACK_PAGE_SIZE = 50;
+const MAX_CATALOG_PAGE_BYTES = 512 * 1024;
+// Order suggestions read three months of history, one page after the other.
+export const HISTORY_PAGE = { size: 1000, bytes: 2 * 1024 * 1024 };
 
 export const activeProductSearchOptionValidator = v.object({
   id: v.id("products"),
@@ -60,26 +67,27 @@ export type ActiveProductCatalogItem = Infer<typeof activeProductCatalogValidato
 
 export function catalogPaginationOptions(
   options: PaginationOptions,
-  maximumRowsRead = 100,
+  maximumPageSize = MAX_CATALOG_PAGE_SIZE,
+  maximumBytesRead = MAX_CATALOG_PAGE_BYTES,
 ) {
+  const limit = Math.max(MAX_CATALOG_PAGE_SIZE, maximumPageSize);
   if (
     !Number.isInteger(options.numItems) ||
     options.numItems < 1 ||
-    options.numItems > 100
+    options.numItems > limit
   ) {
-    throw new ConvexError("Vælg mellem 1 og 100 produkter pr. side");
+    throw new ConvexError(`Vælg mellem 1 og ${limit} produkter pr. side`);
   }
+  const numItems = Math.min(options.numItems, maximumPageSize);
   return {
     ...options,
-    maximumRowsRead: Math.min(
-      options.maximumRowsRead ?? options.numItems,
-      maximumRowsRead,
-      100,
-    ),
-    maximumBytesRead: Math.min(options.maximumBytesRead ?? 128 * 1024, 128 * 1024),
+    numItems,
+    // Clients load a page a second time in halves when it comes near these
+    // limits, so a full page must stay well below them.
+    maximumRowsRead: numItems * 2,
+    maximumBytesRead,
   };
 }
-
 export async function paginateActiveProducts(
   ctx: QueryCtx,
   organizationId: string,
@@ -132,19 +140,16 @@ export async function listActiveProductPage(
       ? getLocationProductAccess(ctx, organizationId, locationId)
       : undefined,
   ]);
-  const maximumRowsRead =
+  const maximumPageSize =
     completeUnits.length <= MAX_COMPLETE_UNITS
-      ? MAX_HYDRATED_PAGE_SIZE
+      ? MAX_CATALOG_PAGE_SIZE
       : MAX_FALLBACK_PAGE_SIZE;
   const result = await paginateActiveProducts(
     ctx,
     organizationId,
     {
       ...paginationOpts,
-      maximumRowsRead: Math.min(
-        paginationOpts.maximumRowsRead ?? paginationOpts.numItems,
-        maximumRowsRead,
-      ),
+      numItems: Math.min(paginationOpts.numItems, maximumPageSize),
     },
     locationId,
     access,
@@ -181,21 +186,21 @@ export async function listActiveProductSearchOptionsPage(
   ]);
   const hierarchy = buildCategoryHierarchy(categories, organizationId);
   const paths = new Map(hierarchy.map((category) => [category.id, category.path]));
+  const productCategoryIds = await getProductsCategoryIds(
+    ctx,
+    organizationId,
+    result.page,
+  );
   return {
     ...result,
-    page: await Promise.all(
-      result.page.map(async (product) => {
-        const categoryIds = await getProductCategoryIds(ctx, product);
-        return {
-          id: product._id,
-          name: product.name,
-          categoryIds,
-          categoryPath: categoryIds
-            .flatMap((id) => paths.get(id) ?? [])
-            .join(" · "),
-        };
-      }),
-    ),
+    page: result.page.map((product, index) => ({
+      id: product._id,
+      name: product.name,
+      categoryIds: productCategoryIds[index],
+      categoryPath: productCategoryIds[index]
+        .flatMap((id) => paths.get(id) ?? [])
+        .join(" · "),
+    })),
   };
 }
 
@@ -296,21 +301,8 @@ async function hydrateActiveProductCatalog(
         q.eq("organizationId", organizationId),
       )
       .take(MAX_CATEGORIES_PER_ORGANIZATION + 1),
-    Promise.all(
-      products.map((product) =>
-        ctx.db
-          .query("productUnits")
-          .withIndex("by_organizationId_and_productId", (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("productId", product._id),
-          )
-          .take(MAX_PRODUCT_UNITS + 1),
-      ),
-    ),
-    Promise.all(
-      products.map((product) => getProductCategoryIds(ctx, product)),
-    ),
+    productUnitsByProduct(ctx, organizationId, products),
+    getProductsCategoryIds(ctx, organizationId, products),
   ]);
   if (productUnits.some((rows) => rows.length > MAX_PRODUCT_UNITS)) {
     throw new ConvexError("Produktet har for mange enheder");

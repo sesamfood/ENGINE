@@ -15,6 +15,7 @@ import { PhotoField } from "@/components/photo-field";
 
 import { parseQuantity } from "@/lib/quantity-input";
 
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 
 import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
@@ -80,7 +81,7 @@ import {
   PackageIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { captureEvent } from "@/lib/analytics";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
@@ -163,6 +164,16 @@ function ManualGoodsReceiptForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const uploadPhoto = useEarlyUpload(async (file) => {
+    const compressed = await compressImage(file, evidencePhotoOptions);
+    if (compressed.size > MAX_PHOTO_SIZE) {
+      throw new Error("Det komprimerede billede er stadig større end 10 MB");
+    }
+    return uploadToStorage({
+      uploadUrl: await generatePhotoUploadUrl({}),
+      file: compressed,
+    });
+  });
 
   const productOptions: ComboboxOption[] = options.products
     .filter((product) => {
@@ -330,18 +341,9 @@ function ManualGoodsReceiptForm({
   }
 
   function review() {
-    if (validate()) setConfirming(true);
-  }
-
-  async function uploadPhoto(file: File) {
-    const compressed = await compressImage(file, evidencePhotoOptions);
-    if (compressed.size > MAX_PHOTO_SIZE) {
-      throw new Error("Det komprimerede billede er stadig større end 10 MB");
-    }
-    return uploadToStorage({
-      uploadUrl: await generatePhotoUploadUrl({}),
-      file: compressed,
-    });
+    if (!validate()) return;
+    if (photo) void uploadPhoto(photo);
+    setConfirming(true);
   }
 
   async function submit() {
@@ -706,7 +708,8 @@ function ManualGoodsReceiptForm({
   );
 }
 
-export function ManualGoodsReceipt({ orderId }: { orderId?: string }) {
+export function ManualGoodsReceipt() {
+  const orderId = useSearchParams().get("order") ?? undefined;
   const access = useAccess();
   const canRegister = usePermission("goodsReceipts.register");
   const { locationId } = useGoodsReceiptContext();

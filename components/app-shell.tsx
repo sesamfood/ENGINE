@@ -124,6 +124,7 @@ import {
   AppPageHeaderProvider,
   AppPageHeaderTarget,
 } from "@/components/app-page-header";
+import { AppShellSkeleton } from "@/components/app-shell-skeleton";
 import { BrowserBranding } from "@/components/browser-branding";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
 import { authClient } from "@/lib/auth-client";
@@ -131,6 +132,7 @@ import type { DataGranularity, PermissionId } from "@/lib/auth-permissions";
 import { useCountLocation } from "@/lib/count-prefs";
 import { clearLocalDrafts } from "@/lib/local-draft";
 import { useLastDefined } from "@/lib/use-last-defined";
+import { forgetPageQueries } from "@/lib/page-queries";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 import { setRegistrationLocation } from "@/lib/waste-prefs";
@@ -154,6 +156,7 @@ import {
   useActiveOrganization,
   useSupportSession,
 } from "@/lib/active-organization";
+import { sidebarStartsOpen } from "@/lib/boot-script";
 import { ShellBootProvider, useShellBoot } from "@/lib/shell-boot";
 
 const KioskPinGate = dynamic(
@@ -459,12 +462,7 @@ function AccessBoundary({ children }: { children: React.ReactNode }) {
 
   if (isLoading || (organization.data && runtime === undefined)) {
     return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Indlæser adgange"
-      >
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Indlæser adgange" />
     );
   }
 
@@ -736,12 +734,7 @@ function FeatureLockBoundary({ children }: { children: React.ReactNode }) {
 
   if (organizationId && isAuthenticated && !lockReady && !exempt) {
     return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Kontrollerer Count-status"
-      >
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Kontrollerer Count-status" />
     );
   }
 
@@ -881,9 +874,7 @@ function KioskDayBoundary({ children }: { children: React.ReactNode }) {
 
   if (kiosk?.kioskModeEnabled && current === undefined) {
     return (
-      <main className="grid min-h-screen place-items-center" aria-label="Indlæser dagsopgaver">
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Indlæser dagsopgaver" />
     );
   }
 
@@ -1212,6 +1203,7 @@ function useTestOrganization() {
         current.kind === "test" ? current.sourceOrganizationId : await enter({});
       const { error } = await authClient.organization.setActive({ organizationId });
       if (error) throw new Error(error.message);
+      forgetPageQueries();
       // A full load resets organization-specific state such as theme and selections.
       window.location.assign("/");
     } catch (error) {
@@ -1866,36 +1858,17 @@ function OrganizationBoundary({
 
   if (!activeOrganizationId) {
     return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Indlæser organisation"
-      >
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Indlæser organisation" />
     );
   }
 
   return children;
 }
 
-function TabletSidebarDefault() {
-  const { setOpen } = useSidebar();
-  useEffect(() => {
-    if (document.cookie.includes("sidebar_state=")) return;
-    if (window.innerWidth >= 768 && window.innerWidth < 1024) setOpen(false);
-    // Only on first mount: a stored choice always wins afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return null;
-}
+// Exported here too, so rendering the skeleton loads this chunk.
+export { AppShellSkeleton };
 
-export function AppShell({
-  children,
-  defaultSidebarOpen,
-}: {
-  children: React.ReactNode;
-  defaultSidebarOpen: boolean;
-}) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
@@ -1911,6 +1884,7 @@ export function AppShell({
         if (!result.error) {
           resetAnalytics();
           clearLocalDrafts();
+          forgetPageQueries();
         }
         if (cancelled) return;
         if (result.error) {
@@ -2008,7 +1982,8 @@ export function AppShell({
               <KioskBehavior>
                 <AppPageHeaderProvider>
                   <SidebarProvider
-                    defaultOpen={defaultSidebarOpen}
+                    // Only rendered in the browser, once the boot state is loaded.
+                    defaultOpen={sidebarStartsOpen()}
                     style={
                       {
                         "--sidebar-width": "15.5rem",
@@ -2016,7 +1991,6 @@ export function AppShell({
                       } as CSSProperties
                     }
                   >
-                    <TabletSidebarDefault />
                     <a
                       href="#main-content"
                       className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"

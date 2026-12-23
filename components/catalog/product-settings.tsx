@@ -2,7 +2,6 @@
 
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
-import { useState } from "react";
 import { toast } from "sonner";
 import { SettingsSwitchField } from "@/components/organization/settings-switch-field";
 import {
@@ -40,6 +39,7 @@ import {
   type UnitSystemId,
   type UnitSystemSettings,
 } from "@/lib/unit-system";
+import { updateLoadedQueries } from "@/lib/optimistic";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
 const systemItems = [
@@ -55,12 +55,16 @@ export function ProductSettings({
   onOpenChange: (open: boolean) => void;
 }) {
   const settings = useQuery(api.catalog.getSettings);
-  const saveSettings = useMutation(api.catalog.setSettings);
-  const [saving, setSaving] = useState(false);
+  const saveSettings = useMutation(api.catalog.setSettings).withOptimisticUpdate(
+    (store, args) =>
+      updateLoadedQueries(store, api.catalog.getSettings, (current) => ({
+        ...current,
+        ...args,
+      })),
+  );
   const unitSystem = settings?.unitSystem ?? DEFAULT_UNIT_SYSTEM;
 
   async function setPackagingEnabled(packagingEnabled: boolean) {
-    setSaving(true);
     try {
       await saveSettings({ packagingEnabled });
       toast.success(
@@ -73,13 +77,10 @@ export function ProductSettings({
           "Produktindstillingerne kunne ikke gemmes. Prøv igen.",
         ),
       );
-    } finally {
-      setSaving(false);
     }
   }
 
   async function setUnitSystem(next: UnitSystemSettings) {
-    setSaving(true);
     try {
       await saveSettings({ unitSystem: next });
       toast.success("Enhedssystemet er gemt");
@@ -90,8 +91,6 @@ export function ProductSettings({
           "Produktindstillingerne kunne ikke gemmes. Prøv igen.",
         ),
       );
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -100,7 +99,6 @@ export function ProductSettings({
     enabled: boolean,
   ) {
     const current = settings?.disabledProductTypes ?? [];
-    setSaving(true);
     try {
       await saveSettings({
         disabledProductTypes: enabled
@@ -115,12 +113,10 @@ export function ProductSettings({
           "Produktindstillingerne kunne ikke gemmes. Prøv igen.",
         ),
       );
-    } finally {
-      setSaving(false);
     }
   }
 
-  const disabled = settings === undefined || saving;
+  const disabled = settings === undefined;
   const enabledTypeCount =
     PRODUCT_TYPES.length - (settings?.disabledProductTypes.length ?? 0);
 

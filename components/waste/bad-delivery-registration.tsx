@@ -6,8 +6,10 @@ import { ProductLineGroup } from "@/components/product-line-group";
 
 import { PhotoField } from "@/components/photo-field";
 
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 
+import { usePreloadQuery } from "@/hooks/use-preload-query";
 import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
 
 import {
@@ -98,6 +100,7 @@ type Line = {
 
 export function BadDeliveryRegistration() {
   const convex = useConvex();
+  const preloadProduct = usePreloadQuery(api.badDeliveries.getProductOption);
   const { locationId, locations, setDraftState } = useWasteContext();
   const config = useQuery(
     api.badDeliveries.getRegistrationConfig,
@@ -108,6 +111,16 @@ export function BadDeliveryRegistration() {
     locationId ? {} : "skip",
   );
   const uploadUrl = useMutation(api.badDeliveries.generatePhotoUploadUrl);
+  const uploadPhoto = useEarlyUpload(async (file) => {
+    const compressed = await compressImage(file, evidencePhotoOptions);
+    if (compressed.size > MAX_FILE_SIZE) {
+      throw new Error("Det komprimerede billede er stadig større end 10 MB");
+    }
+    return uploadToStorage({
+      uploadUrl: await uploadUrl({}),
+      file: compressed,
+    });
+  });
   const register = useMutation(api.badDeliveries.registerBadDelivery);
   const [lines, setLines] = useState<Line[]>([]);
   const [productToAdd, setProductToAdd] = useState<string | null>(null);
@@ -293,18 +306,10 @@ export function BadDeliveryRegistration() {
   }
 
   function review() {
-    if (validate()) setConfirming(true);
-  }
-
-  async function uploadPhoto(file: File) {
-    const compressed = await compressImage(file, evidencePhotoOptions);
-    if (compressed.size > MAX_FILE_SIZE) {
-      throw new Error("Det komprimerede billede er stadig større end 10 MB");
-    }
-    return uploadToStorage({
-      uploadUrl: await uploadUrl({}),
-      file: compressed,
-    });
+    if (!validate() || !badProductsPhoto || !deliveryNotePhoto) return;
+    void uploadPhoto(badProductsPhoto);
+    void uploadPhoto(deliveryNotePhoto);
+    setConfirming(true);
   }
 
   async function submit() {
@@ -374,8 +379,7 @@ export function BadDeliveryRegistration() {
         <CardHeader>
           <CardTitle>Dokumentation</CardTitle>
           <CardDescription>
-            Begge billeder er påkrævede og uploades først, når du bekræfter
-            registreringen.
+            Begge billeder er påkrævede.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -424,6 +428,9 @@ export function BadDeliveryRegistration() {
               options={productOptions}
               value={productToAdd}
               onValueChange={(value) => void addProduct(value)}
+              onHighlight={(value) =>
+                preloadProduct({ productId: value as Id<"products"> })
+              }
               placeholder="Søg efter produkter"
               ariaLabel="Tilføj produkt"
               disabled={loadingProductId !== undefined || lines.length >= 200}

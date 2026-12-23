@@ -1,9 +1,10 @@
 import { ConvexError, v } from "convex/values";
+import { components } from "./_generated/api";
 import { internalQuery, mutation, query } from "./_generated/server";
 import { getDatabaseAdapter } from "./auth";
 import {
   getActiveSupportGrant,
-  getUserSession,
+  getSessionMember,
   isApiKeyIdentity,
   requireOrganization,
 } from "./lib/auth";
@@ -35,15 +36,16 @@ export const current = query({
     // organization while it is being reset.
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || isApiKeyIdentity(identity)) return null;
-    const session = await getUserSession(ctx, identity);
-    const organizationId = session?.activeOrganizationId;
-    if (!session || !organizationId || session.isKioskAccount) return null;
+    const found = await getSessionMember(ctx, identity);
+    if (!found) return null;
+    const { session, member } = found;
+    const organizationId = session.activeOrganizationId;
+    if (!organizationId || session.isKioskAccount) return null;
     if (await getActiveSupportGrant(ctx, session.userId)) return null;
     const test = await getTestOrganization(ctx, organizationId);
     if (test) {
-      const source = await getDatabaseAdapter(ctx).findOne<{ name: string }>({
-        model: "organization",
-        where: [{ field: "id", value: test.sourceOrganizationId }],
+      const source = await ctx.runQuery(components.betterAuth.lookup.organization, {
+        organizationId: test.sourceOrganizationId,
       });
       return {
         kind: "test" as const,
@@ -51,13 +53,6 @@ export const current = query({
         sourceName: source?.name ?? "",
       };
     }
-    const member = await getDatabaseAdapter(ctx).findOne({
-      model: "member",
-      where: [
-        { field: "organizationId", value: organizationId },
-        { field: "userId", value: session.userId },
-      ],
-    });
     if (!member) return null;
     const available = await getTestOrganizationForSource(ctx, organizationId);
     return available?.status === "ready"

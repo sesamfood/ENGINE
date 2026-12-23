@@ -522,7 +522,6 @@ function SingleProductCounter({
   onPrevious,
   onNext,
   onComplete,
-  completionPending = false,
 }: {
   product: CountProduct;
   position: number;
@@ -535,12 +534,11 @@ function SingleProductCounter({
   onPrevious: () => void;
   onNext: () => void;
   onComplete?: () => void;
-  completionPending?: boolean;
 }) {
   const disabled = Boolean(disabledReason);
   const previousDisabled = position <= 0;
   const isLastProduct = position >= productCount - 1;
-  const nextDisabled = completionPending || (isLastProduct && !onComplete);
+  const nextDisabled = isLastProduct && !onComplete;
 
   function goToNext() {
     if (isLastProduct) {
@@ -672,16 +670,14 @@ function SingleProductCounter({
         appearance="round"
         className="hidden size-12 md:inline-flex"
         aria-label={
-          completionPending
-            ? "Markerer område som færdigt"
-            : isLastProduct && onComplete
-              ? "Markér område som færdigt"
-              : "Næste produkt"
+          isLastProduct && onComplete
+            ? "Markér område som færdigt"
+            : "Næste produkt"
         }
         disabled={nextDisabled}
         onClick={goToNext}
       >
-        {completionPending ? <Spinner /> : <ChevronRightIcon />}
+        <ChevronRightIcon />
       </Button>
 
       <div className="flex gap-3 md:hidden">
@@ -702,17 +698,8 @@ function SingleProductCounter({
           disabled={nextDisabled}
           onClick={goToNext}
         >
-          {completionPending ? (
-            <>
-              <Spinner data-icon="inline-start" />
-              Gemmer
-            </>
-          ) : (
-            <>
-              {isLastProduct && onComplete ? "Færdig" : "Næste"}
-              <ChevronRightIcon data-icon="inline-end" />
-            </>
-          )}
+          {isLastProduct && onComplete ? "Færdig" : "Næste"}
+          <ChevronRightIcon data-icon="inline-end" />
         </Button>
       </div>
     </div>
@@ -1731,11 +1718,12 @@ export function CountSheet() {
     }
     const countAreaId = activeCountAreaId;
     setCompletingCountAreaId(countAreaId);
+    // The picker shows the area as finished while the last amounts are saved.
+    returnToCountAreaPicker();
     try {
       await flushPending();
       await markProductCounted(singleProduct.id);
       await completeCountArea({ locationId, countAreaId });
-      returnToCountAreaPicker();
       toast.success("Området er markeret som færdigt");
     } catch (error) {
       toast.error(
@@ -1945,7 +1933,10 @@ export function CountSheet() {
       {countAreaSelectionPending && countAreas ? (
         <CountAreaPicker
           countAreas={countAreas}
-          completedCountAreaIds={state?.count?.completedCountAreaIds ?? []}
+          completedCountAreaIds={[
+            ...(state?.count?.completedCountAreaIds ?? []),
+            ...(completingCountAreaId ? [completingCountAreaId] : []),
+          ]}
           countAreaProgress={state?.count?.countAreaProgress ?? []}
           activeCountAreaIds={activeCountAreaIds ?? []}
           onSelect={selectCountArea}
@@ -2199,7 +2190,6 @@ export function CountSheet() {
               }
               onPrevious={() => moveSingleProduct(-1)}
               onNext={advanceSingleProduct}
-              completionPending={completingCountAreaId !== null && completingCountAreaId === activeCountAreaId}
               onComplete={
                 countAreas && countAreas.length > 0
                   ? () => void finishCurrentCountArea()

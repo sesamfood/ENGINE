@@ -5,9 +5,9 @@ import {
 } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
-import { getDatabaseAdapter } from "./auth";
 import {
   requireOrganizationAdmin,
   requireTransferManager,
@@ -246,20 +246,15 @@ async function resolveResponsibleName(
   organizationId: string,
   responsibleUserId: string,
 ) {
-  const adapter = getDatabaseAdapter(ctx);
-  const member = await adapter.findOne<{ userId: string }>({
-    model: "member",
-    where: [
-      { field: "organizationId", value: organizationId },
-      { field: "userId", value: responsibleUserId },
-    ],
+  const member = await ctx.runQuery(components.betterAuth.lookup.member, {
+    organizationId,
+    userId: responsibleUserId,
   });
   if (!member) {
     throw new ConvexError("Den ansvarlige er ikke bruger i organisationen");
   }
-  const user = await adapter.findOne<{ name?: string | null; email: string }>({
-    model: "user",
-    where: [{ field: "id", value: member.userId }],
+  const user = await ctx.runQuery(components.betterAuth.lookup.user, {
+    userId: member.userId,
   });
   if (!user)
     throw new ConvexError("Den ansvarlige er ikke bruger i organisationen");
@@ -1095,26 +1090,14 @@ export const listResponsibleUsers = query({
       ctx,
       "transfers.new",
     );
-    const adapter = getDatabaseAdapter(ctx);
-    const members = await adapter.findMany<{ userId: string }>({
-      model: "member",
-      where: [{ field: "organizationId", value: organizationId }],
+    const users = await ctx.runQuery(components.betterAuth.lookup.memberUsers, {
+      organizationId,
       limit: 100,
     });
-    const users = await Promise.all(
-      members.map((member) =>
-        adapter.findOne<{ id: string; name?: string | null; email: string }>({
-          model: "user",
-          where: [{ field: "id", value: member.userId }],
-        }),
-      ),
-    );
-    return members.flatMap((member, index) => {
-      const user = users[index];
-      return user
-        ? [{ id: member.userId, name: user.name?.trim() || user.email }]
-        : [];
-    });
+    return users.map((user) => ({
+      id: user.userId,
+      name: user.name.trim() || user.email,
+    }));
   },
 });
 

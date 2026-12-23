@@ -66,6 +66,7 @@ import { compressImage, evidencePhotoOptions } from "@/lib/compress-image";
 import { dateKey, DEFAULT_TIME_ZONE, parseDateKey } from "@/lib/date";
 import { formatExpenseAmount, parseExpenseAmount } from "@/lib/expenses";
 import { parseQuantity } from "@/lib/quantity-input";
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useMutation } from "convex/react";
@@ -153,6 +154,18 @@ export function SupermarketOrderForm({
   const generateReceiptUploadUrl = useMutation(
     api.ordering.generateReceiptUploadUrl,
   );
+  const uploadPhoto = useEarlyUpload(async (file) => {
+    const compressed = await compressImage(file, evidencePhotoOptions);
+    if (compressed.size > MAX_PHOTO_SIZE) {
+      throw new Error(
+        "Det komprimerede kvitteringsbillede er stadig større end 10 MB",
+      );
+    }
+    return uploadToStorage({
+      uploadUrl: await generateReceiptUploadUrl({}),
+      file: compressed,
+    });
+  });
   const placeSupermarketOrder = useMutation(api.ordering.placeSupermarketOrder);
 
   const [storeName, setStoreName] = useState("");
@@ -172,9 +185,6 @@ export function SupermarketOrderForm({
 
   const submittingRef = useRef(false);
   const mounted = useRef(true);
-  const uploadedPhoto = useRef<{ file: File; storageId: Id<"_storage"> } | null>(
-    null,
-  );
 
   const busy = submitting || submitted;
 
@@ -298,7 +308,6 @@ export function SupermarketOrderForm({
 
   function selectPhoto(nextPhoto: File | null) {
     setPhoto(nextPhoto);
-    uploadedPhoto.current = null;
     clearError("photo");
   }
 
@@ -396,7 +405,9 @@ export function SupermarketOrderForm({
 
   function review() {
     if (!canPlace || busy) return;
-    if (validate()) setConfirming(true);
+    if (!validate()) return;
+    if (photo) void uploadPhoto(photo);
+    setConfirming(true);
   }
 
   async function submit() {
@@ -410,25 +421,7 @@ export function SupermarketOrderForm({
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      let receiptStorageId: Id<"_storage"> | undefined;
-      if (photo) {
-        if (uploadedPhoto.current?.file === photo) {
-          receiptStorageId = uploadedPhoto.current.storageId;
-        } else {
-          const compressed = await compressImage(photo, evidencePhotoOptions);
-          if (compressed.size > MAX_PHOTO_SIZE) {
-            throw new Error(
-              "Det komprimerede kvitteringsbillede er stadig større end 10 MB",
-            );
-          }
-          const uploadUrl = await generateReceiptUploadUrl({});
-          receiptStorageId = await uploadToStorage({
-            uploadUrl,
-            file: compressed,
-          });
-          uploadedPhoto.current = { file: photo, storageId: receiptStorageId };
-        }
-      }
+      const receiptStorageId = photo ? await uploadPhoto(photo) : undefined;
       if (!mounted.current) return;
       await placeSupermarketOrder({
         locationId,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useAction } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { KeyRoundIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -47,7 +47,7 @@ type Location = { id: Id<"locations">; name: string };
 export function KioskPinSettings() {
   const { locations } = useLocationAccess();
   const pinLocations = useQuery(api.kiosk.listPinLocations);
-  const setLocationPin = useMutation(api.kiosk.setLocationPin);
+  const setLocationPin = useAction(api.kiosk.changeLocationPin);
   const [editing, setEditing] = useState<Location | null>(null);
   const [pin, setPin] = useState("");
   const [pendingId, setPendingId] = useState<Id<"locations">>();

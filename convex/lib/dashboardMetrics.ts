@@ -2155,18 +2155,17 @@ const headcountToday: MetricComputer = async (ctx, params) => {
   const groups = params.compare
     ? params.locations
     : [{ id: "all" as const, name: aggregateLocationLabel(params) }];
+  const active = result.rows.filter(
+    (row) => row.startsAt < to && row.endsAt > from,
+  );
+  const listedIds = [...new Set(active.map((row) => row.employeeId))].slice(0, 10);
   const employees = await Promise.all(
-    [...new Set(result.rows.map((row) => row.employeeId))].map((id) =>
-      ctx.db.get("employees", id),
-    ),
+    listedIds.map((id) => ctx.db.get("employees", id)),
   );
   const names = new Map(
     employees.flatMap((employee) =>
       employee ? [[employee._id, employee.displayName] as const] : [],
     ),
-  );
-  const active = result.rows.filter(
-    (row) => row.startsAt < to && row.endsAt > from,
   );
   return {
     unit: "count",
@@ -2183,13 +2182,11 @@ const headcountToday: MetricComputer = async (ctx, params) => {
         previousTotal: null,
       };
     }),
-    breakdown: [...new Set(active.map((row) => row.employeeId))]
-      .slice(0, 10)
-      .map((id) => ({
-        key: id,
-        label: names.get(id) ?? "Ukendt medarbejder",
-        value: 1,
-      })),
+    breakdown: listedIds.map((id) => ({
+      key: id,
+      label: names.get(id) ?? "Ukendt medarbejder",
+      value: 1,
+    })),
     truncated: result.truncated || undefined,
   };
 };

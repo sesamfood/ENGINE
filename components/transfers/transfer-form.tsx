@@ -7,6 +7,7 @@ import { ProductUnitLine } from "@/components/product-unit-line";
 
 import { ProductLineGroup } from "@/components/product-line-group";
 
+import { usePreloadQuery } from "@/hooks/use-preload-query";
 import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
 
 import { useAccess, useKiosk, useLocationAccess } from "@/components/app-shell";
@@ -549,6 +550,8 @@ export function TransferForm({
       return next;
     });
   }
+
+  const preloadProduct = usePreloadQuery(api.transfers.getTransferProductOption);
 
   async function addProduct(productId: string | null) {
     if (!productId) return;
@@ -1111,6 +1114,9 @@ export function TransferForm({
                 options={productOptions}
                 value={productToAdd}
                 onValueChange={(value) => void addProduct(value)}
+                onHighlight={(value) =>
+                  preloadProduct({ productId: value as Id<"products"> })
+                }
                 placeholder="Søg efter produkter"
                 ariaLabel="Tilføj produkt"
                 disabled={loadingProductId !== undefined}

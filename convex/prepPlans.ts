@@ -1,4 +1,9 @@
-import { ConvexError, v } from "convex/values";
+import {
+  ConvexError,
+  v,
+  type Infer,
+  type ObjectType,
+} from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { dateKey, parseDateKey } from "../lib/date";
@@ -8,6 +13,7 @@ import {
   stepWeekday,
   weekdayOnOrAfter,
 } from "../lib/prep-days";
+import { withPrepProgress } from "../lib/prep-progress";
 import {
   requireCatalogManager,
   requireLocationAccess,
@@ -94,6 +100,14 @@ const ingredientValidator = v.object({
   unitName: v.string(),
 });
 
+const packedValidator = v.object({
+  // What was loaded; differs from quantity after a deliberate change.
+  quantity: v.number(),
+  temperatureCelsius: v.union(v.number(), v.null()),
+  packedByName: v.string(),
+  packedAt: v.number(),
+});
+
 const itemValidator = v.object({
   productId: v.id("products"),
   productName: v.string(),
@@ -124,16 +138,7 @@ const itemValidator = v.object({
       quantity: v.number(),
       // The unit it was ordered in; null when ordered in several.
       orderedUnitId: v.union(v.id("units"), v.null()),
-      packed: v.union(
-        v.object({
-          // What was loaded; differs from quantity after a deliberate change.
-          quantity: v.number(),
-          temperatureCelsius: v.union(v.number(), v.null()),
-          packedByName: v.string(),
-          packedAt: v.number(),
-        }),
-        v.null(),
-      ),
+      packed: v.union(packedValidator, v.null()),
     }),
   ),
   leadTimeHours: v.union(v.number(), v.null()),
@@ -158,193 +163,274 @@ const itemValidator = v.object({
   ),
 });
 
-export const get = query({
-  args: {
-    // Whether `date` is a prep day or a delivery day. Older clients leave it out for a delivery day.
-    view: v.optional(v.union(v.literal("prep"), v.literal("delivery"))),
-    locationId: v.optional(v.id("locations")),
-    date: v.optional(v.string()),
-    // Sent by the client so the default day rolls over on an open page.
-    now: v.optional(v.number()),
-  },
-  returns: v.union(
-    v.null(),
+const planArgs = {
+  // Whether `date` is a prep day or a delivery day. Older clients leave it out for a delivery day.
+  view: v.optional(v.union(v.literal("prep"), v.literal("delivery"))),
+  locationId: v.optional(v.id("locations")),
+  date: v.optional(v.string()),
+  // Sent by the client so the default day rolls over on an open page.
+  now: v.optional(v.number()),
+};
+
+// The supplier and day a plan is opened for. Null without a supplier.
+async function selectPlan(
+  ctx: QueryCtx,
+  organizationId: string,
+  supplierEntries: Awaited<ReturnType<typeof loadSuppliers>>,
+  args: ObjectType<typeof planArgs>,
+) {
+  const entry =
+    supplierEntries.find(
+      (entry) => entry.supplier.locationId === args.locationId,
+    ) ?? supplierEntries[0];
+  if (!entry) return null;
+  const timeZone = await resolveTimeZone(ctx, organizationId, entry.location);
+  const today = dateKey(args.now ?? Date.now(), timeZone);
+  let from = args.date ?? today;
+  try {
+    parseDateKey(from);
+  } catch {
+    from = today;
+  }
+  const { prepWeekdays, deliveryWeekdays } = entry.supplier;
+  const date = weekdayOnOrAfter(
+    from,
+    args.view === "prep" ? prepWeekdays : deliveryWeekdays,
+  );
+  return {
+    entry,
+    today,
+    date,
+    deliveryDate: weekdayOnOrAfter(date, deliveryWeekdays),
+  };
+}
+
+const progressValidator = v.object({
+  checks: v.array(
     v.object({
-      suppliers: v.array(
-        v.object({
-          locationId: v.id("locations"),
-          locationName: v.string(),
-          // Still read by clients from before prepWeekdays and deliveryWeekdays.
-          orderWindowWeekdays: v.array(v.number()),
-          prepWeekdays: v.array(v.number()),
-          deliveryWeekdays: v.array(v.number()),
-          deliveryLocationOrder: v.array(v.id("locations")),
-        }),
-      ),
-      plan: v.union(
-        v.null(),
-        v.object({
-          locationId: v.id("locations"),
-          date: v.string(),
-          // The delivery the plan is for; checks and packings belong to it.
-          deliveryDate: v.string(),
-          today: v.string(),
-          orders: v.array(
-            v.object({
-              id: v.id("orders"),
-              locationId: v.id("locations"),
-              locationName: v.string(),
-              createdByName: v.string(),
-              createdAt: v.number(),
-              comment: v.optional(v.string()),
-              transferred: v.boolean(),
-            }),
-          ),
-          items: v.array(itemValidator),
-          // Whether the items follow a saved order instead of the automatic one.
-          customOrder: v.boolean(),
-          unavailableLineCount: v.number(),
-        }),
-      ),
+      productId: v.id("products"),
+      unitId: v.id("units"),
+      total: v.number(),
+      checkedByName: v.string(),
+      checkedAt: v.number(),
     }),
   ),
+  packings: v.array(
+    v.object({
+      deliveryLocationId: v.id("locations"),
+      productId: v.id("products"),
+      unitId: v.id("units"),
+      orderedQuantity: v.number(),
+      packed: packedValidator,
+    }),
+  ),
+});
+
+async function loadProgress(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  deliveryDate: string,
+): Promise<Infer<typeof progressValidator>> {
+  const [checks, packings] = await Promise.all([
+    ctx.db
+      .query("prepPlanChecks")
+      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("locationId", locationId)
+          .eq("planDate", deliveryDate),
+      )
+      .take(MAX_CHECKS),
+    ctx.db
+      .query("prepPlanPackings")
+      .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("locationId", locationId)
+          .eq("planDate", deliveryDate),
+      )
+      .take(MAX_CHECKS),
+  ]);
+  return {
+    checks: checks.map((row) => ({
+      productId: row.productId,
+      unitId: row.unitId,
+      total: row.total,
+      checkedByName: row.checkedByName,
+      checkedAt: row.checkedAt,
+    })),
+    packings: packings.map((row) => ({
+      deliveryLocationId: row.deliveryLocationId,
+      productId: row.productId,
+      unitId: row.unitId,
+      orderedQuantity: row.quantity,
+      packed: {
+        quantity: row.packedQuantity ?? row.quantity,
+        temperatureCelsius: row.temperatureCelsius ?? null,
+        packedByName: row.packedByName,
+        packedAt: row.packedAt,
+      },
+    })),
+  };
+}
+
+const planValidator = v.union(
+  v.null(),
+  v.object({
+    suppliers: v.array(
+      v.object({
+        locationId: v.id("locations"),
+        locationName: v.string(),
+        // Still read by clients from before prepWeekdays and deliveryWeekdays.
+        orderWindowWeekdays: v.array(v.number()),
+        prepWeekdays: v.array(v.number()),
+        deliveryWeekdays: v.array(v.number()),
+        deliveryLocationOrder: v.array(v.id("locations")),
+      }),
+    ),
+    plan: v.union(
+      v.null(),
+      v.object({
+        locationId: v.id("locations"),
+        date: v.string(),
+        // The delivery the plan is for; checks and packings belong to it.
+        deliveryDate: v.string(),
+        today: v.string(),
+        orders: v.array(
+          v.object({
+            id: v.id("orders"),
+            locationId: v.id("locations"),
+            locationName: v.string(),
+            createdByName: v.string(),
+            createdAt: v.number(),
+            comment: v.optional(v.string()),
+            transferred: v.boolean(),
+          }),
+        ),
+        items: v.array(itemValidator),
+        // Whether the items follow a saved order instead of the automatic one.
+        customOrder: v.boolean(),
+        unavailableLineCount: v.number(),
+      }),
+    ),
+  }),
+);
+
+async function readPlan(
+  ctx: QueryCtx,
+  args: ObjectType<typeof planArgs>,
+  withProgress: boolean,
+): Promise<Infer<typeof planValidator>> {
+  const auth = await requirePermission(ctx, "prepplan.use", PAGE);
+  const { organizationId } = auth;
+  const supplierEntries = await loadSuppliers(ctx, auth);
+  const suppliers = supplierEntries.map((entry) => entry.supplier);
+  const locationsById = new Map<Id<"locations">, Doc<"locations">>(
+    supplierEntries.map((entry) => [entry.location._id, entry.location]),
+  );
+  const selected = await selectPlan(
+    ctx,
+    organizationId,
+    supplierEntries,
+    args,
+  );
+  if (!selected) return { suppliers, plan: null };
+  const { supplier, row: supplierRow } = selected.entry;
+  const { today, date, deliveryDate } = selected;
+  const [{ orders, items, unavailableLineCount }, progress] =
+    await Promise.all([
+      loadPlan(
+        ctx,
+        organizationId,
+        supplier.locationId,
+        deliveryDate,
+        supplierRow,
+      ),
+      withProgress
+        ? loadProgress(
+            ctx,
+            organizationId,
+            supplier.locationId,
+            deliveryDate,
+          )
+        : { checks: [], packings: [] },
+    ]);
+  const missingOrderLocationIds = [
+    ...new Set(
+      orders
+        .map((order) => order.locationId)
+        .filter((locationId) => !locationsById.has(locationId)),
+    ),
+  ];
+  if (missingOrderLocationIds.length) {
+    const fetchedLocations = await Promise.all(
+      missingOrderLocationIds.map((locationId) =>
+        ctx.db.get("locations", locationId),
+      ),
+    );
+    for (const location of fetchedLocations) {
+      if (location) locationsById.set(location._id, location);
+    }
+  }
+  return {
+    suppliers,
+    plan: {
+      locationId: supplier.locationId,
+      date,
+      deliveryDate,
+      today,
+      orders: orders.map((order) => ({
+        id: order._id,
+        locationId: order.locationId,
+        locationName:
+          locationsById.get(order.locationId)?.name ?? order.locationName,
+        createdByName: order.createdByName,
+        createdAt: order.createdAt,
+        transferred: order.fulfillmentStatus === "transferred",
+        ...(order.comment ? { comment: order.comment } : {}),
+      })),
+      items: withPrepProgress(items, progress),
+      customOrder: Boolean(supplierRow.prepProductOrder?.length),
+      unavailableLineCount,
+    },
+  };
+}
+
+export const get = query({
+  args: planArgs,
+  returns: planValidator,
+  handler: (ctx, args) => readPlan(ctx, args, true),
+});
+
+// The plan with everything unchecked and unpacked. The page adds getProgress to
+// it, so a tick doesn't rebuild the plan.
+export const getPlan = query({
+  args: planArgs,
+  returns: planValidator,
+  handler: (ctx, args) => readPlan(ctx, args, false),
+});
+
+// What is checked and packed. Takes the same arguments as getPlan.
+export const getProgress = query({
+  args: planArgs,
+  returns: progressValidator,
   handler: async (ctx, args) => {
     const auth = await requirePermission(ctx, "prepplan.use", PAGE);
     const { organizationId } = auth;
-    const supplierEntries = await loadSuppliers(ctx, auth);
-    const suppliers = supplierEntries.map((entry) => entry.supplier);
-    const locationsById = new Map<Id<"locations">, Doc<"locations">>(
-      supplierEntries.map((entry) => [entry.location._id, entry.location]),
-    );
-    const selectedEntry =
-      supplierEntries.find(
-        (entry) => entry.supplier.locationId === args.locationId,
-      ) ?? supplierEntries[0];
-    if (!selectedEntry) return { suppliers, plan: null };
-    const { supplier, location: supplierLocation, row: supplierRow } =
-      selectedEntry;
-
-    const timeZone = await resolveTimeZone(
+    const selected = await selectPlan(
       ctx,
       organizationId,
-      supplierLocation,
+      await loadSuppliers(ctx, auth),
+      args,
     );
-    const today = dateKey(args.now ?? Date.now(), timeZone);
-    let from = args.date ?? today;
-    try {
-      parseDateKey(from);
-    } catch {
-      from = today;
-    }
-    const date = weekdayOnOrAfter(
-      from,
-      args.view === "prep"
-        ? supplier.prepWeekdays
-        : supplier.deliveryWeekdays,
+    if (!selected) return { checks: [], packings: [] };
+    return await loadProgress(
+      ctx,
+      organizationId,
+      selected.entry.supplier.locationId,
+      selected.deliveryDate,
     );
-    const deliveryDate = weekdayOnOrAfter(date, supplier.deliveryWeekdays);
-    const [{ orders, items, unavailableLineCount }, checks, packings] =
-      await Promise.all([
-        loadPlan(
-          ctx,
-          organizationId,
-          supplier.locationId,
-          deliveryDate,
-          supplierRow,
-        ),
-        ctx.db
-          .query("prepPlanChecks")
-          .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("locationId", supplier.locationId)
-              .eq("planDate", deliveryDate),
-          )
-          .take(MAX_CHECKS),
-        ctx.db
-          .query("prepPlanPackings")
-          .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("locationId", supplier.locationId)
-              .eq("planDate", deliveryDate),
-          )
-          .take(MAX_CHECKS),
-      ]);
-    const checked = new Map(
-      checks.map((row) => [`${row.productId}:${row.unitId}`, row]),
-    );
-    const packed = new Map(
-      packings.map((row) => [
-        `${row.deliveryLocationId}:${row.productId}:${row.unitId}`,
-        row,
-      ]),
-    );
-    const missingOrderLocationIds = [
-      ...new Set(
-        orders
-          .map((order) => order.locationId)
-          .filter((locationId) => !locationsById.has(locationId)),
-      ),
-    ];
-    if (missingOrderLocationIds.length) {
-      const fetchedLocations = await Promise.all(
-        missingOrderLocationIds.map((locationId) =>
-          ctx.db.get("locations", locationId),
-        ),
-      );
-      for (const location of fetchedLocations) {
-        if (location) locationsById.set(location._id, location);
-      }
-    }
-    return {
-      suppliers,
-      plan: {
-        locationId: supplier.locationId,
-        date,
-        deliveryDate,
-        today,
-        orders: orders.map((order) => ({
-          id: order._id,
-          locationId: order.locationId,
-          locationName:
-            locationsById.get(order.locationId)?.name ?? order.locationName,
-          createdByName: order.createdByName,
-          createdAt: order.createdAt,
-          transferred: order.fulfillmentStatus === "transferred",
-          ...(order.comment ? { comment: order.comment } : {}),
-        })),
-        items: items.map((item) => {
-          const check = checked.get(`${item.productId}:${item.unitId}`);
-          return {
-            ...item,
-            stores: item.stores.map((store) => {
-              const row = packed.get(
-                `${store.locationId}:${item.productId}:${item.unitId}`,
-              );
-              return {
-                ...store,
-                packed:
-                  row?.quantity === store.quantity
-                    ? {
-                        quantity: row.packedQuantity ?? row.quantity,
-                        temperatureCelsius: row.temperatureCelsius ?? null,
-                        packedByName: row.packedByName,
-                        packedAt: row.packedAt,
-                      }
-                    : null,
-              };
-            }),
-            checked:
-              check?.total === item.total
-              ? { checkedByName: check.checkedByName, checkedAt: check.checkedAt }
-              : null,
-          };
-        }),
-        customOrder: Boolean(supplierRow.prepProductOrder?.length),
-        unavailableLineCount,
-      },
-    };
   },
 });
 
@@ -410,12 +496,23 @@ async function loadPlanTargetItem(
   if (!orders.length) {
     return { total: null, storeQuantity: null, storeOpen: false };
   }
-  const linesByOrder = await fetchOrderLines(ctx, organizationId, orders);
+  const linesByOrder = await Promise.all(
+    orders.map((order) =>
+      ctx.db
+        .query("orderLines")
+        .withIndex("by_organizationId_and_orderId_and_productId", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("orderId", order._id)
+            .eq("productId", product._id),
+        )
+        .take(MAX_ORDER_LINES),
+    ),
+  );
   const nonDefaultUnitIds = new Set<Id<"units">>();
   for (const lines of linesByOrder) {
     for (const line of lines) {
       if (
-        line.productId === product._id &&
         line.unitId &&
         line.unitId !== product.defaultUnitId
       ) {
@@ -450,7 +547,7 @@ async function loadPlanTargetItem(
   for (let i = 0; i < orders.length; i += 1) {
     const order = orders[i];
     for (const line of linesByOrder[i]) {
-      if (line.productId !== product._id || !line.unitId) continue;
+      if (!line.unitId) continue;
       const factor =
         line.unitId === product.defaultUnitId
           ? 1
@@ -1190,7 +1287,7 @@ export const setChecked = mutation({
       throw new ConvexError("Prepplanen er ikke længere tilgængelig");
     }
     const deliveryDate = deliveryDay(supplier, args.date);
-    const [target, rows] = await Promise.all([
+    const [target, existing] = await Promise.all([
       loadPlanTargetItem(
         ctx,
         organizationId,
@@ -1201,20 +1298,19 @@ export const setChecked = mutation({
       ),
       ctx.db
         .query("prepPlanChecks")
-        .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+        .withIndex("by_org_location_planDate_product_unit", (q) =>
           q
             .eq("organizationId", organizationId)
             .eq("locationId", args.locationId)
-            .eq("planDate", deliveryDate),
+            .eq("planDate", deliveryDate)
+            .eq("productId", args.productId)
+            .eq("unitId", args.unitId),
         )
         .take(MAX_CHECKS),
     ]);
     if (target.total !== args.total) {
       throw new ConvexError("Prepplanen er ændret. Tjek mængden igen.");
     }
-    const existing = rows.filter(
-      (row) => row.productId === args.productId && row.unitId === args.unitId,
-    );
     await Promise.all(
       existing.map((row) => ctx.db.delete("prepPlanChecks", row._id)),
     );
@@ -1410,7 +1506,7 @@ export const setPacked = mutation({
     }
     const deliveryDate = deliveryDay(supplier, args.date);
     // Reject a change made from a stale screen.
-    const [target, rows] = await Promise.all([
+    const [target, existing] = await Promise.all([
       loadPlanTargetItem(
         ctx,
         organizationId,
@@ -1422,11 +1518,14 @@ export const setPacked = mutation({
       ),
       ctx.db
         .query("prepPlanPackings")
-        .withIndex("by_organizationId_and_locationId_and_planDate", (q) =>
+        .withIndex("by_org_location_planDate_product_unit_store", (q) =>
           q
             .eq("organizationId", organizationId)
             .eq("locationId", args.locationId)
-            .eq("planDate", deliveryDate),
+            .eq("planDate", deliveryDate)
+            .eq("productId", args.productId)
+            .eq("unitId", args.unitId)
+            .eq("deliveryLocationId", args.deliveryLocationId),
         )
         .take(MAX_CHECKS),
     ]);
@@ -1450,12 +1549,6 @@ export const setPacked = mutation({
     ) {
       throw new ConvexError(`Indtast temperaturen for ${product.name}`);
     }
-    const existing = rows.filter(
-      (row) =>
-        row.deliveryLocationId === args.deliveryLocationId &&
-        row.productId === args.productId &&
-        row.unitId === args.unitId,
-    );
     await Promise.all(
       existing.map((row) => ctx.db.delete("prepPlanPackings", row._id)),
     );

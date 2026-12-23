@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useAccess, useKioskPage, usePermission } from "@/components/app-shell";
+import { ExpenseForm } from "@/components/expenses/expense-form";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { SectionNav } from "@/components/section-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -25,13 +26,6 @@ const tabSkeletons = {
   ),
 };
 
-const ExpenseForm = dynamic(
-  () =>
-    import("@/components/expenses/expense-form").then(
-      (module) => module.ExpenseForm,
-    ),
-  { loading: () => tabSkeletons.new },
-);
 const ExpenseHistory = dynamic(
   () =>
     import("@/components/expenses/expense-history").then(
@@ -41,6 +35,11 @@ const ExpenseHistory = dynamic(
 );
 
 function ExpensesContent() {
+  // Ready before the other tabs are opened.
+  useEffect(() => {
+    void import("@/components/expenses/expense-history");
+  }, []);
+
   const pathname = usePathname();
   const router = useRouter();
   const access = useAccess();

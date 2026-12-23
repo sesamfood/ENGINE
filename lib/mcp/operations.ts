@@ -5029,7 +5029,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver AB Catering-legitimationsoplysninger (sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.createAccount",
+    ref: "api.kiosk.addAccount",
     category: "secrets",
     title: "Opret kioskkonto",
     pagePath: "/administration/kiosk",
@@ -5037,7 +5037,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver adgangskode (hemmeligheder sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.setPassword",
+    ref: "api.kiosk.changePassword",
     category: "secrets",
     title: "Skift adgangskode på kioskkonto",
     pagePath: "/administration/kiosk",
@@ -5045,7 +5045,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver adgangskode (hemmeligheder sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.setLocationPin",
+    ref: "api.kiosk.changeLocationPin",
     category: "secrets",
     title: "Indstil kiosk-PIN for lokation",
     pagePath: "/administration/kiosk",

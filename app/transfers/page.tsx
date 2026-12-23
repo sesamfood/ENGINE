@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { SectionNav } from "@/components/section-nav";
+import { TransferForm } from "@/components/transfers/transfer-form";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { BottomBarSkeleton, CardGridSkeleton, DateRangeSkeleton, ProductFormSkeleton, RowsSkeleton } from "@/components/page-skeletons";
@@ -38,13 +39,6 @@ const tabSkeletons = {
   ),
 };
 
-const TransferForm = dynamic(
-  () =>
-    import("@/components/transfers/transfer-form").then(
-      (module) => module.TransferForm,
-    ),
-  { loading: () => tabSkeletons.new },
-);
 const InternalOrders = dynamic(
   () =>
     import("@/components/transfers/internal-orders").then(
@@ -69,6 +63,12 @@ function tabPath(tab: string) {
 }
 
 function TransfersContent() {
+  // Ready before the other tabs are opened.
+  useEffect(() => {
+    void import("@/components/transfers/transfer-history");
+    void import("@/components/transfers/internal-orders");
+  }, []);
+
   const pathname = usePathname();
   const router = useRouter();
   const access = useAccess();

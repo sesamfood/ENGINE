@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useConvexAuth } from "convex/react";
+import { AppShellSkeleton } from "@/components/app-shell-skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { StoredOrganizationTheme } from "@/components/organization/organization-theme";
@@ -49,14 +50,7 @@ function matchesRoute(routes: string[], pathname: string | null) {
 const AuthenticatedAppShell = dynamic(
   () => import("./app-shell").then((module) => module.AppShell),
   {
-    loading: () => (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Indlæser program"
-      >
-        <Spinner className="size-5" />
-      </main>
-    ),
+    loading: () => <AppShellSkeleton label="Indlæser program" />,
   },
 );
 
@@ -102,13 +96,7 @@ function AuthenticationRecovery() {
   );
 }
 
-export function AppRouteShell({
-  children,
-  defaultSidebarOpen,
-}: {
-  children: ReactNode;
-  defaultSidebarOpen: boolean;
-}) {
+export function AppRouteShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { isLoading, isAuthenticated } = useConvexAuth();
   const shellless = matchesRoute(shelllessRoutes, pathname);
@@ -130,8 +118,6 @@ export function AppRouteShell({
   }
 
   return (
-    <AuthenticatedAppShell defaultSidebarOpen={defaultSidebarOpen}>
-      {children}
-    </AuthenticatedAppShell>
+    <AuthenticatedAppShell>{children}</AuthenticatedAppShell>
   );
 }

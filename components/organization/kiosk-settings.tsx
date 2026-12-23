@@ -6,7 +6,7 @@ import { getUserErrorMessage } from "@/lib/user-errors";
 import { KeyRoundIcon, LayoutDashboardIcon, LogOutIcon, MonitorCogIcon, PencilIcon, PlusIcon, RotateCcwIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -301,7 +301,7 @@ function pageChanges(pages: KioskPage[], own: AccountPages, defaults: AccountPag
 }
 
 function PasswordDialog({ account, onClose }: { account: Account | null; onClose: () => void }) {
-  const setPassword = useMutation(api.kiosk.setPassword);
+  const setPassword = useAction(api.kiosk.changePassword);
   const [pending, setPending] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -525,7 +525,7 @@ export function KioskSettings() {
     ? memberLocationAccess?.locations
     : undefined;
   const saveSettings = useMutation(api.kiosk.saveSettings);
-  const createAccount = useMutation(api.kiosk.createAccount);
+  const createAccount = useAction(api.kiosk.addAccount);
   const revokeSessions = useMutation(api.kiosk.revokeAccountSessions);
   const deleteAccount = useMutation(api.kiosk.deleteAccount);
   const [enabledPages, setEnabledPages] = useState<KioskDestinationId[]>([]);

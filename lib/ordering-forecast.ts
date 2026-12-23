@@ -5,6 +5,14 @@ export { orderDate, shiftOrderDate } from "./forecast-dates";
 
 const DAY_MS = 86_400_000;
 export const ORDER_HISTORY_DAYS = 90;
+
+/** The time to read history for. A day either side, as local dates handle DST. */
+export function orderHistoryRange(today: string) {
+  return {
+    from: Date.parse(`${shiftOrderDate(today, -ORDER_HISTORY_DAYS - 1)}T00:00:00Z`),
+    to: Date.parse(`${shiftOrderDate(today, 1)}T00:00:00Z`),
+  };
+}
 export const MAX_ORDER_QUANTITY = 1_000_000;
 export const DEFAULT_COVERAGE_DAYS = 7;
 export const DEFAULT_BUFFER_PERCENT = 10;
