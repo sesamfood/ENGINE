@@ -1018,7 +1018,7 @@ export function MediaThumbnail({
     <div className={cn("relative flex items-center justify-center overflow-hidden bg-muted text-muted-foreground", className)}>
       {media.url && media.kind === "image" ? (
         // eslint-disable-next-line @next/next/no-img-element -- Convex storage URLs
-        <img src={media.url} alt="" className={cn("size-full", SCREEN_FIT_CLASSES[fit])} loading="lazy" />
+        <img src={media.url} alt="" draggable={false} className={cn("size-full", SCREEN_FIT_CLASSES[fit])} loading="lazy" />
       ) : media.url ? (
         <video src={`${media.url}#t=0.1`} className={cn("size-full", SCREEN_FIT_CLASSES[fit])} muted preload="metadata" />
       ) : media.kind === "image" ? (
@@ -1047,6 +1047,9 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
   const [editing, setEditing] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  // Drag events in the dialogs bubble here through their React portals.
+  const canDrop = uploading === 0 && !editing && !deleting;
 
   async function upload(files: File[]) {
     setUploading(files.length);
@@ -1083,7 +1086,25 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
   }
 
   return (
-    <Card>
+    <Card
+      className="relative"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+        setDragging(canDrop);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(false);
+        const files = [...event.dataTransfer.files];
+        if (canDrop && files.length) void upload(files);
+      }}
+    >
       <CardHeader>
         <CardTitle className="flex items-center">
           Medier
@@ -1096,6 +1117,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
           {media === undefined
             ? "Fælles for alle organisationens skærme."
             : `${media.length === 1 ? "1 medie" : `${media.length} medier`}, fælles for alle organisationens skærme.`}
+          <span className="pointer-coarse:hidden"> Træk filer hertil for at uploade.</span>
         </CardDescription>
         <CardAction>
           <>
@@ -1129,7 +1151,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
         {media === undefined ? (
           <div className="grid grid-cols-2 gap-3 min-[640px]:grid-cols-3 min-[1024px]:grid-cols-4">
             {Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="aspect-video w-full" />
+              <Skeleton key={index} className="aspect-square w-full" />
             ))}
           </div>
         ) : media.length === 0 ? (
@@ -1146,7 +1168,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
           <ul className="grid grid-cols-2 gap-3 min-[640px]:grid-cols-3 min-[1024px]:grid-cols-4">
             {media.map((item) => (
               <li key={item.id} className="flex min-w-0 flex-col overflow-hidden rounded-lg border">
-                <MediaThumbnail media={item} className="aspect-video w-full" />
+                <MediaThumbnail media={item} fit="contain" className="aspect-square w-full" />
                 <div className="flex items-center gap-1 p-2">
                   <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm font-medium">{item.name}</span>
@@ -1179,6 +1201,13 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
           </ul>
         )}
       </CardContent>
+
+      {dragging ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary bg-background/90 font-medium">
+          <UploadIcon aria-hidden="true" />
+          Slip for at uploade
+        </div>
+      ) : null}
 
       {editing ? <MediaDialog media={editing} onClose={() => setEditing(null)} /> : null}
 
@@ -1232,7 +1261,7 @@ function MediaDialog({ media, onClose }: { media: Media; onClose: () => void }) 
           <DialogHeader>
             <DialogTitle>Redigér medie</DialogTitle>
           </DialogHeader>
-          <MediaThumbnail media={media} className="aspect-video w-full rounded-lg" />
+          <MediaThumbnail media={media} fit="contain" className="aspect-video w-full rounded-lg" />
           <FieldGroup>
             <Field data-disabled={saving}>
               <FieldLabel htmlFor="screen-media-name">Navn</FieldLabel>
