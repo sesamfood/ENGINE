@@ -331,7 +331,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                     toast.success(`${media.name} er tilføjet`);
                   }}
                 >
-                  <MediaThumbnail media={media} className="aspect-video w-full" />
+                  <MediaThumbnail media={media} fit="contain" className="aspect-square w-full" />
                   <span className="truncate p-2 text-sm font-medium">{media.name}</span>
                 </button>
               </li>
