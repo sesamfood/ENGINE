@@ -1,8 +1,17 @@
 import { requireOrganizationLocation as requireLocation } from "./lib/locations";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer, type ObjectType } from "convex/values";
 import { hasPermission } from "../lib/auth-permissions";
 import { kioskDestinations } from "../lib/kiosk";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import {
+  action,
+  internalMutation,
+  mutation,
+  query,
+  type ActionCtx,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { createAuth, getDatabaseAdapter } from "./auth";
 import { kioskDashboardValidator } from "./lib/dashboardValidators";
@@ -305,81 +314,117 @@ export const getDefaultPages = query({
   },
 });
 
+const accountArgs = {
+  name: v.string(),
+  username: v.string(),
+  locationId: v.id("locations"),
+  role: roleValidator,
+};
+const createdAccountValidator = v.object({ memberId: v.string(), userId: v.string() });
+
+async function insertAccount(
+  ctx: MutationCtx,
+  args: ObjectType<typeof accountArgs>,
+  passwordHash: string,
+) {
+  const auth = await requireKioskAccountManager(ctx);
+  await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
+  const { organizationId } = auth;
+  const settings = await ctx.db
+    .query("kioskSettings")
+    .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+    .unique();
+  if (!settings) {
+    throw new ConvexError("Gem kioskopsætningen, før du opretter en konto");
+  }
+  validateSettings(
+    settings.enabledPages,
+    settings.homePage,
+    settings.inactivitySeconds,
+  );
+  await requireLocation(ctx, organizationId, args.locationId);
+  const name = args.name.trim();
+  if (!name) throw new ConvexError("Navn er påkrævet");
+  const username = validateUsername(args.username);
+
+  const adapter = getDatabaseAdapter(ctx);
+  const existing = await adapter.findOne<User>({
+    model: "user",
+    where: [{ field: "username", value: username }],
+  });
+  if (existing) throw new ConvexError("Brugernavnet er allerede i brug");
+
+  const now = new Date();
+  const user = await adapter.create<User>({
+    model: "user",
+    data: {
+      name,
+      email: `${crypto.randomUUID()}@kiosk.invalid`,
+      emailVerified: true,
+      username,
+      displayUsername: args.username.trim(),
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  await adapter.create({
+    model: "account",
+    data: {
+      accountId: user.id,
+      providerId: "credential",
+      userId: user.id,
+      password: passwordHash,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  const member = await adapter.create<Member>({
+    model: "member",
+    data: {
+      organizationId,
+      userId: user.id,
+      role: args.role,
+      kioskLocationId: args.locationId,
+      createdAt: now,
+    },
+  });
+  return { memberId: member.id, userId: user.id };
+}
+
+// Hashing needs the Node runtime, so the actions below hash first and save after.
+// The mutations with the same job stay for clients loaded before this change.
+async function hashInNode(ctx: ActionCtx, password: string): Promise<string> {
+  if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("Du er ikke logget ind");
+  return await ctx.runAction(internal.passwords.hash, { password });
+}
+
 export const createAccount = mutation({
-  args: {
-    name: v.string(),
-    username: v.string(),
-    password: v.string(),
-    locationId: v.id("locations"),
-    role: roleValidator,
-  },
-  returns: v.object({ memberId: v.string(), userId: v.string() }),
-  handler: async (ctx, args) => {
-    const auth = await requireKioskAccountManager(ctx);
-    await assertApiKeyRoleWithinCeiling(ctx, auth, args.role);
-    const { organizationId } = auth;
-    const settings = await ctx.db
-      .query("kioskSettings")
-      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
-      .unique();
-    if (!settings) {
-      throw new ConvexError("Gem kioskopsætningen, før du opretter en konto");
-    }
-    validateSettings(
-      settings.enabledPages,
-      settings.homePage,
-      settings.inactivitySeconds,
-    );
-    await requireLocation(ctx, organizationId, args.locationId);
-    const name = args.name.trim();
-    if (!name) throw new ConvexError("Navn er påkrævet");
-    const username = validateUsername(args.username);
-    validatePassword(args.password);
-
-    const adapter = getDatabaseAdapter(ctx);
-    const existing = await adapter.findOne<User>({
-      model: "user",
-      where: [{ field: "username", value: username }],
-    });
-    if (existing) throw new ConvexError("Brugernavnet er allerede i brug");
-
+  args: { ...accountArgs, password: v.string() },
+  returns: createdAccountValidator,
+  handler: async (ctx, { password, ...args }) => {
+    validatePassword(password);
     const authContext = await createAuth(ctx).$context;
-    const now = new Date();
-    const user = await adapter.create<User>({
-      model: "user",
-      data: {
-        name,
-        email: `${crypto.randomUUID()}@kiosk.invalid`,
-        emailVerified: true,
-        username,
-        displayUsername: args.username.trim(),
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    const password = await authContext.password.hash(args.password);
-    await adapter.create({
-      model: "account",
-      data: {
-        accountId: user.id,
-        providerId: "credential",
-        userId: user.id,
-        password,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    const member = await adapter.create<Member>({
-      model: "member",
-      data: {
-        organizationId,
-        userId: user.id,
-        role: args.role,
-        kioskLocationId: args.locationId,
-        createdAt: now,
-      },
-    });
-    return { memberId: member.id, userId: user.id };
+    return await insertAccount(ctx, args, await authContext.password.hash(password));
+  },
+});
+
+export const saveNewAccount = internalMutation({
+  args: { ...accountArgs, passwordHash: v.string() },
+  returns: createdAccountValidator,
+  handler: async (ctx, { passwordHash, ...args }) =>
+    await insertAccount(ctx, args, passwordHash),
+});
+
+export const addAccount = action({
+  args: { ...accountArgs, password: v.string() },
+  returns: createdAccountValidator,
+  handler: async (
+    ctx,
+    { password, ...args },
+  ): Promise<Infer<typeof createdAccountValidator>> => {
+    validatePassword(password);
+    const passwordHash = await hashInNode(ctx, password);
+    return await ctx.runMutation(internal.kiosk.saveNewAccount, { ...args, passwordHash });
   },
 });
 
@@ -431,27 +476,57 @@ export const updateAccount = mutation({
   },
 });
 
+async function updatePassword(
+  ctx: MutationCtx,
+  memberId: string,
+  passwordHash: string,
+) {
+  const auth = await requireKioskAccountManager(ctx);
+  const { organizationId } = auth;
+  const member = await requireKioskMember(ctx, organizationId, memberId);
+  await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
+  await getDatabaseAdapter(ctx).update({
+    model: "account",
+    where: [
+      { field: "userId", value: member.userId },
+      { field: "providerId", value: "credential" },
+    ],
+    update: { password: passwordHash, updatedAt: new Date() },
+  });
+  return null;
+}
+
 export const setPassword = mutation({
   args: { memberId: v.string(), password: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireKioskAccountManager(ctx);
-    const { organizationId } = auth;
-    const member = await requireKioskMember(ctx, organizationId, args.memberId);
-    await assertApiKeyRoleWithinCeiling(ctx, auth, member.role);
     validatePassword(args.password);
-    const password = await (await createAuth(ctx).$context).password.hash(
-      args.password,
+    const authContext = await createAuth(ctx).$context;
+    return await updatePassword(
+      ctx,
+      args.memberId,
+      await authContext.password.hash(args.password),
     );
-    await getDatabaseAdapter(ctx).update({
-      model: "account",
-      where: [
-        { field: "userId", value: member.userId },
-        { field: "providerId", value: "credential" },
-      ],
-      update: { password, updatedAt: new Date() },
+  },
+});
+
+export const savePassword = internalMutation({
+  args: { memberId: v.string(), passwordHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) =>
+    await updatePassword(ctx, args.memberId, args.passwordHash),
+});
+
+export const changePassword = action({
+  args: { memberId: v.string(), password: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    validatePassword(args.password);
+    const passwordHash = await hashInNode(ctx, args.password);
+    return await ctx.runMutation(internal.kiosk.savePassword, {
+      memberId: args.memberId,
+      passwordHash,
     });
-    return null;
   },
 });
 
@@ -600,38 +675,69 @@ export const listPinLocations = query({
   },
 });
 
+async function updateLocationPin(
+  ctx: MutationCtx,
+  locationId: Id<"locations">,
+  pinHash: string | null,
+) {
+  const auth = await requireOrganizationAdmin(ctx);
+  const { organizationId } = auth;
+  requireLocationAccess(auth, locationId);
+  await requireLocation(ctx, organizationId, locationId);
+  const current = await ctx.db
+    .query("kioskPins")
+    .withIndex("by_organizationId_and_locationId", (q) =>
+      q.eq("organizationId", organizationId).eq("locationId", locationId),
+    )
+    .unique();
+  if (pinHash === null) {
+    if (current) await ctx.db.delete("kioskPins", current._id);
+    return null;
+  }
+  const data = { pinHash, updatedAt: Date.now() };
+  if (current) await ctx.db.patch("kioskPins", current._id, data);
+  else {
+    await ctx.db.insert("kioskPins", { organizationId, locationId, ...data });
+  }
+  return null;
+}
+
+function validatePin(pin: string | null) {
+  if (pin !== null && !/^\d{4,8}$/.test(pin)) {
+    throw new ConvexError("PIN-koden skal være 4–8 cifre");
+  }
+}
+
 export const setLocationPin = mutation({
   args: { locationId: v.id("locations"), pin: v.union(v.string(), v.null()) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireOrganizationAdmin(ctx);
-    const { organizationId } = auth;
-    requireLocationAccess(auth, args.locationId);
-    await requireLocation(ctx, organizationId, args.locationId);
-    if (args.pin !== null && !/^\d{4,8}$/.test(args.pin)) {
-      throw new ConvexError("PIN-koden skal være 4–8 cifre");
-    }
-    const current = await ctx.db
-      .query("kioskPins")
-      .withIndex("by_organizationId_and_locationId", (q) =>
-        q.eq("organizationId", organizationId).eq("locationId", args.locationId),
-      )
-      .unique();
-    if (args.pin === null) {
-      if (current) await ctx.db.delete("kioskPins", current._id);
-      return null;
-    }
-    const pinHash = await (await createAuth(ctx).$context).password.hash(args.pin);
-    const data = { pinHash, updatedAt: Date.now() };
-    if (current) await ctx.db.patch("kioskPins", current._id, data);
-    else {
-      await ctx.db.insert("kioskPins", {
-        organizationId,
-        locationId: args.locationId,
-        ...data,
-      });
-    }
-    return null;
+    validatePin(args.pin);
+    const pinHash =
+      args.pin === null
+        ? null
+        : await (await createAuth(ctx).$context).password.hash(args.pin);
+    return await updateLocationPin(ctx, args.locationId, pinHash);
+  },
+});
+
+export const saveLocationPin = internalMutation({
+  args: { locationId: v.id("locations"), pinHash: v.union(v.string(), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args) =>
+    await updateLocationPin(ctx, args.locationId, args.pinHash),
+});
+
+export const changeLocationPin = action({
+  args: { locationId: v.id("locations"), pin: v.union(v.string(), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    validatePin(args.pin);
+    const pinHash = args.pin === null ? null : await hashInNode(ctx, args.pin);
+    return await ctx.runMutation(internal.kiosk.saveLocationPin, {
+      locationId: args.locationId,
+      pinHash,
+    });
   },
 });
 
@@ -682,6 +788,93 @@ export const unlockPinPages = mutation({
     return blocked
       ? "For mange forkerte forsøg. Prøv igen om et par minutter"
       : "Forkert PIN-kode";
+  },
+});
+
+// Counts the attempt as failed before the PIN is checked, so parallel guesses
+// cannot get past the limit. A correct PIN clears it in finishPinAttempt.
+export const beginPinAttempt = internalMutation({
+  args: {},
+  returns: v.union(
+    v.object({ pinHash: v.string(), blocked: v.boolean() }),
+    v.literal("blocked"),
+    v.null(),
+  ),
+  handler: async (ctx) => {
+    const auth = await requireOrganization(ctx);
+    const { organizationId, kioskLocationId, sessionId } = auth;
+    if (!auth.kioskModeEnabled || !kioskLocationId || !sessionId) {
+      throw new ConvexError("Kiosktilstand er ikke aktiv");
+    }
+    const [pin, current] = await Promise.all([
+      ctx.db
+        .query("kioskPins")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q.eq("organizationId", organizationId).eq("locationId", kioskLocationId),
+        )
+        .unique(),
+      ctx.db
+        .query("kioskPinUnlocks")
+        .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+        .unique(),
+    ]);
+    if (!pin) return null;
+    const now = Date.now();
+    if (current?.blockedUntil && current.blockedUntil > now) return "blocked";
+    const failedAttempts = (current?.failedAttempts ?? 0) + 1;
+    const blocked = failedAttempts >= MAX_PIN_ATTEMPTS;
+    const data = {
+      sessionId,
+      unlocked: false,
+      failedAttempts: blocked ? 0 : failedAttempts,
+      blockedUntil: blocked ? now + PIN_BLOCK_MS : null,
+    };
+    if (current) await ctx.db.replace("kioskPinUnlocks", current._id, data);
+    else await ctx.db.insert("kioskPinUnlocks", data);
+    return { pinHash: pin.pinHash, blocked };
+  },
+});
+
+export const finishPinAttempt = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const auth = await requireOrganization(ctx);
+    const sessionId = auth.sessionId;
+    if (!auth.kioskModeEnabled || !sessionId) {
+      throw new ConvexError("Kiosktilstand er ikke aktiv");
+    }
+    const current = await ctx.db
+      .query("kioskPinUnlocks")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+      .unique();
+    if (current) {
+      await ctx.db.patch("kioskPinUnlocks", current._id, {
+        unlocked: true,
+        failedAttempts: 0,
+        blockedUntil: null,
+      });
+    }
+    return null;
+  },
+});
+
+// Returns an error message instead of throwing, like unlockPinPages.
+export const unlockWithPin = action({
+  args: { pin: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args): Promise<string | null> => {
+    const tooMany = "For mange forkerte forsøg. Prøv igen om et par minutter";
+    const attempt = await ctx.runMutation(internal.kiosk.beginPinAttempt, {});
+    if (attempt === null) return null;
+    if (attempt === "blocked") return tooMany;
+    const valid = await ctx.runAction(internal.passwords.verify, {
+      password: args.pin,
+      hash: attempt.pinHash,
+    });
+    if (!valid) return attempt.blocked ? tooMany : "Forkert PIN-kode";
+    await ctx.runMutation(internal.kiosk.finishPinAttempt, {});
+    return null;
   },
 });
 

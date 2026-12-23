@@ -42,6 +42,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
+import { DeferredList } from "@/components/deferred-list";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import {
@@ -67,11 +68,14 @@ import {
 } from "@/components/ui/tooltip";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { updateLoadedQueries } from "@/lib/optimistic";
 import { searchProducts } from "@/lib/product-search";
 import { unitNameFor } from "@/lib/unit-system";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
+import type { OptimisticLocalStore } from "convex/browser";
 import { useMutation } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import {
   ImageIcon,
@@ -83,9 +87,45 @@ import {
 import Image from "next/image";
 import { captureEvent } from "@/lib/analytics";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 import { useWasteContext } from "./waste-header";
+
+type ProductViewState = FunctionReturnType<
+  typeof api.waste.listProductViewStatePage
+>["page"][number];
+
+// Shows a pin or shortcut change at once. The server's answer replaces it.
+function showConfig(
+  store: OptimisticLocalStore,
+  { locationId, productId }: { locationId: Id<"locations">; productId: Id<"products"> },
+  change: Partial<NonNullable<ProductViewState["config"]>>,
+) {
+  updateLoadedQueries(
+    store,
+    api.waste.listProductViewStatePage,
+    (result, args) =>
+      args.locationId === locationId &&
+      result.page.some((row) => row.productId === productId)
+        ? {
+            ...result,
+            page: result.page.map((row) =>
+              row.productId === productId
+                ? {
+                    ...row,
+                    config: {
+                      productId,
+                      pinnedAt: null,
+                      shortcutOverrides: null,
+                      ...row.config,
+                      ...change,
+                    },
+                  }
+                : row,
+            ),
+          }
+        : result,
+  );
+}
 
 type Catalog = NonNullable<
   ReturnType<typeof useQuery<typeof api.waste.listCatalog>>
@@ -284,7 +324,6 @@ const WasteProductCard = memo(function WasteProductCard({
   learnedShortcuts,
   config,
   recentKey,
-  pendingKeys,
   onOpen,
   onTogglePin,
   onRegister,
@@ -293,8 +332,6 @@ const WasteProductCard = memo(function WasteProductCard({
   learnedShortcuts: Shortcut[] | undefined;
   config: WasteConfig | undefined;
   recentKey: string | null;
-  // Pending shortcut keys for this product, joined so memo can compare them.
-  pendingKeys: string;
   onOpen: (product: Product) => void;
   onTogglePin: (product: Product) => void;
   onRegister: (
@@ -308,7 +345,6 @@ const WasteProductCard = memo(function WasteProductCard({
     learnedShortcuts,
     config?.shortcutOverrides,
   );
-  const pending = new Set(pendingKeys ? pendingKeys.split("|") : []);
   return (
     <Card
       appearance="product"
@@ -394,15 +430,11 @@ const WasteProductCard = memo(function WasteProductCard({
                 recentKey === key ? "recentQuantity" : "quantity"
               }
               className="h-12 min-w-0"
-              disabled={pending.has(key)}
               aria-label={`Registrér ${formatQuantity(shortcut.quantity)} ${unit ? unitNameFor(unit, shortcut.quantity) : ""} ${product.name} som Waste`}
               onClick={() =>
                 onRegister(product, shortcut, "shortcut")
               }
             >
-              {pending.has(key) ? (
-                <Spinner data-icon="inline-start" />
-              ) : null}
               {formatQuantity(shortcut.quantity)}{" "}
               {unit && unitNameFor(unit, shortcut.quantity)}
             </Button>
@@ -444,16 +476,26 @@ export function WasteRegistration() {
   );
   const registerWaste = useMutation(api.waste.registerWaste);
   const undoWaste = useMutation(api.waste.undoWasteRegistration);
-  const setPinned = useMutation(api.waste.setPinned);
-  const setOverride = useMutation(api.waste.setShortcutOverride);
-  const clearOverride = useMutation(api.waste.clearShortcutOverride);
+  const setPinned = useMutation(api.waste.setPinned).withOptimisticUpdate(
+    (store, args) =>
+      showConfig(store, args, { pinnedAt: args.pinned ? Date.now() : null }),
+  );
+  const setOverride = useMutation(
+    api.waste.setShortcutOverride,
+  ).withOptimisticUpdate((store, args) =>
+    showConfig(store, args, { shortcutOverrides: args.shortcuts }),
+  );
+  const clearOverride = useMutation(
+    api.waste.clearShortcutOverride,
+  ).withOptimisticUpdate((store, args) =>
+    showConfig(store, args, { shortcutOverrides: null }),
+  );
   const canManageSettings = usePermission("waste.settings");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [selectedId, setSelectedId] = useState<Id<"products"> | null>(null);
   const [quantity, setQuantity] = useState("1");
   const [quantityError, setQuantityError] = useState<string>();
-  const [submittingCustom, setSubmittingCustom] = useState(false);
   const [unitId, setUnitId] = useState<Id<"units"> | null>(null);
   const [editingShortcuts, setEditingShortcuts] = useState(false);
   const [shortcutDrafts, setShortcutDrafts] = useState<Shortcut[] | null>(null);
@@ -578,6 +620,9 @@ export function WasteRegistration() {
     const key = `${product.id}:${shortcut.unitId}:${shortcut.quantity}`;
     if (pendingKeys.has(key)) return;
     setPendingKeys((keys) => new Set(keys).add(key));
+    // Answer the tap at once. The toast follows when the server has saved it.
+    setRecent(key);
+    if (source === "custom") setSelectedId(null);
     try {
       const result = await registerWaste({
         locationId,
@@ -619,13 +664,11 @@ export function WasteRegistration() {
         ...registrations.filter((item) => item.expiresAt > result.registeredAt),
         registration,
       ]);
-      setRecent(key);
-      window.setTimeout(
-        () => setRecent((current) => (current === key ? null : current)),
-        700,
-      );
-      if (source === "custom") setSelectedId(null);
     } catch (error) {
+      if (source === "custom") {
+        // The quantity and unit are still there unless another one was opened.
+        setSelectedId((current) => current ?? product.id);
+      }
       toast.error(
         getUserErrorMessage(
           error,
@@ -633,6 +676,10 @@ export function WasteRegistration() {
         ),
       );
     } finally {
+      window.setTimeout(
+        () => setRecent((current) => (current === key ? null : current)),
+        700,
+      );
       setPendingKeys((keys) => {
         const next = new Set(keys);
         next.delete(key);
@@ -645,6 +692,10 @@ export function WasteRegistration() {
     if (!items.length) return;
     const ids = items.map((item) => item.id);
     setUndoingIds((current) => [...new Set([...current, ...ids])]);
+    setUndoRegistrations((current) =>
+      current.filter((registration) => !ids.includes(registration.id)),
+    );
+    if (closeDialog) setUndoDialogOpen(false);
     const results = await Promise.allSettled(
       items.map((item) => undoWaste({ registrationId: item.id })),
     );
@@ -656,9 +707,6 @@ export function WasteRegistration() {
       captureEvent("waste_undone", {
         undo_count: succeeded.length,
       });
-      setUndoRegistrations((current) =>
-        current.filter((registration) => !succeeded.includes(registration.id)),
-      );
       toast.success(
         succeeded.length === 1
           ? "Waste-registreringen er annulleret"
@@ -666,6 +714,12 @@ export function WasteRegistration() {
       );
     }
     if (failed.length) {
+      setUndoRegistrations((current) =>
+        [
+          ...current,
+          ...items.filter((item) => !succeeded.includes(item.id)),
+        ].sort((a, b) => a.registeredAt - b.registeredAt),
+      );
       const firstError = results.find((result) => result.status === "rejected");
       toast.error(
         failed.length === 1 && firstError?.status === "rejected"
@@ -677,7 +731,6 @@ export function WasteRegistration() {
       );
     }
     setUndoingIds((current) => current.filter((id) => !ids.includes(id)));
-    if (closeDialog) setUndoDialogOpen(false);
   }
 
   async function togglePin(product: Product) {
@@ -728,6 +781,7 @@ export function WasteRegistration() {
       toast.error("Alle mængder skal være større end 0");
       return;
     }
+    setEditingShortcuts(false);
     try {
       await setOverride({
         locationId,
@@ -735,8 +789,8 @@ export function WasteRegistration() {
         shortcuts: shortcutDrafts,
       });
       toast.success("Genvejene er gemt");
-      setEditingShortcuts(false);
     } catch (error) {
+      setEditingShortcuts(true);
       toast.error(
         getUserErrorMessage(
           error,
@@ -842,26 +896,27 @@ export function WasteRegistration() {
         onOpenChange={(open) => !open && setSelectedId(null)}
       >
         {products.length ? (
-          <div className={productGridClassName}>
-            {products.map((product) => {
-              const productPrefix = `${product.id}:`;
-              return (
-                <WasteProductCard
-                  key={product.id}
-                  product={product}
-                  learnedShortcuts={rankMap.get(product.id)?.learnedShortcuts}
-                  config={configMap.get(product.id)}
-                  recentKey={recent?.startsWith(productPrefix) ? recent : null}
-                  pendingKeys={[...pendingKeys]
-                    .filter((key) => key.startsWith(productPrefix))
-                    .join("|")}
-                  onOpen={handleOpenProduct}
-                  onTogglePin={handleTogglePin}
-                  onRegister={handleRegister}
-                />
-              );
-            })}
-          </div>
+          <DeferredList items={products}>
+            {(shown) => (
+              <div className={productGridClassName}>
+                {shown.map((product) => {
+                  const productPrefix = `${product.id}:`;
+                  return (
+                    <WasteProductCard
+                      key={product.id}
+                      product={product}
+                      learnedShortcuts={rankMap.get(product.id)?.learnedShortcuts}
+                      config={configMap.get(product.id)}
+                      recentKey={recent?.startsWith(productPrefix) ? recent : null}
+                      onOpen={handleOpenProduct}
+                      onTogglePin={handleTogglePin}
+                      onRegister={handleRegister}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </DeferredList>
         ) : (
           <Empty className="min-h-56">
             <EmptyHeader>
@@ -977,14 +1032,15 @@ export function WasteRegistration() {
                       className="flex-1"
                       onClick={async () => {
                         if (!locationId) return;
+                        setEditingShortcuts(false);
                         try {
                           await clearOverride({
                             locationId,
                             productId: selected.id,
                           });
-                          setEditingShortcuts(false);
                           toast.success("Anbefalede mængder bruges igen");
                         } catch (error) {
+                          setEditingShortcuts(true);
                           toast.error(
                             getUserErrorMessage(
                               error,
@@ -1070,8 +1126,7 @@ export function WasteRegistration() {
                       </Button>
                     ) : null}
                     <Button
-                      disabled={submittingCustom}
-                      onClick={async () => {
+                      onClick={() => {
                         const parsed = Number(quantity);
                         if (
                           !unitId ||
@@ -1081,19 +1136,13 @@ export function WasteRegistration() {
                           setQuantityError("Angiv en mængde større end 0");
                           return;
                         }
-                        setSubmittingCustom(true);
-                        try {
-                          await register(
-                            selected,
-                            { unitId, quantity: parsed },
-                            "custom",
-                          );
-                        } finally {
-                          setSubmittingCustom(false);
-                        }
+                        void register(
+                          selected,
+                          { unitId, quantity: parsed },
+                          "custom",
+                        );
                       }}
                     >
-                      {submittingCustom ? <Spinner data-icon="inline-start" /> : null}
                       Registrér Waste
                     </Button>
                   </>

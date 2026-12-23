@@ -24,7 +24,7 @@ import {
   selectedDateLabelCategories,
 } from "./lib/dateLabelSettings";
 import { paginateActiveProducts } from "./lib/productCatalog";
-import { getProductCategoryIds } from "./lib/productCategories";
+import { getProductsCategoryIds } from "./lib/productCategories";
 import { expiryValidator, requireValidExpiry } from "./lib/expiry";
 import { recordAudit } from "./lib/audit";
 
@@ -75,12 +75,15 @@ export const listProducts = query({
       args.paginationOpts,
       args.locationId,
     );
+    const productCategoryIds = await getProductsCategoryIds(
+      ctx,
+      auth.organizationId,
+      result.page,
+    );
     const page = await Promise.all(
-      result.page.map(async (product) => {
+      result.page.map(async (product, index) => {
         const categories = await Promise.all(
-          (await getProductCategoryIds(ctx, product)).map((id) =>
-            ctx.db.get("categories", id),
-          ),
+          productCategoryIds[index].map((id) => ctx.db.get("categories", id)),
         );
         if (
           settings?.mode === "selected" &&

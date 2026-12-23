@@ -21,6 +21,7 @@ export function createForecastConsumptionResolver(
   const products = new Map<Id<"products">, Doc<"products"> | null>();
   const conversions = new Map<string, number | null>();
   const recipes = new Map<Id<"products">, Doc<"productIngredients">[]>();
+  const yields = new Map<Id<"products">, number | null>();
   let suppliedProducts: Promise<Set<Id<"products">>> | undefined;
   let recipeRows = 0;
   async function expand(
@@ -71,7 +72,7 @@ export function createForecastConsumptionResolver(
         )
         .take(201);
       recipeRows += ingredients.length;
-      if (ingredients.length > 200 || recipeRows > 1000)
+      if (ingredients.length > 200 || recipeRows > 10_000)
         throw new ConvexError(
           "Opskrifterne har for mange ingredienser til prognosen",
         );
@@ -79,15 +80,20 @@ export function createForecastConsumptionResolver(
     }
     if (!ingredients.length)
       return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
-    const recipeYield = product.recipeYield
-      ? await toDefaultUnit(
-          ctx,
-          organizationId,
-          productId,
-          product.recipeYield.unitId,
-          product.recipeYield.quantity,
-        )
-      : 1;
+    if (!yields.has(productId))
+      yields.set(
+        productId,
+        product.recipeYield
+          ? await toDefaultUnit(
+              ctx,
+              organizationId,
+              productId,
+              product.recipeYield.unitId,
+              product.recipeYield.quantity,
+            )
+          : 1,
+      );
+    const recipeYield = yields.get(productId);
     if (!recipeYield) return null;
     const batches = amount / recipeYield;
     const result: Consumption[] = [];

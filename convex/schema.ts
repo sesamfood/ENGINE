@@ -409,7 +409,7 @@ export default defineSchema({
     .index("by_screenId", ["screenId"])
     .index("by_organizationId", ["organizationId"]),
 
-  // What each screen plays right now. Kept apart from heartbeats: it changes with every slide.
+  // What each screen plays, updated every minute, and with every slide while someone watches.
   screenPlaying: defineTable({
     organizationId: v.string(),
     screenId: v.id("screens"),
@@ -417,6 +417,12 @@ export default defineSchema({
   })
     .index("by_screenId", ["screenId"])
     .index("by_organizationId", ["organizationId"]),
+
+  // Exists while someone has the screens page open: players then report every slide.
+  screenWatches: defineTable({
+    organizationId: v.string(),
+    expiresAt: v.number(),
+  }).index("by_organizationId", ["organizationId"]),
 
   // A box without a link shows a code; an administrator enters it to attach the box to a screen.
   screenPairings: defineTable({
@@ -1732,11 +1738,20 @@ export default defineSchema({
     packedAt: v.number(),
     packedBy: v.string(),
     packedByName: v.string(),
-  }).index("by_organizationId_and_locationId_and_planDate", [
-    "organizationId",
-    "locationId",
-    "planDate",
-  ]),
+  })
+    .index("by_organizationId_and_locationId_and_planDate", [
+      "organizationId",
+      "locationId",
+      "planDate",
+    ])
+    .index("by_org_location_planDate_product_unit_store", [
+      "organizationId",
+      "locationId",
+      "planDate",
+      "productId",
+      "unitId",
+      "deliveryLocationId",
+    ]),
 
   // One checked item in a Prepplan, keyed by the supplier location and the day it is delivered.
   prepPlanChecks: defineTable({
@@ -1750,11 +1765,19 @@ export default defineSchema({
     checkedAt: v.number(),
     checkedBy: v.string(),
     checkedByName: v.string(),
-  }).index("by_organizationId_and_locationId_and_planDate", [
-    "organizationId",
-    "locationId",
-    "planDate",
-  ]),
+  })
+    .index("by_organizationId_and_locationId_and_planDate", [
+      "organizationId",
+      "locationId",
+      "planDate",
+    ])
+    .index("by_org_location_planDate_product_unit", [
+      "organizationId",
+      "locationId",
+      "planDate",
+      "productId",
+      "unitId",
+    ]),
 
   suppliers: defineTable({
     organizationId: v.string(),
@@ -1879,7 +1902,13 @@ export default defineSchema({
     supplierProductNumber: v.optional(v.string()),
     // Optional price for the line in minor currency units (supermarket purchases).
     linePriceMinor: v.optional(v.number()),
-  }).index("by_organizationId_and_orderId", ["organizationId", "orderId"]),
+  })
+    .index("by_organizationId_and_orderId", ["organizationId", "orderId"])
+    .index("by_organizationId_and_orderId_and_productId", [
+      "organizationId",
+      "orderId",
+      "productId",
+    ]),
 
   goodsReceiptSettings: defineTable({
     organizationId: v.string(),
@@ -2420,6 +2449,11 @@ export default defineSchema({
       "organizationId",
       "locationId",
       "productId",
+    ])
+    .index("by_organizationId_and_locationId_and_lastCountedAt", [
+      "organizationId",
+      "locationId",
+      "lastCountedAt",
     ])
     .index("by_organizationId_and_productId", ["organizationId", "productId"]),
 

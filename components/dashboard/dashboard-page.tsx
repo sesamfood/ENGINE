@@ -30,6 +30,7 @@ import {
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/convex/_generated/api";
+import { LAST_VIEWED_DASHBOARD_KEY } from "@/lib/page-queries";
 import type { Id } from "@/convex/_generated/dataModel";
 import { canSyncDashboardData } from "@/lib/auth-permissions";
 import { layoutDashboardWidgets } from "@/lib/dashboard/layout";
@@ -44,7 +45,6 @@ import { ScopeSelector } from "./scope-selector";
 const AddWidgetDialog = dynamic(() => import("./add-widget-dialog").then((module) => module.AddWidgetDialog));
 const ShareDialog = dynamic(() => import("./share-dialog").then((module) => module.ShareDialog));
 
-const LAST_VIEWED_DASHBOARD_KEY = "engine.dashboard.last-viewed";
 type SearchParamsLike = { get: (name: string) => string | null; toString: () => string };
 
 function validRangePreset(value: string | null): value is RangePreset {
@@ -197,7 +197,7 @@ function DashboardContent({ dashboardId }: { dashboardId: string }) {
   const saveConfig = useMutation(api.dashboard.saveConfigRevisioned);
   const saveDefaults = useMutation(api.dashboard.saveDefaults);
   const requestDataSync = useMutation(api.dashboard.requestDataSync);
-  const [dashboard, setDashboard] = useState<DashboardRecord | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardRecord | null>((dashboardQuery as DashboardRecord | null | undefined) ?? null);
   const [editing, setEditing] = useState(false);
   const [updatingData, setUpdatingData] = useState(false);
   const [manualNow, setManualNow] = useState(0);

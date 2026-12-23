@@ -4,7 +4,7 @@ import { addDays as addDateKey } from "../../../lib/date";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
-import type { MutationCtx } from "../../_generated/server";
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import {
   internalAction,
   internalMutation,
@@ -324,6 +324,21 @@ async function isMasterEnabled(ctx: MutationCtx, organizationId: string) {
   return settings?.enabled === true && await isIntegrationEnabled(ctx, organizationId, "onlinepos");
 }
 
+// A stock run that failed or is still going keeps its changed day until it completes.
+async function hasPendingStockChange(
+  ctx: MutationCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+) {
+  const stock = await ctx.db
+    .query("onlinePosStockSyncStatus")
+    .withIndex("by_organizationId_and_locationId", (q) =>
+      q.eq("organizationId", organizationId).eq("locationId", locationId),
+    )
+    .unique();
+  return stock?.changedFrom !== undefined;
+}
+
 async function startSync(
   ctx: MutationCtx,
   organizationId: string,
@@ -405,7 +420,8 @@ async function startSync(
     status.stockChangedFrom === undefined &&
     backfillCoversHistory(status, now) &&
     now - status.lastSuccessAt < QUIET_SYNC_MAX_AGE_MS &&
-    now - status.syncedThroughAt < QUIET_SYNC_MAX_AGE_MS;
+    now - status.syncedThroughAt < QUIET_SYNC_MAX_AGE_MS &&
+    !(await hasPendingStockChange(ctx, organizationId, locationId));
 
   const token = quiet ? status.runToken! : makeRunToken(now);
   if (!quiet) {
@@ -497,68 +513,73 @@ async function scheduleBackfillIfNeeded(
   });
 }
 
+async function loadSyncContext(
+  ctx: QueryCtx | MutationCtx,
+  args: { organizationId: string; locationId: Id<"locations"> },
+): Promise<SyncContext | null> {
+  if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
+  const [location, master, connection, status, reset, timeZone] =
+    await Promise.all([
+      ctx.db.get("locations", args.locationId),
+      getOnlinePosOrganizationSettings(ctx, args.organizationId),
+      ctx.db
+        .query("onlinePosLocationIntegrations")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q
+            .eq("organizationId", args.organizationId)
+            .eq("locationId", args.locationId),
+        )
+        .unique(),
+      ctx.db
+        .query("onlinePosSyncStatus")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q
+            .eq("organizationId", args.organizationId)
+            .eq("locationId", args.locationId),
+        )
+        .unique(),
+      ctx.db
+        .query("onlinePosSalesResets")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q
+            .eq("organizationId", args.organizationId)
+            .eq("locationId", args.locationId),
+        )
+        .unique(),
+      resolveTimeZone(ctx, args.organizationId, args.locationId),
+    ]);
+  if (
+    !location ||
+    location.organizationId !== args.organizationId ||
+    !master?.enabled ||
+    !connection ||
+    reset ||
+    status?.dayStartRerollToken
+  ) {
+    return null;
+  }
+  return {
+    settings: {
+      token: connection.token,
+      companyId: connection.companyId,
+    },
+    timeZone,
+    state: status?.state ?? null,
+    runToken: status?.runToken ?? null,
+    syncedThroughAt: status?.syncedThroughAt ?? null,
+    backfillThroughAt: status?.backfillThroughAt ?? null,
+    reconcileHashes: status?.reconcileHashes ?? [],
+    lineIdsScoped: status != null && scopedLineIdsReady(status),
+  };
+}
+
 export const getLocationSyncContext = internalQuery({
   args: {
     organizationId: v.string(),
     locationId: v.id("locations"),
   },
   returns: syncContextValidator,
-  handler: async (ctx, args): Promise<SyncContext | null> => {
-    if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
-    const [location, master, connection, status, reset, timeZone] =
-      await Promise.all([
-        ctx.db.get("locations", args.locationId),
-        getOnlinePosOrganizationSettings(ctx, args.organizationId),
-        ctx.db
-          .query("onlinePosLocationIntegrations")
-          .withIndex("by_organizationId_and_locationId", (q) =>
-            q
-              .eq("organizationId", args.organizationId)
-              .eq("locationId", args.locationId),
-          )
-          .unique(),
-        ctx.db
-          .query("onlinePosSyncStatus")
-          .withIndex("by_organizationId_and_locationId", (q) =>
-            q
-              .eq("organizationId", args.organizationId)
-              .eq("locationId", args.locationId),
-          )
-          .unique(),
-        ctx.db
-          .query("onlinePosSalesResets")
-          .withIndex("by_organizationId_and_locationId", (q) =>
-            q
-              .eq("organizationId", args.organizationId)
-              .eq("locationId", args.locationId),
-          )
-          .unique(),
-        resolveTimeZone(ctx, args.organizationId, args.locationId),
-      ]);
-    if (
-      !location ||
-      location.organizationId !== args.organizationId ||
-      !master?.enabled ||
-      !connection ||
-      reset ||
-      status?.dayStartRerollToken
-    ) {
-      return null;
-    }
-    return {
-      settings: {
-        token: connection.token,
-        companyId: connection.companyId,
-      },
-      timeZone,
-      state: status?.state ?? null,
-      runToken: status?.runToken ?? null,
-      syncedThroughAt: status?.syncedThroughAt ?? null,
-      backfillThroughAt: status?.backfillThroughAt ?? null,
-      reconcileHashes: status?.reconcileHashes ?? [],
-      lineIdsScoped: status != null && scopedLineIdsReady(status),
-    };
-  },
+  handler: loadSyncContext,
 });
 
 const rerollArgs = {
@@ -1071,20 +1092,109 @@ export const markRunning = internalMutation({
     locationId: v.id("locations"),
     runToken: v.string(),
   },
-  returns: v.null(),
+  returns: syncContextValidator,
   handler: async (ctx, args) => {
-    if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
+    const context = await loadSyncContext(ctx, args);
+    if (context?.runToken !== args.runToken || context.state === "running")
+      return context;
     const status = await getStatus(ctx, args.organizationId, args.locationId);
-    if (status?.runToken === args.runToken && !status.dayStartRerollToken) {
-      if (status.state === "running") return null;
+    if (status) {
       await ctx.db.patch("onlinePosSyncStatus", status._id, {
         state: "running",
         updatedAt: Date.now(),
       });
     }
-    return null;
+    return context;
   },
 });
+
+async function completeWindow(
+  ctx: MutationCtx,
+  args: {
+    organizationId: string;
+    locationId: Id<"locations">;
+    runToken: string;
+    to: number;
+    quiet?: boolean;
+  },
+) {
+  if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return;
+  const status = await getStatus(ctx, args.organizationId, args.locationId);
+  if (
+    status?.runToken !== args.runToken ||
+    status.dayStartRerollToken ||
+    (args.quiet && status.state !== "idle")
+  )
+    return;
+  const now = Date.now();
+  const syncedThroughAt = Math.max(status.syncedThroughAt ?? 0, args.to);
+  const nextRunToken = args.quiet ? makeRunToken(now) : args.runToken;
+  const updatedStatus = {
+    ...status,
+    syncedThroughAt,
+    runToken: nextRunToken,
+  };
+
+  if (status.pendingReconcileDayStart != null) {
+    const token = makeRunToken(now);
+    await ctx.db.patch("onlinePosSyncStatus", status._id, {
+      syncedThroughAt,
+      lastSuccessAt: now,
+      lastError: undefined,
+      updatedAt: now,
+      state: "queued",
+      runToken: token,
+      lineIdsScoped: scopedLineIdsReady(updatedStatus),
+    });
+    const timeZone = await organizationTimeZone(
+      ctx,
+      args.organizationId,
+      args.locationId,
+    );
+    await scheduleReconcileWindow(ctx, {
+      organizationId: args.organizationId,
+      locationId: args.locationId,
+      runToken: token,
+      timeZone,
+      pendingDayStart: status.pendingReconcileDayStart,
+      now,
+    });
+    return;
+  }
+
+  const target = now - HISTORY_MS;
+  const edge =
+    updatedStatus.backfillThroughAt ?? updatedStatus.syncedThroughAt ?? now;
+  if (edge <= target) {
+    await ctx.db.patch("onlinePosSyncStatus", status._id, {
+      syncedThroughAt,
+      lastSuccessAt: now,
+      lastError: undefined,
+      updatedAt: now,
+      state: "idle",
+      runToken: nextRunToken,
+      lineIdsScoped: scopedLineIdsReady(updatedStatus),
+    });
+    await queueStockSync(ctx, status.organizationId, status.locationId);
+    return;
+  }
+
+  await ctx.db.patch("onlinePosSyncStatus", status._id, {
+    syncedThroughAt,
+    lastSuccessAt: now,
+    lastError: undefined,
+    updatedAt: now,
+    state: "running",
+    runToken: nextRunToken,
+    lineIdsScoped: scopedLineIdsReady(updatedStatus),
+  });
+  await ctx.scheduler.runAfter(0, internal.onlinePosSync.backfillLocation, {
+    organizationId: status.organizationId,
+    locationId: status.locationId,
+    runToken: nextRunToken,
+    throughAt: edge,
+  });
+}
 
 export const completeLocationWindow = internalMutation({
   args: {
@@ -1096,82 +1206,7 @@ export const completeLocationWindow = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (!await isIntegrationEnabled(ctx, args.organizationId, "onlinepos")) return null;
-    const status = await getStatus(ctx, args.organizationId, args.locationId);
-    if (
-      status?.runToken !== args.runToken ||
-      status.dayStartRerollToken ||
-      (args.quiet && status.state !== "idle")
-    )
-      return null;
-    const now = Date.now();
-    const syncedThroughAt = Math.max(status.syncedThroughAt ?? 0, args.to);
-    const nextRunToken = args.quiet ? makeRunToken(now) : args.runToken;
-    const updatedStatus = {
-      ...status,
-      syncedThroughAt,
-      runToken: nextRunToken,
-    };
-
-    if (status.pendingReconcileDayStart != null) {
-      const token = makeRunToken(now);
-      await ctx.db.patch("onlinePosSyncStatus", status._id, {
-        syncedThroughAt,
-        lastSuccessAt: now,
-        lastError: undefined,
-        updatedAt: now,
-        state: "queued",
-        runToken: token,
-        lineIdsScoped: scopedLineIdsReady(updatedStatus),
-      });
-      const timeZone = await organizationTimeZone(
-        ctx,
-        args.organizationId,
-        args.locationId,
-      );
-      await scheduleReconcileWindow(ctx, {
-        organizationId: args.organizationId,
-        locationId: args.locationId,
-        runToken: token,
-        timeZone,
-        pendingDayStart: status.pendingReconcileDayStart,
-        now,
-      });
-      return null;
-    }
-
-    const target = now - HISTORY_MS;
-    const edge =
-      updatedStatus.backfillThroughAt ?? updatedStatus.syncedThroughAt ?? now;
-    if (edge <= target) {
-      await ctx.db.patch("onlinePosSyncStatus", status._id, {
-        syncedThroughAt,
-        lastSuccessAt: now,
-        lastError: undefined,
-        updatedAt: now,
-        state: "idle",
-        runToken: nextRunToken,
-        lineIdsScoped: scopedLineIdsReady(updatedStatus),
-      });
-      await queueStockSync(ctx, status.organizationId, status.locationId);
-      return null;
-    }
-
-    await ctx.db.patch("onlinePosSyncStatus", status._id, {
-      syncedThroughAt,
-      lastSuccessAt: now,
-      lastError: undefined,
-      updatedAt: now,
-      state: "running",
-      runToken: nextRunToken,
-      lineIdsScoped: scopedLineIdsReady(updatedStatus),
-    });
-    await ctx.scheduler.runAfter(0, internal.onlinePosSync.backfillLocation, {
-      organizationId: status.organizationId,
-      locationId: status.locationId,
-      runToken: nextRunToken,
-      throughAt: edge,
-    });
+    await completeWindow(ctx, args);
     return null;
   },
 });
@@ -1234,6 +1269,14 @@ export const ingestSalesBatch = internalMutation({
     runToken: v.string(),
     timeZone: v.string(),
     lines: v.array(saleLineValidator),
+    // Set on a window's last batch, so its result and status commit together.
+    complete: v.optional(
+      v.object({
+        to: v.number(),
+        // A quiet window is only completed when it changed something.
+        quiet: v.optional(v.object({ changedBefore: v.boolean() })),
+      }),
+    ),
   },
   returns: v.object({ changed: v.boolean() }),
   handler: async (ctx, args) => {
@@ -1272,6 +1315,63 @@ export const ingestSalesBatch = internalMutation({
     // Order state before this batch, for the per-payment-type daily breakdown.
     const ordersBefore = new Map<Id<"salesOrders">, SalesOrderState>();
 
+    const linesByOrderKey = new Map(
+      lines.map((line) => [
+        orderKey(
+          args.locationId,
+          dayStartOf(line.occurredAt, timeZone),
+          line.orderNumber,
+          line.department,
+        ),
+        line,
+      ]),
+    );
+    const [storedOrders, storedLines] = await Promise.all([
+      Promise.all(
+        [...linesByOrderKey].map(
+          async ([key, line]) =>
+            [
+              key,
+              await ctx.db
+                .query("salesOrders")
+                .withIndex("by_org_location_day_order_department", (q) =>
+                  q
+                    .eq("organizationId", args.organizationId)
+                    .eq("locationId", args.locationId)
+                    .eq("dayStart", dayStartOf(line.occurredAt, timeZone))
+                    .eq("orderNumber", line.orderNumber)
+                    .eq("department", line.department),
+                )
+                .unique(),
+            ] as const,
+        ),
+      ),
+      Promise.all(
+        [...new Set(lines.map((line) => line.externalId))].map(
+          async (externalId) =>
+            [
+              externalId,
+              await ctx.db
+                .query("salesLines")
+                .withIndex("by_organizationId_and_source_and_externalId", (q) =>
+                  q
+                    .eq("organizationId", args.organizationId)
+                    .eq("source", SOURCE)
+                    .eq("externalId", externalId),
+                )
+                .unique(),
+            ] as const,
+        ),
+      ),
+    ]);
+    const orderByKey = new Map(storedOrders);
+    const lineByExternalId = new Map(storedLines);
+    const orderById = new Map(
+      storedOrders.flatMap(([, order]) =>
+        order ? [[order._id, order] as const] : [],
+      ),
+    );
+
     for (const line of lines) {
       const dayStart = dayStartOf(line.occurredAt, timeZone);
       const key = orderKey(
@@ -1281,17 +1381,7 @@ export const ingestSalesBatch = internalMutation({
         line.department,
       );
       if (!orderCache.has(key)) {
-        const order = await ctx.db
-          .query("salesOrders")
-          .withIndex("by_org_location_day_order_department", (q) =>
-            q
-              .eq("organizationId", args.organizationId)
-              .eq("locationId", args.locationId)
-              .eq("dayStart", dayStart)
-              .eq("orderNumber", line.orderNumber)
-              .eq("department", line.department),
-          )
-          .unique();
+        const order = orderByKey.get(key) ?? null;
         orderCache.set(key, order);
         if (order) {
           knownOrderKeys.add(key);
@@ -1299,15 +1389,7 @@ export const ingestSalesBatch = internalMutation({
         }
       }
       if (!existingLines.has(line.externalId)) {
-        let current = await ctx.db
-          .query("salesLines")
-          .withIndex("by_organizationId_and_source_and_externalId", (q) =>
-            q
-              .eq("organizationId", args.organizationId)
-              .eq("source", SOURCE)
-              .eq("externalId", line.externalId),
-          )
-          .unique();
+        let current = lineByExternalId.get(line.externalId) ?? null;
         // Migrate pre-scoped provider ids written before location composition.
         if (!current && !scopedLineIdsReady(status)) {
           const providerId = line.externalId.slice(args.locationId.length + 1);
@@ -1325,7 +1407,11 @@ export const ingestSalesBatch = internalMutation({
         }
         if (current && current.locationId === args.locationId) {
           existingLineDocs.set(line.externalId, current);
-          const currentOrder = await ctx.db.get("salesOrders", current.orderId);
+          let currentOrder = orderById.get(current.orderId) ?? null;
+          if (!currentOrder) {
+            currentOrder = await ctx.db.get("salesOrders", current.orderId);
+            if (currentOrder) orderById.set(currentOrder._id, currentOrder);
+          }
           existingLines.set(line.externalId, {
             revenue: current.revenue,
             quantity: current.quantity,
@@ -1846,7 +1932,21 @@ export const ingestSalesBatch = internalMutation({
       );
     }
     await markStockChanged(ctx, status, stockChangedFrom, fullStockSync);
-    return { changed: changedLines.length > 0 || changedOrderIds.size > 0 };
+    const changed = changedLines.length > 0 || changedOrderIds.size > 0;
+    const { complete } = args;
+    if (
+      complete &&
+      (!complete.quiet || complete.quiet.changedBefore || changed)
+    ) {
+      await completeWindow(ctx, {
+        organizationId: args.organizationId,
+        locationId: args.locationId,
+        runToken: args.runToken,
+        to: complete.to,
+        quiet: complete.quiet !== undefined,
+      });
+    }
+    return { changed };
   },
 });
 
@@ -1861,21 +1961,20 @@ export const syncLocationWindow = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (!args.quiet) {
-      await ctx.runMutation(internal.onlinePosSync.markRunning, {
-        organizationId: args.organizationId,
-        locationId: args.locationId,
-        runToken: args.runToken,
-      });
-    }
+    const location = {
+      organizationId: args.organizationId,
+      locationId: args.locationId,
+    };
     try {
-      const context: SyncContext | null = await ctx.runQuery(
-        internal.onlinePosSync.getLocationSyncContext,
-        {
-          organizationId: args.organizationId,
-          locationId: args.locationId,
-        },
-      );
+      const context: SyncContext | null = args.quiet
+        ? await ctx.runQuery(
+            internal.onlinePosSync.getLocationSyncContext,
+            location,
+          )
+        : await ctx.runMutation(internal.onlinePosSync.markRunning, {
+            ...location,
+            runToken: args.runToken,
+          });
       if (
         !context ||
         context.runToken !== args.runToken ||
@@ -1886,34 +1985,39 @@ export const syncLocationWindow = internalAction({
       }
       const payload = await requestSales(context.settings, args.from, args.to);
       const lines = parseSaleLines(payload, context.timeZone);
+      if (lines.length === 0) {
+        if (args.quiet) return null;
+        await ctx.runMutation(internal.onlinePosSync.completeLocationWindow, {
+          ...location,
+          runToken: args.runToken,
+          to: args.to,
+        });
+        return null;
+      }
       let anyChanged = false;
       for (let index = 0; index < lines.length; index += LINE_BATCH_SIZE) {
-        const batch: OnlinePosSaleLine[] = lines.slice(
-          index,
-          index + LINE_BATCH_SIZE,
-        );
+        const isLast = index + LINE_BATCH_SIZE >= lines.length;
         const result: { changed: boolean } = await ctx.runMutation(
           internal.onlinePosSync.ingestSalesBatch,
           {
-            organizationId: args.organizationId,
-            locationId: args.locationId,
+            ...location,
             runToken: args.runToken,
             timeZone: context.timeZone,
-            lines: batch,
+            lines: lines.slice(index, index + LINE_BATCH_SIZE),
+            ...(isLast
+              ? {
+                  complete: {
+                    to: args.to,
+                    ...(args.quiet
+                      ? { quiet: { changedBefore: anyChanged } }
+                      : {}),
+                  },
+                }
+              : {}),
           },
         );
         if (result.changed) anyChanged = true;
       }
-      if (args.quiet && !anyChanged) {
-        return null;
-      }
-      await ctx.runMutation(internal.onlinePosSync.completeLocationWindow, {
-        organizationId: args.organizationId,
-        locationId: args.locationId,
-        runToken: args.runToken,
-        to: args.to,
-        ...(args.quiet ? { quiet: true } : {}),
-      });
     } catch (error) {
       await ctx.runMutation(internal.onlinePosSync.failSync, {
         organizationId: args.organizationId,
@@ -1936,17 +2040,13 @@ export const backfillLocation = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.runMutation(internal.onlinePosSync.markRunning, {
-      organizationId: args.organizationId,
-      locationId: args.locationId,
-      runToken: args.runToken,
-    });
     try {
-      const context: SyncContext | null = await ctx.runQuery(
-        internal.onlinePosSync.getLocationSyncContext,
+      const context: SyncContext | null = await ctx.runMutation(
+        internal.onlinePosSync.markRunning,
         {
           organizationId: args.organizationId,
           locationId: args.locationId,
+          runToken: args.runToken,
         },
       );
       if (!context || context.runToken !== args.runToken) {
@@ -2634,17 +2734,13 @@ export const reconcileDayWindow = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.runMutation(internal.onlinePosSync.markRunning, {
-      organizationId: args.organizationId,
-      locationId: args.locationId,
-      runToken: args.runToken,
-    });
     try {
-      const context: SyncContext | null = await ctx.runQuery(
-        internal.onlinePosSync.getLocationSyncContext,
+      const context: SyncContext | null = await ctx.runMutation(
+        internal.onlinePosSync.markRunning,
         {
           organizationId: args.organizationId,
           locationId: args.locationId,
+          runToken: args.runToken,
         },
       );
       if (!context || context.runToken !== args.runToken) {

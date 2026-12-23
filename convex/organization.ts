@@ -1,11 +1,12 @@
 import { ConvexError, v } from "convex/values";
+import { components } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, mutation, query } from "./_generated/server";
 import { getDatabaseAdapter } from "./auth";
 import { claimStorageForOrganization, preserveStorageOwnership } from "./lib/storageOwnership";
 import {
-  getUserSession,
+  getSessionMember,
   isApiKeyIdentity,
   requireOrganization,
   requireOrganizationAdmin,
@@ -63,35 +64,11 @@ export const getActive = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || isApiKeyIdentity(identity)) return null;
-    const session = await getUserSession(ctx, identity);
-    const organizationId = session?.activeOrganizationId;
-    if (!session || !organizationId) return null;
-    const adapter = getDatabaseAdapter(ctx);
-    const [member, organization] = await Promise.all([
-      adapter.findOne<{ id: string }>({
-        model: "member",
-        where: [
-          { field: "organizationId", value: organizationId },
-          { field: "userId", value: session.userId },
-        ],
-      }),
-      adapter.findOne<{
-        id: string;
-        name: string;
-        slug: string;
-        logo?: string | null;
-      }>({
-        model: "organization",
-        where: [{ field: "id", value: organizationId }],
-      }),
-    ]);
-    if (!member || !organization) return null;
-    return {
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-      logo: organization.logo ?? null,
-    };
+    const found = await getSessionMember(ctx, identity);
+    if (!found?.member) return null;
+    return await ctx.runQuery(components.betterAuth.lookup.organization, {
+      organizationId: found.member.organizationId,
+    });
   },
 });
 

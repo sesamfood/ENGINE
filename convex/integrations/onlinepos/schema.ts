@@ -61,6 +61,8 @@ export const onlineposTables = {
     connectionId: v.optional(v.id("onlinePosLocationIntegrations")),
     connectedAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
+    // Earliest changed sales day taken over from the sales status; kept until a run completes.
+    changedFrom: v.optional(v.number()),
     unmappedQuantity: v.number(),
     // Forced re-resolution of sales from `from`; Count reconciliations are refreshed after the stock run.
     recalculation: v.optional(v.object({

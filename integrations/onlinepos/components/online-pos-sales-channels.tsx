@@ -7,6 +7,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
+import { updateLoadedQueries } from "@/lib/optimistic";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +24,15 @@ const countFormatter = new Intl.NumberFormat("da-DK");
 
 export function OnlinePosSalesChannels() {
   const settings = useQuery(api.integrations.onlinepos.channels.getSalesChannels);
-  const save = useMutation(api.integrations.onlinepos.channels.setOnlinePaymentTypes);
+  const save = useMutation(
+    api.integrations.onlinepos.channels.setOnlinePaymentTypes,
+  ).withOptimisticUpdate((store, { paymentTypes }) =>
+    updateLoadedQueries(
+      store,
+      api.integrations.onlinepos.channels.getSalesChannels,
+      (current) => ({ ...current, onlinePaymentTypes: paymentTypes }),
+    ),
+  );
   const backfill = useMutation(
     api.integrations.onlinepos.channels.backfillRecentPaymentTypes,
   );
@@ -33,7 +42,6 @@ export function OnlinePosSalesChannels() {
 
   async function toggle(paymentType: string, online: boolean) {
     if (!settings) return;
-    setSaving(true);
     try {
       await save({
         paymentTypes: online
@@ -47,8 +55,6 @@ export function OnlinePosSalesChannels() {
       );
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Indstillingen kunne ikke gemmes"));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -102,7 +108,7 @@ export function OnlinePosSalesChannels() {
                   </FieldDescription>
                 }
                 checked={settings.onlinePaymentTypes.includes(paymentType)}
-                disabled={saving || !settings.canManage}
+                disabled={!settings.canManage}
                 onCheckedChange={(online) => void toggle(paymentType, online)}
               />
             ))}

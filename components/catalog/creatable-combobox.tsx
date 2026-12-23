@@ -71,6 +71,7 @@ export function CreatableCombobox({
   onValueChange,
   onInputValueChange,
   onOpenChange,
+  onHighlight,
   placeholder,
   suggestionLabel = "Forslag",
   suggestionOptions = [],
@@ -87,6 +88,8 @@ export function CreatableCombobox({
   onValueChange: (value: string | null) => void;
   onInputValueChange?: (value: string) => void;
   onOpenChange?: (open: boolean) => void;
+  /** Called with the option that is likely to be chosen next. */
+  onHighlight?: (value: string) => void;
   placeholder: string;
   suggestionLabel?: string;
   suggestionOptions?: ComboboxOption[];
@@ -195,7 +198,10 @@ export function CreatableCombobox({
         }
         updateOpen(nextOpen);
       }}
-      onItemHighlighted={(nextValue) => setHighlightedValue(nextValue)}
+      onItemHighlighted={(nextValue) => {
+        setHighlightedValue(nextValue);
+        if (nextValue) onHighlight?.(nextValue);
+      }}
       onInputValueChange={(nextValue) => {
         setInputState({ selectionKey, value: nextValue });
         setHighlightedValue(undefined);

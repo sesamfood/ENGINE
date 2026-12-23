@@ -5,7 +5,6 @@ import {
   getCatalogLink,
   getCatalogProvider,
   getProductUnitFactor,
-  getProductUnitFactors,
   sendsAbCateringOrders,
 } from "./integrations/supplierCatalog";
 import {
@@ -25,6 +24,7 @@ import {
   MAX_ORDER_QUANTITY,
   ORDER_HISTORY_DAYS,
   orderDate,
+  orderHistoryRange,
   shiftOrderDate,
   validForecastSettings,
 } from "../lib/ordering-forecast";
@@ -62,7 +62,7 @@ import {
   getLocationProductAccess,
   locationHasProduct,
 } from "./lib/locationProducts";
-import { catalogPaginationOptions } from "./lib/productCatalog";
+import { catalogPaginationOptions, HISTORY_PAGE } from "./lib/productCatalog";
 import { resolveTimeZone } from "./lib/timeZone";
 import { getForecastOpeningHours } from "./lib/forecastOpeningHours";
 import { canOrderFrom, getInternalSupplier } from "./internalOrders";
@@ -85,6 +85,11 @@ import {
   FORECAST_WEATHER_PROVIDER,
   usesGoogleForecastLocation,
 } from "./lib/forecastValidators";
+import {
+  productUnitsByProduct,
+  recipesByProduct,
+  stockByProduct,
+} from "./lib/rowsByProduct";
 
 async function requireOrdering(ctx: QueryCtx | MutationCtx) {
   return await requirePermission(ctx, "ordering.plan", "ordering.new");
@@ -180,7 +185,7 @@ export const listProducts = query({
         .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
           q.eq("organizationId", organizationId).eq("status", "active"),
         )
-        .paginate(catalogPaginationOptions(args.paginationOpts, 25)),
+        .paginate(catalogPaginationOptions(args.paginationOpts)),
     ]);
     const products = result.page.filter((product) =>
       locationHasProduct(access, product._id),
@@ -196,49 +201,33 @@ export const listProducts = query({
       if (!categories.has(id)) categories.set(id, ctx.db.get("categories", id));
       return categories.get(id)!;
     };
+    const [recipes, stocks, unitRows] = await Promise.all([
+      recipesByProduct(ctx, organizationId, products),
+      showStock
+        ? stockByProduct(ctx, organizationId, args.locationId, products)
+        : [],
+      productUnitsByProduct(ctx, organizationId, products),
+    ]);
     return {
       ...result,
       page: await Promise.all(
-        products.map(async (product) => {
-          const [unit, category, ingredient, stock, imageUrl, units] =
-            await Promise.all([
-              getUnit(product.defaultUnitId),
-              getCategory(product.categoryId),
-              ctx.db
-                .query("productIngredients")
-                .withIndex("by_organizationId_and_productId", (q) =>
-                  q
-                    .eq("organizationId", organizationId)
-                    .eq("productId", product._id),
-                )
-                .first(),
-              showStock
-                ? ctx.db
-                    .query("locationStock")
-                    .withIndex(
-                      "by_organizationId_and_locationId_and_productId",
-                      (q) =>
-                        q
-                          .eq("organizationId", organizationId)
-                          .eq("locationId", args.locationId)
-                          .eq("productId", product._id),
-                    )
-                    .unique()
-                : null,
-              product.imageStorageId
-                ? ctx.storage.getUrl(product.imageStorageId)
-                : null,
-              getProductUnitFactors(ctx, product).then((factors) =>
-                Promise.all(
-                  [...factors]
-                    .filter(([unitId]) => unitId !== product.defaultUnitId)
-                    .map(async ([unitId, factor]) => {
-                      const item = await getUnit(unitId);
-                      return item && { ...item, factor };
-                    }),
-                ),
-              ),
-            ]);
+        products.map(async (product, index) => {
+          const stock = stocks[index];
+          const [unit, category, imageUrl, units] = await Promise.all([
+            getUnit(product.defaultUnitId),
+            getCategory(product.categoryId),
+            product.imageStorageId
+              ? ctx.storage.getUrl(product.imageStorageId)
+              : null,
+            Promise.all(
+              unitRows[index]
+                .filter((row) => row.unitId !== product.defaultUnitId)
+                .map(async (row) => {
+                  const item = await getUnit(row.unitId);
+                  return item && { ...item, factor: row.factorToDefault };
+                }),
+            ),
+          ]);
           if (!unit || unit.organizationId !== organizationId)
             throw new ConvexError("Produktets enhed blev ikke fundet");
           return {
@@ -264,7 +253,7 @@ export const listProducts = query({
                   ]
                 : [],
             ),
-            hasIngredients: ingredient !== null,
+            hasIngredients: recipes[index],
             prepCutoffPercent: product.prepCutoffPercent ?? null,
             stock: stock?.quantity ?? null,
             lastCountedAt: stock?.lastCountedAt ?? null,
@@ -352,7 +341,7 @@ export const getContext = query({
       : !usable
         ? "Vejr og helligdage afventer opdatering. Forslag bruger produkternes ugedagsmønster og åbningstider."
         : "Vejr og helligdage tilpasser hvert produkts forbrug, når der er nok historik. Dage uden vejrudsigt bruger produktets ugedagsmønster og åbningstider.";
-    // Fetch a day either side, then use local calendar dates to handle DST.
+    const history = orderHistoryRange(today);
     return {
       today,
       historyFrom,
@@ -364,10 +353,8 @@ export const getContext = query({
         message: [message, forecast?.warning].filter(Boolean).join(" "),
         updatedAt: forecast?.weatherUpdatedAt ?? null,
       },
-      historyStartAt: Date.parse(
-        `${shiftOrderDate(historyFrom, -1)}T00:00:00Z`,
-      ),
-      historyEndAt: Date.parse(`${shiftOrderDate(today, 1)}T00:00:00Z`),
+      historyStartAt: history.from,
+      historyEndAt: history.to,
       warning:
         !integration?.enabled ||
         !integration.stockSyncEnabled ||
@@ -382,6 +369,40 @@ export const getContext = query({
     };
   },
 });
+
+// The forecast only needs each day's total per product.
+function dailyTotals<Entry extends { productId: string; unitId: string; date: string; quantity: number }>(
+  entries: Entry[],
+) {
+  const totals = new Map<string, Entry>();
+  for (const entry of entries) {
+    const key = `${entry.date}:${entry.productId}:${entry.unitId}`;
+    const total = totals.get(key);
+    if (total) total.quantity += entry.quantity;
+    else totals.set(key, { ...entry });
+  }
+  return [...totals.values()];
+}
+
+// Joins the rows of a day into one.
+function joinDays<
+  Row extends { date: string; entries: Parameters<typeof dailyTotals>[0] },
+>(rows: Row[], add: (day: Row, row: Row) => void) {
+  const days = new Map<string, Row>();
+  for (const row of rows) {
+    const day = days.get(row.date);
+    if (!day) {
+      days.set(row.date, { ...row, entries: [...row.entries] });
+      continue;
+    }
+    day.entries.push(...row.entries);
+    add(day, row);
+  }
+  return [...days.values()].map((day) => ({
+    ...day,
+    entries: dailyTotals(day.entries) as Row["entries"],
+  }));
+}
 
 const consumptionValidator = v.object({
   date: v.string(),
@@ -425,7 +446,13 @@ export const listConsumption = query({
             .gte("dayStart", args.from)
             .lt("dayStart", args.to),
         )
-        .paginate(catalogPaginationOptions(args.paginationOpts)),
+        .paginate(
+          catalogPaginationOptions(
+            args.paginationOpts,
+            HISTORY_PAGE.size,
+            HISTORY_PAGE.bytes,
+          ),
+        ),
     ]);
     // Sales entries already contain the recipe used when the sale was synced.
     const resolve = createForecastConsumptionResolver(ctx, organizationId, {
@@ -473,7 +500,12 @@ export const listConsumption = query({
         entries,
       });
     }
-    return { ...result, page };
+    return {
+      ...result,
+      page: joinDays(page, (day, row) => {
+        day.unmappedQuantity += row.unmappedQuantity;
+      }),
+    };
   },
 });
 
@@ -508,7 +540,11 @@ export const listOperationalConsumption = query({
       args.to - args.from > (ORDER_HISTORY_DAYS + 3) * 86_400_000
     )
       throw new ConvexError("Vælg højst 90 dages forbrugshistorik");
-    const pagination = catalogPaginationOptions(args.paginationOpts, 20);
+    const pagination = catalogPaginationOptions(
+      args.paginationOpts,
+      HISTORY_PAGE.size,
+      HISTORY_PAGE.bytes,
+    );
     const [timeZone, result] = await Promise.all([
       resolveTimeZone(ctx, organizationId, location),
       args.source === "staffFood"
@@ -539,6 +575,15 @@ export const listOperationalConsumption = query({
     const resolve = createForecastConsumptionResolver(ctx, organizationId, {
       locationId: args.locationId,
     });
+    // Warm the resolver's caches once per product and unit, in parallel.
+    const pairs = new Map(
+      result.page.map((row) => [`${row.productId}:${row.defaultUnitId}`, row]),
+    );
+    await Promise.all(
+      [...pairs.values()].map((row) =>
+        resolve(row.productId, row.defaultUnitId, 0),
+      ),
+    );
     const page = [];
     for (const row of result.page) {
       if (row.status !== "active") continue;
@@ -557,7 +602,12 @@ export const listOperationalConsumption = query({
         entries: (entries ?? []).map((entry) => ({ ...entry, date })),
       });
     }
-    return { ...result, page };
+    return {
+      ...result,
+      page: joinDays(page, (day, row) => {
+        day.unresolvedCount += row.unresolvedCount;
+      }),
+    };
   },
 });
 

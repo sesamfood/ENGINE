@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useAction } from "convex/react";
 import { LockKeyholeIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/convex/_generated/api";
 
 export function KioskPinGate() {
-  const unlock = useMutation(api.kiosk.unlockPinPages);
+  const unlock = useAction(api.kiosk.unlockWithPin);
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);

@@ -56,6 +56,11 @@ import {
   listActiveProductPage,
   listLocationActiveProductCatalog,
 } from "./lib/productCatalog";
+import {
+  productUnitsByProduct,
+  recipesByProduct,
+  stockByProduct,
+} from "./lib/rowsByProduct";
 
 const MAX_PRODUCTS = 500;
 const MAX_PRODUCT_UNITS = 200;
@@ -464,7 +469,7 @@ async function hasOnlinePosStockConnection(
   return connection !== null;
 }
 
-// Overwrites stock with the counted quantity and records the deviation for the Waste-rapport.
+// Overwrites stock with the counted quantity and returns the deviation for the Waste-rapport.
 async function reconcileStock(
   ctx: MutationCtx,
   args: {
@@ -505,8 +510,8 @@ async function reconcileStock(
   );
   // Svind is read from stockMovements; this frozen row serves the Count waste
   // report and Counts whose previous Count predates the log.
-  if (!previousStock?.lastCountedAt) return;
-  await ctx.db.insert("countReconciliationItems", {
+  if (!previousStock?.lastCountedAt) return null;
+  return {
     organizationId,
     countId: args.countId,
     productId,
@@ -521,7 +526,7 @@ async function reconcileStock(
       args.onlinePosConnected ||
       previousStock.onlinePosSalesQuantity !== undefined,
     onlinePosAppliedSalesQuantity: previousStock.onlinePosSalesQuantity,
-  });
+  };
 }
 
 async function markCountAreaProduct(
@@ -1285,31 +1290,42 @@ export const submitCount = mutation({
       organizationId,
       args.locationId,
     );
-    for (const item of items) {
-      const quantity = await toDefaultUnit(
-        ctx,
-        organizationId,
-        item.productId,
-        item.unitId,
-        item.quantity,
-      );
+    const quantities = await Promise.all(
+      items.map((item) =>
+        toDefaultUnit(
+          ctx,
+          organizationId,
+          item.productId,
+          item.unitId,
+          item.quantity,
+        ),
+      ),
+    );
+    items.forEach((item, index) => {
+      const quantity = quantities[index];
       if (quantity === null) {
         throw new ConvexError(
           "Et produkt har fået ændret sine enheder. Tjek produktet, og prøv igen",
         );
       }
       totals.set(item.productId, (totals.get(item.productId) ?? 0) + quantity);
-    }
-    for (const [productId, quantity] of totals) {
-      await reconcileStock(ctx, {
-        organizationId,
-        locationId: args.locationId,
-        countId: count._id,
-        productId,
-        quantity,
-        now,
-        onlinePosConnected,
-      });
+    });
+    const deviations = await Promise.all(
+      [...totals].map(([productId, quantity]) =>
+        reconcileStock(ctx, {
+          organizationId,
+          locationId: args.locationId,
+          countId: count._id,
+          productId,
+          quantity,
+          now,
+          onlinePosConnected,
+        }),
+      ),
+    );
+    // The report lists them in this order.
+    for (const deviation of deviations) {
+      if (deviation) await ctx.db.insert("countReconciliationItems", deviation);
     }
     await ctx.db.patch("counts", count._id, {
       status: "submitted",
@@ -1602,7 +1618,7 @@ export const addProductToLatestCount = mutation({
         quantity: row.quantity,
       });
     }
-    await reconcileStock(ctx, {
+    const deviation = await reconcileStock(ctx, {
       organizationId,
       locationId: location._id,
       countId: count._id,
@@ -1615,6 +1631,7 @@ export const addProductToLatestCount = mutation({
         location._id,
       ),
     });
+    if (deviation) await ctx.db.insert("countReconciliationItems", deviation);
     await recordAudit(ctx, auth, {
       action: "count.productAdded",
       entityTable: "counts",
@@ -1948,18 +1965,14 @@ export const listLocationStockPage = query({
         .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
           q.eq("organizationId", organizationId).eq("status", "active"),
         )
-        .paginate(catalogPaginationOptions(args.paginationOpts, 25)),
+        .paginate(catalogPaginationOptions(args.paginationOpts)),
     ]);
-    const stocks = await Promise.all(result.page.map((product) =>
-      ctx.db
-        .query("locationStock")
-        .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
-          q.eq("organizationId", organizationId)
-            .eq("locationId", args.locationId)
-            .eq("productId", product._id),
-        )
-        .unique(),
-    ));
+    const stocks = await stockByProduct(
+      ctx,
+      organizationId,
+      args.locationId,
+      result.page,
+    );
     const stockByProductId = new Map(stocks.flatMap((stock) =>
       stock ? [[stock.productId, stock] as const] : [],
     ));
@@ -2040,11 +2053,11 @@ async function hydrateLocationStock(
   stockByProductId: ReadonlyMap<Id<"products">, Doc<"locationStock">>,
   access: Awaited<ReturnType<typeof getLocationProductAccess>>,
 ) {
-  const suppliedProducts = await loadInternallySuppliedProducts(
-    ctx,
-    organizationId,
-    locationId,
-  );
+  const [suppliedProducts, unitRows, recipes] = await Promise.all([
+    loadInternallySuppliedProducts(ctx, organizationId, locationId),
+    productUnitsByProduct(ctx, organizationId, products),
+    recipesByProduct(ctx, organizationId, products),
+  ]);
   const categoryCache = new Map<
     Id<"categories">,
     Promise<Doc<"categories"> | null>
@@ -2069,32 +2082,16 @@ async function hydrateLocationStock(
   };
 
   return await Promise.all(
-    products.map(async (product) => {
+    products.map(async (product, productIndex) => {
       const stock = stockByProductId.get(product._id);
-      const [category, defaultUnit, imageUrl, productUnits, ingredient] =
-        await Promise.all([
-          loadCategory(product.categoryId),
-          loadUnit(product.defaultUnitId),
-          product.imageStorageId
-            ? ctx.storage.getUrl(product.imageStorageId)
-            : null,
-          ctx.db
-            .query("productUnits")
-            .withIndex("by_organizationId_and_productId", (q) =>
-              q
-                .eq("organizationId", organizationId)
-                .eq("productId", product._id),
-            )
-            .take(MAX_PRODUCT_UNITS + 1),
-          ctx.db
-            .query("productIngredients")
-            .withIndex("by_organizationId_and_productId", (q) =>
-              q
-                .eq("organizationId", organizationId)
-                .eq("productId", product._id),
-            )
-            .first(),
-        ]);
+      const productUnits = unitRows[productIndex];
+      const [category, defaultUnit, imageUrl] = await Promise.all([
+        loadCategory(product.categoryId),
+        loadUnit(product.defaultUnitId),
+        product.imageStorageId
+          ? ctx.storage.getUrl(product.imageStorageId)
+          : null,
+      ]);
       if (!defaultUnit || defaultUnit.organizationId !== organizationId) {
         throw new ConvexError("Produktets standardenhed blev ikke fundet");
       }
@@ -2105,7 +2102,7 @@ async function hydrateLocationStock(
         productUnits.map((row) => loadUnit(row.unitId)),
       );
       const hasIngredients =
-        ingredient !== null && !suppliedProducts.has(product._id);
+        recipes[productIndex] && !suppliedProducts.has(product._id);
       return {
         productId: product._id,
         productName: product.name,

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { SectionNav } from "@/components/section-nav";
 import { useAccess, useKioskPage, usePermission } from "@/components/app-shell";
+import { OrderingPlanner } from "@/components/ordering/ordering-planner";
 import { OrganizationAuthGate } from "@/components/catalog/organization-auth-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { BottomBarSkeleton, FieldSkeleton, LocationHeaderSkeleton, OrderingChoiceSkeleton, TableSkeleton } from "@/components/page-skeletons";
@@ -32,13 +33,6 @@ const tabSkeletons = {
   ),
 };
 
-const OrderingPlanner = dynamic(
-  () =>
-    import("@/components/ordering/ordering-planner").then(
-      (module) => module.OrderingPlanner,
-    ),
-  { loading: () => tabSkeletons.new },
-);
 const OrderingHistory = dynamic(
   () =>
     import("@/components/ordering/ordering-history").then(
@@ -48,6 +42,11 @@ const OrderingHistory = dynamic(
 );
 
 function OrderingContent() {
+  // Ready before the other tabs are opened.
+  useEffect(() => {
+    void import("@/components/ordering/ordering-history");
+  }, []);
+
   const pathname = usePathname();
   const access = useAccess();
   const router = useRouter();

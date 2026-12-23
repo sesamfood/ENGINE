@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { rowsByProduct } from "./rowsByProduct";
 
 export const MAX_PRODUCT_CATEGORIES = 20;
 
@@ -21,6 +22,41 @@ export async function getProductCategoryIds(
         .eq("productId", product._id),
     )
     .take(MAX_PRODUCT_CATEGORIES + 1);
+  return categoryIdsOf(product, memberships);
+}
+
+/** The categories of each product, in the same order. */
+export async function getProductsCategoryIds(
+  ctx: QueryCtx,
+  organizationId: string,
+  products: CategorizedProduct[],
+) {
+  const memberships = await rowsByProduct(
+    products,
+    (limit) =>
+      ctx.db
+        .query("productCategories")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId),
+        )
+        .take(limit),
+    (productId) =>
+      ctx.db
+        .query("productCategories")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", productId),
+        )
+        .take(MAX_PRODUCT_CATEGORIES + 1),
+  );
+  return products.map((product, index) =>
+    categoryIdsOf(product, memberships[index]),
+  );
+}
+
+function categoryIdsOf(
+  product: CategorizedProduct,
+  memberships: Doc<"productCategories">[],
+) {
   if (memberships.length > MAX_PRODUCT_CATEGORIES) {
     throw new ConvexError("Produktet har for mange kategorier");
   }

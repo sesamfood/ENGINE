@@ -54,6 +54,7 @@ import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
 import { fromDateTimeLocal, toDateTimeLocal } from "@/lib/date";
 import { selectedLocationId } from "@/lib/location-preference";
 import { setRegistrationLocation, useWasteLocation } from "@/lib/waste-prefs";
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { parseExpenseAmount } from "@/lib/expenses";
 import { getUserErrorMessage } from "@/lib/user-errors";
@@ -127,6 +128,9 @@ export function InvoiceForm({ navigation }: { navigation?: ReactNode }) {
   );
   const createInvoice = useMutation(api.invoices.create);
   const generateUploadUrl = useMutation(api.invoices.generateUploadUrl);
+  const uploadPhoto = useEarlyUpload(async (file) =>
+    uploadToStorage({ uploadUrl: await generateUploadUrl({}), file }),
+  );
   const [title, setTitle] = useState("");
   const [soldAtLocal, setSoldAtLocal] = useState(() =>
     toDateTimeLocal(Date.now()),
@@ -155,10 +159,6 @@ export function InvoiceForm({ navigation }: { navigation?: ReactNode }) {
   const saving = useRef(false);
   const adding = useRef(false);
   const clientRequestId = useRef<string | null>(null);
-  const uploadedPhoto = useRef<{
-    file: File;
-    storageId: Id<"_storage">;
-  } | null>(null);
   const locationId = selectedLocationId({
     locations: locations ?? [],
     storedId: storedLocationId,
@@ -612,17 +612,7 @@ export function InvoiceForm({ navigation }: { navigation?: ReactNode }) {
     setIsSaving(true);
     clientRequestId.current ??= crypto.randomUUID();
     try {
-      let receiptStorageId: Id<"_storage"> | undefined;
-      if (photo) {
-        if (uploadedPhoto.current?.file !== photo) {
-          const storageId = await uploadToStorage({
-            uploadUrl: await generateUploadUrl({}),
-            file: photo,
-          });
-          uploadedPhoto.current = { file: photo, storageId };
-        }
-        receiptStorageId = uploadedPhoto.current.storageId;
-      }
+      const receiptStorageId = photo ? await uploadPhoto(photo) : undefined;
       await createInvoice({
         ...validated,
         title: title.trim(),
@@ -641,7 +631,6 @@ export function InvoiceForm({ navigation }: { navigation?: ReactNode }) {
       setErrors({});
       setConfirming(false);
       clientRequestId.current = null;
-      uploadedPhoto.current = null;
       toast.success("Salget er registreret, og lageret er opdateret");
     } catch (error) {
       toast.error(
@@ -1264,7 +1253,9 @@ export function InvoiceForm({ navigation }: { navigation?: ReactNode }) {
               productAccess === undefined
             }
             onClick={() => {
-              if (validate(Date.now())) setConfirming(true);
+              if (!validate(Date.now())) return;
+              if (photo) void uploadPhoto(photo);
+              setConfirming(true);
             }}
           >
             <SaveIcon data-icon="inline-start" />

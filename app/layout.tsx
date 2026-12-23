@@ -1,14 +1,12 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
-import { getSessionCookie } from "better-auth/cookies";
-import { cookies, headers } from "next/headers";
 import { AppRouteShell } from "@/components/app-route-shell";
 import { ConvexClientProvider } from "@/components/convex-client-provider";
 import { PwaRegistration } from "@/components/pwa-registration";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateAvailableNotice } from "@/components/update-available-notice";
-import { getToken } from "@/lib/auth-server";
+import { bootScript } from "@/lib/boot-script";
 import { pageTitlePrefix } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import "./globals.css";
@@ -45,20 +43,17 @@ export const viewport: Viewport = {
   ],
 };
 
-export default async function RootLayout({
+// Reads no cookies or headers, so pages are prerendered and prefetched in full.
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
-  // Signed-out requests have no session to exchange, so skip the token round trip.
-  const initialToken = getSessionCookie(headerStore) ? await getToken() : null;
-  const defaultSidebarOpen =
-    cookieStore.get("sidebar_state")?.value !== "false";
-
   return (
     <html
       lang="da"
+      // The boot script sets data-sidebar before hydration.
+      suppressHydrationWarning
       className={cn(
         "h-full",
         "antialiased",
@@ -67,12 +62,13 @@ export default async function RootLayout({
         inter.variable,
       )}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: bootScript }} />
+      </head>
       <body className="min-h-full">
-        <ConvexClientProvider initialToken={initialToken}>
+        <ConvexClientProvider>
           <TooltipProvider>
-            <AppRouteShell defaultSidebarOpen={defaultSidebarOpen}>
-              {children}
-            </AppRouteShell>
+            <AppRouteShell>{children}</AppRouteShell>
             <Toaster position="top-right" richColors />
             <UpdateAvailableNotice />
           </TooltipProvider>
