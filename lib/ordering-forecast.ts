@@ -1,3 +1,4 @@
+import { zonedStart } from "./date";
 import { shiftOrderDate } from "./forecast-dates";
 import { forecastDailyDemand, type ForecastCondition } from "./sales-forecast";
 import type { ForecastOpeningDay } from "./forecast-opening-hours";
@@ -6,8 +7,14 @@ export { orderDate, shiftOrderDate } from "./forecast-dates";
 const DAY_MS = 86_400_000;
 export const ORDER_HISTORY_DAYS = 90;
 
-/** The time to read history for. A day either side, as local dates handle DST. */
-export function orderHistoryRange(today: string) {
+/** The time to read history for. Uses exact local day boundaries when timeZone is known so today's activity is excluded. */
+export function orderHistoryRange(today: string, timeZone?: string) {
+  if (timeZone) {
+    return {
+      from: zonedStart(shiftOrderDate(today, -ORDER_HISTORY_DAYS), timeZone),
+      to: zonedStart(today, timeZone),
+    };
+  }
   return {
     from: Date.parse(`${shiftOrderDate(today, -ORDER_HISTORY_DAYS - 1)}T00:00:00Z`),
     to: Date.parse(`${shiftOrderDate(today, 1)}T00:00:00Z`),

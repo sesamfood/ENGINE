@@ -418,18 +418,20 @@ export const getSharedMetrics = query({
           throw new ConvexError("Widgetgruppen er ugyldig");
         }
       }
-      const results = [];
-      for (const { widget, spec } of customBatch) {
-        const savedWidget = share.widgets.find((candidate) => candidate.key === widget.key)!;
-        results.push({
-          key: widget.key,
-          result: await computeWithComparison(
-            params,
-            savedWidget.comparison ?? share.comparison ?? DEFAULT_COMPARISON_PERIOD,
-            (comparisonParams) => executeCustomMetric(ctx, spec, comparisonParams),
-          ),
-        });
-      }
+      const results = await Promise.all(
+        customBatch.map(async ({ widget, spec }) => {
+          const savedWidget = share.widgets.find((candidate) => candidate.key === widget.key)!;
+          return {
+            key: widget.key,
+            result: await computeWithComparison(
+              params,
+              savedWidget.comparison ?? share.comparison ?? DEFAULT_COMPARISON_PERIOD,
+              (comparisonParams) => executeCustomMetric(ctx, spec, comparisonParams),
+              { hasDynamicSeriesKeys: Boolean(spec.dimension) },
+            ),
+          };
+        }),
+      );
       return results;
     }
     return await Promise.all(
@@ -444,6 +446,12 @@ export const getSharedMetrics = query({
           widget.metric.kind === "builtin"
             ? resolveBuiltinSalesSource(widget.metric.id, savedWidget.options?.salesSource)
             : undefined;
+        const customSpec =
+          widget.metric.kind === "custom"
+            ? share.customMetricSnapshots.find(
+                (snapshot) => snapshot.id === widget.metric.id,
+              )!.spec
+            : null;
         return {
           key: widget.key,
           result: await computeWithComparison(
@@ -452,13 +460,8 @@ export const getSharedMetrics = query({
             (comparisonParams) =>
               widget.metric.kind === "builtin"
                 ? queryMetricComputer(widget.metric.id)(ctx, comparisonParams)
-                : executeCustomMetric(
-                    ctx,
-                    share.customMetricSnapshots.find(
-                      (snapshot) => snapshot.id === widget.metric.id,
-                    )!.spec,
-                    comparisonParams,
-                  ),
+                : executeCustomMetric(ctx, customSpec!, comparisonParams),
+            { hasDynamicSeriesKeys: Boolean(customSpec?.dimension) },
           ),
         };
       }),

@@ -99,7 +99,7 @@ import { api } from "@/convex/_generated/api";
 import { addDays } from "@/lib/date";
 import { DatePicker } from "@/components/date-picker";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
+import { useCompleteCatalog, useHistoricalCatalog } from "@/hooks/use-complete-catalog";
 import { authClient } from "@/lib/auth-client";
 import { downloadOrderCsv } from "@/lib/ordering-csv";
 import {
@@ -622,11 +622,10 @@ function Planner({
   );
   // The days depend on the location's time zone, which is nearly always this
   // device's. So the history can load along with the context.
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const historyRange = context
     ? { from: context.historyStartAt, to: context.historyEndAt }
-    : orderHistoryRange(
-        orderDate(asOf, Intl.DateTimeFormat().resolvedOptions().timeZone),
-      );
+    : orderHistoryRange(orderDate(asOf, deviceTimeZone), deviceTimeZone);
   const historyFor =
     canPlan && locationId && !supermarket
       ? (days: number) =>
@@ -635,12 +634,12 @@ function Planner({
             ...slice,
           }))
       : null;
-  const consumption = useCompleteCatalog(
+  const consumption = useHistoricalCatalog(
     api.ordering.listConsumption,
     historyFor?.(SALES_SLICE_DAYS) ?? "skip",
     HISTORY_PAGE_SIZE,
   );
-  const staffFood = useCompleteCatalog(
+  const staffFood = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
     historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
       ...args,
@@ -648,7 +647,7 @@ function Planner({
     })) ?? "skip",
     HISTORY_PAGE_SIZE,
   );
-  const waste = useCompleteCatalog(
+  const waste = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
     historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
       ...args,

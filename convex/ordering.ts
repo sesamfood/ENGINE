@@ -341,7 +341,7 @@ export const getContext = query({
       : !usable
         ? "Vejr og helligdage afventer opdatering. Forslag bruger produkternes ugedagsmønster og åbningstider."
         : "Vejr og helligdage tilpasser hvert produkts forbrug, når der er nok historik. Dage uden vejrudsigt bruger produktets ugedagsmønster og åbningstider.";
-    const history = orderHistoryRange(today);
+    const history = orderHistoryRange(today, timeZone);
     return {
       today,
       historyFrom,

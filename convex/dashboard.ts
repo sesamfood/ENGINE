@@ -1632,6 +1632,7 @@ export const getMetrics = query({
               params,
               widget.comparison ?? args.comparison ?? DEFAULT_COMPARISON_PERIOD,
               (comparisonParams) => executeCustomMetric(ctx, spec, comparisonParams),
+              { hasDynamicSeriesKeys: Boolean(spec.dimension) },
             ),
             params.scopeTruncated,
           ),
@@ -1664,6 +1665,11 @@ export const getMetrics = query({
                       customMetrics.get(widget.metric.id)!.spec,
                       comparisonParams,
                     ),
+              {
+                hasDynamicSeriesKeys:
+                  widget.metric.kind === "custom" &&
+                  Boolean(customMetrics.get(widget.metric.id)!.spec.dimension),
+              },
             ),
             params.scopeTruncated,
           ),
