@@ -485,7 +485,7 @@ export const salesSourceAvailability = query({
       auth.organizationId,
       args.scope,
       { preset: "today" },
-      Date.now(),
+      0,
       auth.locationScope,
     );
     const [onlinePosIntegration, onlinePosConnections, woltIntegration, woltConnections] =
@@ -1036,7 +1036,7 @@ export const requestDataSync = mutation({
       auth.organizationId,
       args.scope,
       { preset: "today" },
-      Date.now(),
+      0,
       auth.locationScope,
     );
     const syncWholeOrganization =
