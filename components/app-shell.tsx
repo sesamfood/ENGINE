@@ -10,6 +10,7 @@ import {
   ClipboardCheckIcon,
   ClipboardListIcon,
   FlaskConicalIcon,
+  GraduationCapIcon,
   CircleHelpIcon,
   CircleOffIcon,
   ListChecksIcon,
@@ -20,7 +21,6 @@ import {
   ReceiptTextIcon,
   WalletIcon,
   LandmarkIcon,
-  RefreshCwIcon,
   SettingsIcon,
   BriefcaseBusinessIcon,
   MonitorIcon,
@@ -137,6 +137,7 @@ import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 import { setRegistrationLocation } from "@/lib/waste-prefs";
 import { featureForPath, featureLabels, type FeatureId } from "@/lib/features";
+import { OrganizationBoundary } from "@/components/organization-boundary";
 import { OrganizationTheme } from "@/components/organization/organization-theme";
 import { kioskDestinationMatches, type KioskDestinationId } from "@/lib/kiosk";
 import { isPreview } from "@/lib/page-title";
@@ -193,6 +194,7 @@ const navigationIcons = {
   staffFood: UtensilsIcon,
   count: ClipboardListIcon,
   employees: UsersRoundIcon,
+  mind: GraduationCapIcon,
   organization: SettingsIcon,
 } satisfies Record<SidebarItemId, typeof LayoutDashboardIcon>;
 
@@ -1764,105 +1766,19 @@ function SupportBanner({ className }: { className?: string }) {
   );
 }
 
-function OrganizationBoundary({
-  children,
-  required,
-}: {
-  children: React.ReactNode;
-  required: boolean;
-}) {
-  const boot = useShellBoot();
+/** Staff with access to SESAM MIND alone never see a page in ENGINE. */
+function MindOnlyRedirect({ children }: { children: React.ReactNode }) {
+  const mindOnly = useShellBoot()?.data?.mindOnly;
   const router = useRouter();
-  const { isAuthenticated } = useConvexAuth();
-  const activeOrganization = useActiveOrganization();
-  const standalonePlatformMember = useQuery(
-    api.platform.members.me,
-    !boot && isAuthenticated ? {} : "skip",
+  useEffect(() => {
+    if (mindOnly) router.replace("/mind");
+  }, [mindOnly, router]);
+  if (!mindOnly) return children;
+  return (
+    <main className="grid min-h-screen place-items-center" aria-label="Åbner SESAM MIND">
+      <Spinner className="size-5" />
+    </main>
   );
-  const platformMember = boot
-    ? boot.data && boot.data.platformMember
-    : standalonePlatformMember;
-  const [activationError, setActivationError] = useState(false);
-  // Listing organizations is an HTTP round trip, so it only runs when no
-  // organization is active.
-  const [organizations, setOrganizations] = useState<
-    { firstId: string | null } | "error"
-  >();
-  const activeOrganizationId = activeOrganization.data?.id;
-  const needsOrganization =
-    required && !activeOrganization.isPending && !activeOrganizationId;
-  const firstOrganizationId =
-    organizations && organizations !== "error" ? organizations.firstId : undefined;
-
-  useEffect(() => {
-    if (!needsOrganization) return;
-    let active = true;
-    void authClient.organization
-      .list()
-      .then(({ data, error }) => {
-        if (active) setOrganizations(error ? "error" : { firstId: data?.[0]?.id ?? null });
-      })
-      .catch(() => {
-        if (active) setOrganizations("error");
-      });
-    return () => {
-      active = false;
-    };
-  }, [needsOrganization]);
-
-  useEffect(() => {
-    if (!needsOrganization || firstOrganizationId === undefined) return;
-
-    if (!firstOrganizationId) {
-      // Platform staff usually have no organization of their own.
-      if (platformMember === undefined) return;
-      router.replace(platformMember ? "/platform" : "/onboarding");
-      return;
-    }
-
-    void authClient.organization
-      .setActive({ organizationId: firstOrganizationId })
-      .then(({ error }) => {
-        if (error) {
-          setActivationError(true);
-          return;
-        }
-        setActivationError(false);
-        router.refresh();
-      })
-      .catch(() => setActivationError(true));
-  }, [firstOrganizationId, needsOrganization, platformMember, router]);
-
-  if (!required) return children;
-
-  if (organizations === "error" || activationError) {
-    return (
-      <main className="grid min-h-screen place-items-center p-6">
-        <Alert variant="destructive" className="max-w-md">
-          <AlertTitle>Siden kunne ikke indlæses</AlertTitle>
-          <AlertDescription appearance="spaced" className="flex flex-col items-start">
-            Genindlæs siden, og prøv igen.
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => window.location.reload()}
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              Genindlæs siden
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </main>
-    );
-  }
-
-  if (!activeOrganizationId) {
-    return (
-      <AppShellSkeleton label="Indlæser organisation" />
-    );
-  }
-
-  return children;
 }
 
 // Exported here too, so rendering the skeleton loads this chunk.
@@ -1973,7 +1889,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ShellBootProvider>
       <BrowserBranding />
-      <OrganizationBoundary required={organizationRequired}>
+      <MindOnlyRedirect>
+      <OrganizationBoundary
+        required={organizationRequired}
+        fallback={<AppShellSkeleton label="Indlæser organisation" />}
+      >
         <OrganizationTheme>
           <AccessBoundary>
             <AnalyticsIdentity />
@@ -2078,6 +1998,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </AccessBoundary>
         </OrganizationTheme>
       </OrganizationBoundary>
+      </MindOnlyRedirect>
     </ShellBootProvider>
   );
 }

@@ -23,6 +23,7 @@ const sidebarItemValidator = v.union(
   v.literal("staffFood"),
   v.literal("count"),
   v.literal("employees"),
+  v.literal("mind"),
   v.literal("organization"),
 );
 export const sidebarOrderValidator = v.array(sidebarItemValidator);

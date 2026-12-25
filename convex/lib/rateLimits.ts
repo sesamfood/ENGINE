@@ -59,6 +59,17 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 10 * MINUTE,
     rate: 20,
   },
+  mindInvitation: {
+    kind: "fixed window",
+    period: 10 * MINUTE,
+    rate: 30,
+  },
+  // Slows down copying staff data out one person at a time.
+  mindRecordView: {
+    kind: "fixed window",
+    period: 10 * MINUTE,
+    rate: 30,
+  },
   // Matches the default API key limit. Shards let parallel requests not conflict.
   mcpOAuthUser: {
     kind: "fixed window",

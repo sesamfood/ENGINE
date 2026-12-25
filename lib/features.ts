@@ -21,6 +21,7 @@ export const featureLabels = {
   staffFood: "Staff food",
   count: "Count",
   employees: "Medarbejdere",
+  mind: "SESAM MIND",
 } satisfies Record<FeatureId, string>;
 
 const featurePaths = {
@@ -37,6 +38,7 @@ const featurePaths = {
   staffFood: "/staff-food",
   count: "/count",
   employees: "/employees",
+  mind: "/mind",
 } satisfies Record<FeatureId, string>;
 
 export function featureForPath(pathname: string): FeatureId | undefined {

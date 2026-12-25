@@ -113,7 +113,13 @@ export const user = query({
 export const memberUsers = query({
   args: { organizationId: v.string(), limit: v.number() },
   returns: v.array(
-    v.object({ userId: v.string(), name: v.string(), email: v.string() }),
+    v.object({
+      userId: v.string(),
+      name: v.string(),
+      email: v.string(),
+      role: v.string(),
+      isKioskAccount: v.boolean(),
+    }),
   ),
   handler: async (ctx, args) => {
     const members = await ctx.db
@@ -121,10 +127,16 @@ export const memberUsers = query({
       .withIndex("organizationId", (q) => q.eq("organizationId", args.organizationId))
       .take(args.limit);
     const users = await Promise.all(
-      members.map(async ({ userId }) => {
+      members.map(async ({ userId, role, kioskLocationId }) => {
         const id = ctx.db.normalizeId("user", userId);
         const row = id && (await ctx.db.get("user", id));
-        return row ? [{ userId, name: row.name, email: row.email }] : [];
+        return row ? [{
+              userId,
+              name: row.name,
+              email: row.email,
+              role,
+              isKioskAccount: Boolean(kioskLocationId),
+            }] : [];
       }),
     );
     return users.flat();

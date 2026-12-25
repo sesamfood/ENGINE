@@ -3,14 +3,17 @@ import type { User } from "better-auth";
 import { v } from "convex/values";
 import { getDatabaseAdapter } from "./auth";
 import { action } from "./_generated/server";
+import { STAFF_ROLE } from "./mind/lifecycle";
 
 const invitationLinkStatusValidator = v.union(
   v.object({
     status: v.literal("pending"),
     email: v.string(),
     hasAccount: v.boolean(),
+    // Invites to SESAM MIND alone, without ENGINE.
+    isMind: v.boolean(),
   }),
-  v.object({ status: v.literal("expired") }),
+  v.object({ status: v.literal("expired"), isMind: v.boolean() }),
   v.object({ status: v.literal("unavailable") }),
 );
 
@@ -43,7 +46,10 @@ export const getLinkStatus = action({
     }
 
     if (Number(invitation.expiresAt) < Date.now()) {
-      return { status: "expired" as const };
+      return {
+        status: "expired" as const,
+        isMind: invitation.role === STAFF_ROLE,
+      };
     }
 
     // The invitation link proves the holder received mail at this address.
@@ -56,6 +62,7 @@ export const getLinkStatus = action({
       status: "pending" as const,
       email: invitation.email,
       hasAccount: user !== null,
+      isMind: invitation.role === STAFF_ROLE,
     };
   },
 });

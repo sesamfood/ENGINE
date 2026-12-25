@@ -14,6 +14,7 @@ import {
   isApiKeyIdentity,
 } from "./lib/auth";
 import { getCountConfiguration } from "./lib/countWindow";
+import { isMindOnly } from "../lib/auth-permissions";
 import { normalizeSidebarOrder } from "../lib/sidebar-navigation";
 import {
   getTestOrganization,
@@ -79,6 +80,7 @@ export const getBootContext = query({
       activeOrganization: v.union(activeOrganizationValidator, v.null()),
       testOrganization: v.union(testOrganizationValidator, v.null()),
       organization: v.union(organizationShellValidator, v.null()),
+      mindOnly: v.boolean(),
     }),
     v.null(),
   ),
@@ -163,11 +165,15 @@ export const getBootContext = query({
       support,
       activeOrganization,
       testOrganization,
+      mindOnly: false,
     };
     if (!activeOrganization) return { ...base, organization: null };
 
     // One shared authorization pass instead of one per shell query.
     const auth = await getSessionOrganization(ctx, identity, found, grant);
+    if (isMindOnly(auth.permissions)) {
+      return { ...base, mindOnly: true, organization: null };
+    }
     const { organizationId } = auth;
     const countDisabled = auth.disabledFeatures.has("count");
     const [

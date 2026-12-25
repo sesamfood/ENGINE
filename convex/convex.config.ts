@@ -15,6 +15,8 @@ const app = defineApp({
     FORECAST_DISPATCH_DISABLED: v.optional(v.string()),
     // Set to "1" on preview deployments to let kiosks simulate closing time.
     KIOSK_DAY_SIMULATION: v.optional(v.string()),
+    // Encrypts staff data in SESAM MIND. Losing or changing it makes stored data unreadable.
+    MIND_DATA_KEY: v.optional(v.string()),
   },
 });
 

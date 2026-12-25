@@ -80,6 +80,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees", permission: "employees.schedule" },
     { href: "/employees/directory", permission: "employees.directory" },
   ],
+  mind: [{ href: "/mind", permission: "mind.use" }],
   organization: administrationPermissions.map((permission) => ({
     href: "/administration",
     permission,
@@ -180,6 +181,7 @@ export function homeDestination(
     "employees",
     "ordering",
     "prepplan",
+    "mind",
     "organization",
   ];
   for (const id of order) {

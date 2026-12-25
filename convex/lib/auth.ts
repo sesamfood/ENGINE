@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { UserIdentity } from "convex/server";
 import {
   hasPermission,
+  isMindOnly,
   isPermissionId,
   permissionsForRole,
   systemRoleKeys,
@@ -138,7 +139,7 @@ async function getOrganizationAccess(
   };
 }
 
-async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
+export async function getOrganizationFromDatabase(ctx: QueryCtx | MutationCtx) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new ConvexError("Du er ikke logget ind");
 
@@ -313,7 +314,10 @@ async function getSupportOrganization(
     organizationId: grant.organizationId,
     role: "support",
     granularity: "detail" as const,
-    permissions: new Set<string>(grant.permissions.filter(isPermissionId)),
+    // Staff data in SESAM MIND stays closed to support.
+    permissions: new Set<string>(
+      grant.permissions.filter((id) => isPermissionId(id) && !id.startsWith("mind.")),
+    ),
     locationScope: { all: true, ids: new Set<Id<"locations">>() },
     disabledFeatures: organizationAccess.disabledFeatures,
     entitlements: organizationAccess.entitlements,
@@ -675,7 +679,10 @@ export async function requireOrganization(
       entitlements: context.entitlements ?? null,
     };
   }
-  return await getOrganizationFromDatabase(ctx);
+  const auth = await getOrganizationFromDatabase(ctx);
+  // SESAM MIND has its own guard in mind/access.ts. Everything else is ENGINE.
+  if (isMindOnly(auth.permissions)) throw new ConvexError("Du har ikke adgang");
+  return auth;
 }
 
 export async function requireKioskDestination(

@@ -1,4 +1,5 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
+import { endEmploymentForUser } from "./mind/lifecycle";
 import {
   assertApiKeyRoleWithinCeiling,
   organizationRoleCatalog,
@@ -491,6 +492,7 @@ export const removeMemberLocationAccess = internalMutation({
   handler: async (ctx, args) => {
     await deleteMemberLocationAccess(ctx, args.organizationId, args.userId);
     await revokeOAuthGrants(ctx, args.userId);
+    await endEmploymentForUser(ctx, args.organizationId, args.userId);
     return null;
   },
 });
@@ -1505,6 +1507,7 @@ export const removeMember = mutation({
       });
       await deleteMemberLocationAccess(ctx, auth.organizationId, member.userId);
       await revokeOAuthGrants(ctx, member.userId);
+      await endEmploymentForUser(ctx, auth.organizationId, member.userId);
     }
     await recordAudit(ctx, auth, {
       action: "members.removed",

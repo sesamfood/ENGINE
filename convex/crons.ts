@@ -53,4 +53,11 @@ crons.cron(
   { cursor: null },
 );
 
+crons.interval(
+  "delete expired staff data",
+  { hours: 24 },
+  internal.mind.lifecycle.applyRetention,
+  { status: "ended", cursor: null },
+);
+
 export default crons;

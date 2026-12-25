@@ -5,7 +5,7 @@ import type { DataModel } from "../_generated/dataModel";
 import { createInvitationEmail } from "./authEmail";
 import { sendResendEmail } from "./resend";
 
-export const ORGANIZATION_MEMBERSHIP_LIMIT = 100;
+export const ORGANIZATION_MEMBERSHIP_LIMIT = 500;
 export const ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 7;
 
 type AdapterLike = {

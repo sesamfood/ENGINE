@@ -46,10 +46,11 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 | Built-in roles          | `Administrator`, `Manager`, `Medlem`              |
 | Restaurant site         | `Lokation`                                        |
 | Personal areas          | `Profil` and `Indstillinger` as separate siblings |
+| Staff platform          | `SESAM MIND`; its onboarding is `Mind Camp`       |
 
 - Treat `Transfer`, `Waste`, `Count`, `Staff food`, and `Food safety` as fixed product terms inside Danish copy. Write `Transferhistorik`, `transferdato`, and `transferlinje`. Use a hyphen after the other product terms, for example `Waste-rapport`, `Count-vindue`, `Staff food-regel`, and `Food safety-indstillinger`. Use `transferen` and `transfers` when Danish grammar requires inflection.
 - Write `produkt` in lowercase mid-sentence. Capitalize it at the start of a sentence and in a label that names a screen, such as `Produkter og områder`.
-- Reserve `Medlem` for the built-in role name. Use `Bruger` for a person who belongs to an organization. `Medarbejder` still means a Workfeed employee.
+- Reserve `Medlem` for the built-in role name. Use `Bruger` for a person who belongs to an organization. `Medarbejder` still means a Workfeed employee, and in SESAM MIND the person whose staff file it is.
 - Use `Lokation` for an app location. `Afdeling` still means a provider department.
 - Describe dashboard selection with the concrete term involved, such as `lokationsvalg`, `marked`, or `operatør`. Do not show the implementation term `scope` to users.
 - Add an acute accent to stressed Danish imperatives, for example `Acceptér`, `Aktivér`, `Annullér`, `Invitér`, `Opdatér`, `Reducér`, and `Redigér`.
@@ -87,6 +88,15 @@ Integrations are built-in modules deployed with the app. Follow [integrations/RE
 - Treat client-side permission checks and hidden UI controls as usability features, not security boundaries.
 - Grant users only the permissions required for their role.
 - Keep permission checks centralized and consistent so the same action is governed by the same rules throughout the system.
+
+# SESAM MIND
+
+SESAM MIND (`/mind`, `components/mind/`, `convex/mind/`) is the staff platform. It shares the login and organization with ENGINE but has its own shell.
+
+- A user whose only permission is `mind.use` sees nothing of ENGINE. Keep every ENGINE query behind an ENGINE permission, and start every MIND function with a helper from `convex/mind/access.ts`, which also keeps out API keys, assistants, kiosks, and support.
+- Staff data is personal data under GDPR. Store payroll, CPR, and contact details encrypted through `convex/mind/crypto.ts`, return them only from `convex/mind/records.ts`, and log each view with the person who saw it.
+- When you add a personal field, also add it to the privacy notice (`lib/mind/privacy.ts`), the data export, and the retention job in `convex/mind/lifecycle.ts`.
+- Keep `/mind` out of analytics (`lib/analytics-privacy.ts`).
 
 # Organization customization
 

@@ -202,3 +202,40 @@ export function createInvitationEmail(
     text: `${description}\n\nInvitationskode: ${invitationId}\n\nAccepter invitation: ${url}\n\n${notice}`,
   };
 }
+
+export function createMindInvitationEmail(
+  args: {
+    name: string;
+    organizationName: string;
+    locationName: string;
+    url: string;
+    // Someone who already has a login only needs the link.
+    existingUser: boolean;
+  },
+  branding?: AuthEmailBranding | null,
+) {
+  const firstName = args.name.split(" ")[0];
+  const description = args.existingUser
+    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM MIND. Log ind med den konto, du allerede har.`
+    : `Vi glæder os til at få dig med på holdet hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM MIND, og udfyld dine oplysninger inden din første vagt. Det tager cirka 10 minutter.`;
+  const notice = args.existingUser
+    ? "Har du ikke ventet denne e-mail, kan du ignorere den."
+    : "Hav dit CPR-nummer og dit kontonummer klar. Linket er personligt og udløber om syv dage. Har du ikke ventet denne e-mail, kan du ignorere den.";
+  const actionLabel = args.existingUser ? "Åbn SESAM MIND" : "Kom i gang";
+
+  return {
+    subject: `Velkommen til ${args.organizationName}`,
+    html: createAuthEmail(
+      {
+        eyebrow: "SESAM MIND",
+        title: `Velkommen, ${firstName}`,
+        description,
+        actionLabel,
+        actionUrl: args.url,
+        notice,
+      },
+      branding,
+    ),
+    text: `Velkommen, ${firstName}\n\n${description}\n\n${actionLabel}: ${args.url}\n\n${notice}`,
+  };
+}

@@ -36,7 +36,10 @@ const viewPermissions: readonly PermissionId[] = [
 
 // Full support can do everything an Administrator can, except manage API keys and roles.
 const fullPermissions = permissionIds.filter(
-  (permission) => permission !== "apiKeys.manage" && permission !== "roles.manage",
+  (permission) =>
+    permission !== "apiKeys.manage" &&
+    permission !== "roles.manage" &&
+    !permission.startsWith("mind."),
 );
 
 const modeLabels = { view: "visning", full: "fuld adgang" } as const;

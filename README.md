@@ -19,7 +19,10 @@ bunx convex env set SITE_URL http://localhost:3000
 bunx convex env set BETTER_AUTH_TRUSTED_ORIGINS "http://localhost:3000,https://admin.example.com"
 bunx convex env set RESEND_API_KEY re_...
 bunx convex env set RESEND_FROM_EMAIL "System <noreply@example.com>"
+bunx convex env set MIND_DATA_KEY "$(openssl rand -base64 48)"
 ```
+
+`MIND_DATA_KEY` encrypts staff data in SESAM MIND. Use a separate key for production and keep a backup of it in a password manager. Changing or losing the key makes stored staff data unreadable.
 
 Set `BETTER_AUTH_TRUSTED_ORIGINS` to a comma-separated list when the app should accept requests from more than one frontend URL. Keep `SITE_URL` set to the canonical URL used in generated links and emails.
 

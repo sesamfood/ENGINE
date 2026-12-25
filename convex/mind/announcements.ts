@@ -1,0 +1,289 @@
+import { ConvexError, v } from "convex/values";
+import type { Doc, Id } from "../_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { requireAllLocationAccess, requireLocationAccess } from "../lib/auth";
+import { requireOrganizationLocation } from "../lib/locations";
+import { listScopedLocationOptions } from "../locations";
+import { getMembers, requireMind, requireText, type MindAuth } from "./access";
+import { syncImages } from "./images";
+import { announcementFields } from "./schema";
+
+type Ctx = QueryCtx | MutationCtx;
+const FEED_SIZE = 12;
+const MAX_SLIDES = 8;
+
+// Location-limited users see what is sent to one of their locations or to everyone.
+function reaches(auth: MindAuth, row: Doc<"mindAnnouncements">) {
+  return (
+    row.locationIds === null ||
+    auth.locationScope.all ||
+    row.locationIds.some((id) => auth.locationScope.ids.has(id))
+  );
+}
+
+function canEdit(auth: MindAuth, row: Doc<"mindAnnouncements">) {
+  return (
+    auth.permissions.has("mind.announce") &&
+    (auth.locationScope.all ||
+      (row.locationIds?.every((id) => auth.locationScope.ids.has(id)) ?? false))
+  );
+}
+
+async function withImages(ctx: Ctx, slides: Doc<"mindAnnouncements">["slides"]) {
+  return await Promise.all(
+    slides.map(async (slide) => ({
+      text: slide.text,
+      alt: slide.alt,
+      imageUrl: slide.storageId ? await ctx.storage.getUrl(slide.storageId) : null,
+    })),
+  );
+}
+
+export async function visibleAnnouncements(ctx: Ctx, auth: MindAuth, now: number) {
+  const rows = await ctx.db
+    .query("mindAnnouncements")
+    .withIndex("by_organizationId_and_publishAt", (q) =>
+      q.eq("organizationId", auth.organizationId).lte("publishAt", now),
+    )
+    .order("desc")
+    .take(200);
+  return await Promise.all(
+    rows
+      .filter((row) => reaches(auth, row))
+      .slice(0, FEED_SIZE)
+      .map(async (row) => {
+        const read = await findRead(ctx, row._id, auth.userId);
+        return {
+          id: row._id,
+          title: row.title,
+          category: row.category,
+          slides: await withImages(ctx, row.slides),
+          requireAck: row.requireAck,
+          publishAt: row.publishAt,
+          authorName: row.createdByName,
+          readAt: read?.at ?? null,
+        };
+      }),
+  );
+}
+
+async function findRead(ctx: Ctx, announcementId: Id<"mindAnnouncements">, userId: string) {
+  return await ctx.db
+    .query("mindAnnouncementReads")
+    .withIndex("by_announcementId_and_userId", (q) =>
+      q.eq("announcementId", announcementId).eq("userId", userId),
+    )
+    .unique();
+}
+
+export const markRead = mutation({
+  args: { announcementId: v.id("mindAnnouncements") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireMind(ctx);
+    const row = await ctx.db.get("mindAnnouncements", args.announcementId);
+    if (
+      !row ||
+      row.organizationId !== auth.organizationId ||
+      row.publishAt > Date.now() ||
+      !reaches(auth, row)
+    ) {
+      throw new ConvexError("Nyheden blev ikke fundet");
+    }
+    if (await findRead(ctx, row._id, auth.userId)) return null;
+    await ctx.db.insert("mindAnnouncementReads", {
+      organizationId: auth.organizationId,
+      announcementId: row._id,
+      userId: auth.userId,
+      at: Date.now(),
+    });
+    return null;
+  },
+});
+
+export const listManaged = query({
+  args: {},
+  returns: v.object({
+    announcements: v.array(
+      v.object({
+        ...announcementFields,
+        id: v.id("mindAnnouncements"),
+        images: v.array(v.union(v.string(), v.null())),
+        createdByName: v.string(),
+        locationNames: v.array(v.string()),
+        canEdit: v.boolean(),
+      }),
+    ),
+    locations: v.array(v.object({ id: v.id("locations"), name: v.string() })),
+    canReachEveryone: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    const auth = await requireMind(ctx, "mind.announce");
+    const [rows, locations] = await Promise.all([
+      ctx.db
+        .query("mindAnnouncements")
+        .withIndex("by_organizationId_and_publishAt", (q) =>
+          q.eq("organizationId", auth.organizationId),
+        )
+        .order("desc")
+        .take(100),
+      listScopedLocationOptions(ctx, auth.organizationId, { all: true, ids: new Set() }),
+    ]);
+    const names = new Map(locations.map(({ id, name }) => [id, name]));
+    return {
+      announcements: await Promise.all(
+        rows
+          .filter((row) => reaches(auth, row))
+          .map(async (row) => ({
+            id: row._id,
+            title: row.title,
+            category: row.category,
+            slides: row.slides,
+            requireAck: row.requireAck,
+            publishAt: row.publishAt,
+            locationIds: row.locationIds,
+            images: (await withImages(ctx, row.slides)).map((slide) => slide.imageUrl),
+            createdByName: row.createdByName,
+            locationNames: (row.locationIds ?? []).flatMap((id) => names.get(id) ?? []),
+            canEdit: canEdit(auth, row),
+          })),
+      ),
+      locations: locations.filter(
+        ({ id }) => auth.locationScope.all || auth.locationScope.ids.has(id),
+      ),
+      canReachEveryone: auth.locationScope.all,
+    };
+  },
+});
+
+async function requireEditable(
+  ctx: Ctx,
+  auth: MindAuth,
+  announcementId: Id<"mindAnnouncements">,
+) {
+  const row = await ctx.db.get("mindAnnouncements", announcementId);
+  if (!row || row.organizationId !== auth.organizationId) {
+    throw new ConvexError("Nyheden blev ikke fundet");
+  }
+  if (!canEdit(auth, row)) throw new ConvexError("Du har ikke adgang til nyheden");
+  return row;
+}
+
+export const save = mutation({
+  args: {
+    announcementId: v.union(v.id("mindAnnouncements"), v.null()),
+    ...announcementFields,
+  },
+  returns: v.id("mindAnnouncements"),
+  handler: async (ctx, { announcementId, ...args }) => {
+    const auth = await requireMind(ctx, "mind.announce");
+    if (args.locationIds === null) requireAllLocationAccess(auth);
+    else {
+      if (!args.locationIds.length || args.locationIds.length > 200) {
+        throw new ConvexError("Vælg mindst én lokation");
+      }
+      for (const locationId of args.locationIds) {
+        requireLocationAccess(auth, locationId);
+        await requireOrganizationLocation(ctx, auth.organizationId, locationId);
+      }
+    }
+    if (!args.slides.length || args.slides.length > MAX_SLIDES) {
+      throw new ConvexError(`En nyhed skal have mellem 1 og ${MAX_SLIDES} sider`);
+    }
+    if (!Number.isFinite(args.publishAt)) throw new ConvexError("Vælg et tidspunkt");
+    const data = {
+      title: requireText(args.title, "Titel", 120),
+      category: args.category,
+      slides: args.slides.map((slide) => ({
+        storageId: slide.storageId,
+        text: requireText(slide.text, "Tekst", 1_500, !slide.storageId),
+        // Screen readers need the text when the image stands alone.
+        alt: requireText(
+          slide.alt,
+          "Billedbeskrivelse",
+          200,
+          Boolean(slide.storageId) && !slide.text.trim(),
+        ),
+      })),
+      requireAck: args.requireAck,
+      publishAt: args.publishAt,
+      locationIds: args.locationIds && [...new Set(args.locationIds)],
+      updatedAt: Date.now(),
+    };
+    let id: Id<"mindAnnouncements">;
+    if (announcementId) {
+      id = (await requireEditable(ctx, auth, announcementId))._id;
+      await ctx.db.patch("mindAnnouncements", id, data);
+    } else {
+      id = await ctx.db.insert("mindAnnouncements", {
+        organizationId: auth.organizationId,
+        ...data,
+        createdByUserId: auth.userId,
+        createdByName: auth.userName,
+      });
+    }
+    await syncImages(
+      ctx,
+      auth.organizationId,
+      id,
+      data.slides.flatMap((slide) => slide.storageId ?? []),
+    );
+    return id;
+  },
+});
+
+export const remove = mutation({
+  args: { announcementId: v.id("mindAnnouncements") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireMind(ctx, "mind.announce");
+    const row = await requireEditable(ctx, auth, args.announcementId);
+    await syncImages(ctx, auth.organizationId, row._id, []);
+    const reads = await ctx.db
+      .query("mindAnnouncementReads")
+      .withIndex("by_announcementId_and_userId", (q) => q.eq("announcementId", row._id))
+      .take(1_000);
+    for (const read of reads) await ctx.db.delete("mindAnnouncementReads", read._id);
+    await ctx.db.delete("mindAnnouncements", row._id);
+    return null;
+  },
+});
+
+/** Who has confirmed that they read it, among the staff it was sent to. */
+export const readStatus = query({
+  args: { announcementId: v.id("mindAnnouncements") },
+  returns: v.array(v.object({ name: v.string(), readAt: v.union(v.number(), v.null()) })),
+  handler: async (ctx, args) => {
+    const auth = await requireMind(ctx, "mind.announce");
+    const row = await requireEditable(ctx, auth, args.announcementId);
+    const [employees, reads, members] = await Promise.all([
+      ctx.db
+        .query("mindEmployees")
+        .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+        .take(1_000),
+      ctx.db
+        .query("mindAnnouncementReads")
+        .withIndex("by_announcementId_and_userId", (q) => q.eq("announcementId", row._id))
+        .take(1_000),
+      getMembers(ctx, auth.organizationId),
+    ]);
+    const readAt = new Map(reads.map((read) => [read.userId, read.at]));
+    const names = new Map(
+      employees.flatMap((employee) =>
+        employee.status === "active" &&
+        employee.userId &&
+        (row.locationIds === null || row.locationIds.includes(employee.locationId))
+          ? [[employee.userId, employee.name] as const]
+          : [],
+      ),
+    );
+    // Managers without an onboarding of their own count once they have confirmed.
+    for (const userId of readAt.keys()) {
+      const name = members.get(userId)?.name;
+      if (name && !names.has(userId)) names.set(userId, name);
+    }
+    return [...names]
+      .map(([userId, name]) => ({ name, readAt: readAt.get(userId) ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name, "da"));
+  },
+});

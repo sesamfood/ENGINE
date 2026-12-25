@@ -5100,4 +5100,21 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     instruction: "Hent lokationer med list_reference_options, kind 'locations'.",
     reason: "Dækkes af list_reference_options.",
   },
+  {
+    ref: "api.mind.people.getDataSettings",
+    category: "out_of_scope",
+    title: "Vis databeskyttelse i SESAM MIND",
+    pagePath: "/mind/settings",
+    instruction: "Åbn Databeskyttelse i SESAM MIND (/mind/settings) i browseren.",
+    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
+  },
+  {
+    ref: "api.mind.people.saveDataSettings",
+    category: "out_of_scope",
+    title: "Ret databeskyttelse i SESAM MIND",
+    pagePath: "/mind/settings",
+    instruction:
+      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM MIND (/mind/settings).",
+    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
+  },
 ];
