@@ -209,25 +209,27 @@ function NoAccess({
   );
 }
 
-/** The media page stands alone, without the onboarding navigation. */
+/** The media page stands alone, in ENGINE's style and without the MIND navigation. */
 function MediaFrame({ children }: { children: ReactNode }) {
   const mind = useMind();
   return (
-    <div className="flex min-h-svh flex-col bg-canvas">
-      <header className="mx-auto flex h-16 w-full max-w-6xl shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
-        <MindLogo />
-        {mind.hasEngine ? (
-          <LinkButton href="/" variant="ghost">
-            <ArrowLeftIcon data-icon="inline-start" />
-            Gå til ENGINE
-          </LinkButton>
-        ) : (
-          <Button type="button" variant="ghost" onClick={mind.signOut}>
-            Log ud
-          </Button>
-        )}
+    <div className="flex min-h-svh flex-col bg-background">
+      <header className="sticky top-0 z-40 border-b bg-background">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center px-4 sm:px-6">
+          {mind.hasEngine ? (
+            <LinkButton href="/" variant="outline" size="lg">
+              <ArrowLeftIcon data-icon="inline-start" />
+              Gå til ENGINE
+            </LinkButton>
+          ) : (
+            <Button type="button" variant="outline" size="lg" onClick={mind.signOut}>
+              <LogOutIcon data-icon="inline-start" />
+              Log ud
+            </Button>
+          )}
+        </div>
       </header>
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 md:pt-2">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
         {children}
       </main>
     </div>

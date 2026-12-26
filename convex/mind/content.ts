@@ -191,7 +191,7 @@ function requireItems<T>(items: T[], label: string) {
 
 const contentValidator = v.object(moduleContentFields);
 
-export function cleanModule(input: Infer<typeof contentValidator>) {
+function cleanModule(input: Infer<typeof contentValidator>) {
   if (!Number.isInteger(input.minutes) || input.minutes < 0 || input.minutes > 480) {
     throw new ConvexError("Varigheden skal være mellem 0 og 480 minutter");
   }

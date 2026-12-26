@@ -18,7 +18,6 @@ export function ImageField({
   label,
   purpose,
   url,
-  clearLabel = "Fjern billede",
   onChange,
   onBusy,
 }: {
@@ -26,7 +25,6 @@ export function ImageField({
   purpose: "module" | "announcement";
   /** The image already saved, if any. */
   url: string | null;
-  clearLabel?: string;
   onChange: (storageId: Id<"_storage"> | null) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -65,7 +63,7 @@ export function ImageField({
         {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
         <img src={url} alt="" className="aspect-video w-full rounded-lg bg-muted object-contain" />
         <Button type="button" variant="outline" onClick={() => onChange(null)}>
-          {clearLabel}
+          Fjern billede
         </Button>
       </div>
     );

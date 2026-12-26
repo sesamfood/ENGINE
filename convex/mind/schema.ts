@@ -169,6 +169,16 @@ export const mindTables = {
     .index("by_organizationId_and_ownerId", ["organizationId", "ownerId"])
     .index("by_storageId", ["storageId"]),
 
+  // The media library. Files stand alone and are not tied to modules or announcements.
+  mindMedia: defineTable({
+    organizationId: v.string(),
+    storageId: v.id("_storage"),
+    kind: v.union(v.literal("image"), v.literal("video")),
+    name: v.string(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_storageId", ["storageId"]),
+
   // Personal data below. Never copied to test organizations.
   mindEmployees: defineTable({
     organizationId: v.string(),
