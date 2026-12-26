@@ -127,6 +127,13 @@ export const recordGroupValidator = v.union(
   v.literal("contact"),
 );
 
+export const mediaKindValidator = v.union(
+  v.literal("image"),
+  v.literal("video"),
+  v.literal("audio"),
+  v.literal("file"),
+);
+
 export const mindTables = {
   mindSettings: defineTable({
     organizationId: v.string(),
@@ -173,8 +180,10 @@ export const mindTables = {
   mindMedia: defineTable({
     organizationId: v.string(),
     storageId: v.id("_storage"),
-    kind: v.union(v.literal("image"), v.literal("video")),
+    kind: mediaKindValidator,
     name: v.string(),
+    // The file extension in capitals, such as PDF. Missing when the file had none.
+    format: v.optional(v.string()),
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_storageId", ["storageId"]),

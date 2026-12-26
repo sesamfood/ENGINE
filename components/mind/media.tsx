@@ -3,11 +3,21 @@
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { FilmIcon, ImageIcon, PlayIcon, SearchIcon, UploadIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import {
+  ExternalLinkIcon,
+  FileIcon,
+  FilmIcon,
+  ImageIcon,
+  MusicIcon,
+  PlayIcon,
+  SearchIcon,
+  UploadIcon,
+} from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageTitle } from "@/components/app-page-header";
 import { ConfirmButton } from "@/components/mind/confirm-button";
+import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner } from "@/components/mind/mind-shell";
 import { OptionSelect } from "@/components/mind/option-select";
 import { useSave } from "@/components/mind/use-save";
@@ -32,12 +42,7 @@ import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import {
-  MAX_MEDIA_NAME_LENGTH,
-  MEDIA_IMAGE_TYPES,
-  MEDIA_VIDEO_TYPES,
-  mediaProblem,
-} from "@/lib/mind/media";
+import { MAX_MEDIA_NAME_LENGTH, mediaProblem } from "@/lib/mind/media";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
@@ -47,11 +52,20 @@ const filters = [
   { value: "all", label: "Alle medier" },
   { value: "image", label: "Billeder" },
   { value: "video", label: "Videoer" },
+  { value: "audio", label: "Lyd" },
+  { value: "file", label: "Andre filer" },
 ];
 const dateFormat = new Intl.DateTimeFormat("da-DK", { dateStyle: "medium" });
 
+const kinds = {
+  image: { label: "Billede", icon: ImageIcon },
+  video: { label: "Video", icon: FilmIcon },
+  audio: { label: "Lyd", icon: MusicIcon },
+  file: { label: "Fil", icon: FileIcon },
+};
+
 function describe(media: Media) {
-  return `${media.kind === "image" ? "Billede" : "Video"} · ${dateFormat.format(media.uploadedAt)}`;
+  return `${media.format ?? kinds[media.kind].label} · ${dateFormat.format(media.uploadedAt)}`;
 }
 
 export function MindMedia() {
@@ -64,17 +78,7 @@ export function MindMedia() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [open, setOpen] = useState<Media>();
-  if (!data) return <PageSpinner />;
-
-  const { items, canEdit } = data;
-  // Drag events in the dialog bubble here through its React portal.
-  const canDrop = canEdit && !uploading && !open;
-  const term = search.trim().toLocaleLowerCase("da");
-  const shown = items.filter(
-    (item) =>
-      (filter === "all" || item.kind === filter) &&
-      item.name.toLocaleLowerCase("da").includes(term),
-  );
+  const canDrop = Boolean(data?.canEdit) && !uploading && !open;
 
   async function upload(files: File[]) {
     setUploading(files.length);
@@ -86,13 +90,7 @@ export function MindMedia() {
       } else {
         try {
           const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file });
-          await add({
-            storageId,
-            name: (file.name.replace(/\.[^.]+$/, "").trim() || file.name).slice(
-              0,
-              MAX_MEDIA_NAME_LENGTH,
-            ),
-          });
+          await add({ storageId, fileName: file.name });
           added += 1;
         } catch (error) {
           toast.error(
@@ -105,26 +103,47 @@ export function MindMedia() {
     if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
   }
 
+  const onDragOver = useEffectEvent((event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+    setDragging(canDrop);
+  });
+  const onDrop = useEffectEvent((event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    setDragging(false);
+    const files = [...event.dataTransfer.files];
+    if (canDrop && files.length) void upload(files);
+  });
+  // The whole window takes files. Otherwise the browser opens one dropped beside the content.
+  useEffect(() => {
+    const over = (event: DragEvent) => onDragOver(event);
+    const drop = (event: DragEvent) => onDrop(event);
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    window.addEventListener("dragleave", leave);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("dragleave", leave);
+    };
+  }, []);
+  if (!data) return <PageSpinner />;
+
+  const { items, canEdit } = data;
+  const term = search.trim().toLocaleLowerCase("da");
+  const shown = items.filter(
+    (item) =>
+      (filter === "all" || item.kind === filter) &&
+      item.name.toLocaleLowerCase("da").includes(term),
+  );
+
   return (
-    <div
-      className="relative flex flex-1 flex-col gap-6"
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes("Files")) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
-        setDragging(canDrop);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-      }}
-      onDrop={(event) => {
-        if (!event.dataTransfer.types.includes("Files")) return;
-        event.preventDefault();
-        setDragging(false);
-        const files = [...event.dataTransfer.files];
-        if (canDrop && files.length) void upload(files);
-      }}
-    >
+    <div className="flex flex-1 flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1">
           <PageTitle>Medier</PageTitle>
@@ -133,8 +152,8 @@ export function MindMedia() {
               label="medier"
               content={
                 <>
-                  Upload billeder i JPEG, PNG, WebP eller AVIF på højst 20 MB og videoer i MP4, MOV
-                  eller WebM på højst 200 MB.
+                  Upload billeder, videoer, lyd, PDF og andre filer. Billeder må højst fylde 20 MB
+                  og andre filer 200 MB.
                   <span className="pointer-coarse:hidden"> Du kan også trække filer ind på siden.</span>
                 </>
               }
@@ -150,7 +169,6 @@ export function MindMedia() {
               tabIndex={-1}
               aria-hidden="true"
               multiple
-              accept={[...MEDIA_IMAGE_TYPES, ...MEDIA_VIDEO_TYPES].join(",")}
               onChange={(event) => {
                 const files = [...(event.target.files ?? [])];
                 event.target.value = "";
@@ -233,15 +251,15 @@ export function MindMedia() {
               {items.length
                 ? "Ingen medier passer til søgningen eller filteret."
                 : canEdit
-                  ? "Upload billeder og videoer."
-                  : "Der er ikke uploadet billeder eller videoer endnu."}
+                  ? "Upload billeder, videoer og andre filer."
+                  : "Der er ikke uploadet filer endnu."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
 
       {dragging ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/90 font-medium">
+        <div className="pointer-events-none fixed inset-2 z-50 flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/90 font-medium">
           <UploadIcon aria-hidden="true" />
           Slip for at uploade
         </div>
@@ -254,30 +272,83 @@ export function MindMedia() {
 }
 
 function Thumbnail({ media }: { media: Media }) {
+  // Browsers cannot show every format, such as HEIC and AVI.
+  const [failed, setFailed] = useState(false);
+  const Icon = kinds[media.kind].icon;
+  const shown = media.url && !failed;
   return (
     <span className="relative grid aspect-square w-full place-items-center overflow-hidden bg-muted text-muted-foreground">
-      {media.url && media.kind === "image" ? (
+      {shown && media.kind === "image" ? (
         // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
-        <img src={media.url} alt="" loading="lazy" className="absolute size-full object-cover" />
-      ) : media.url ? (
+        <img
+          src={media.url ?? undefined}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute size-full object-cover"
+        />
+      ) : shown && media.kind === "video" ? (
         <>
           <video
             src={`${media.url}#t=0.1`}
             muted
             playsInline
             preload="metadata"
+            onError={() => setFailed(true)}
             className="absolute size-full object-cover"
           />
           <span className="relative rounded-full bg-card p-3 text-foreground">
             <PlayIcon className="size-5" aria-hidden="true" />
           </span>
         </>
-      ) : media.kind === "image" ? (
-        <ImageIcon className="size-8" aria-hidden="true" />
       ) : (
-        <FilmIcon className="size-8" aria-hidden="true" />
+        <Icon className="size-10" aria-hidden="true" />
       )}
     </span>
+  );
+}
+
+function Preview({ media }: { media: Media }) {
+  const [failed, setFailed] = useState(false);
+  if (!media.url) return <p>Filen kunne ikke hentes.</p>;
+  // Phones without a built-in PDF viewer get the button below instead of an empty frame.
+  if (media.format === "PDF" && navigator.pdfViewerEnabled) {
+    return (
+      <iframe
+        src={`${media.url}#navpanes=0`}
+        title={media.name}
+        className="h-128 w-full rounded-lg border bg-muted"
+      />
+    );
+  }
+  if (failed || media.kind === "file") {
+    return <p className="text-muted-foreground">Filen kan ikke vises her. Åbn den i stedet.</p>;
+  }
+  if (media.kind === "image") {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+      <img
+        src={media.url}
+        alt={media.name}
+        onError={() => setFailed(true)}
+        className="max-h-96 w-full rounded-lg bg-muted object-contain"
+      />
+    );
+  }
+  if (media.kind === "audio") {
+    return (
+      <audio src={media.url} controls onError={() => setFailed(true)} className="w-full" />
+    );
+  }
+  return (
+    <video
+      src={media.url}
+      controls
+      playsInline
+      preload="metadata"
+      onError={() => setFailed(true)}
+      className="max-h-96 w-full rounded-lg bg-muted"
+    />
   );
 }
 
@@ -298,29 +369,24 @@ function MediaDialog({
 
   return (
     <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
-      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto">
+      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="mr-8 wrap-break-word">{media.name}</DialogTitle>
           <DialogDescription>{describe(media)}</DialogDescription>
         </DialogHeader>
-        {media.url && media.kind === "image" ? (
-          // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
-          <img
-            src={media.url}
-            alt={media.name}
-            className="max-h-96 w-full rounded-lg bg-muted object-contain"
-          />
-        ) : media.url ? (
-          <video
-            src={media.url}
-            controls
-            playsInline
-            preload="metadata"
-            className="max-h-96 w-full rounded-lg bg-muted"
-          />
-        ) : (
-          <p>Filen kunne ikke hentes.</p>
-        )}
+        <Preview media={media} />
+        {media.url ? (
+          <LinkButton
+            href={media.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="outline"
+            size="lg"
+          >
+            <ExternalLinkIcon data-icon="inline-start" />
+            Åbn fil
+          </LinkButton>
+        ) : null}
         {canEdit ? (
           <form
             className="flex flex-col gap-5"

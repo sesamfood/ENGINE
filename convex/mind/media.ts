@@ -5,9 +5,15 @@ import {
   claimStorageForOrganization,
   preserveStorageOwnership,
 } from "../lib/storageOwnership";
-import { MAX_MEDIA_NAME_LENGTH, mediaKind, mediaProblem } from "../../lib/mind/media";
+import {
+  MAX_MEDIA_NAME_LENGTH,
+  mediaKind,
+  mediaProblem,
+  splitFileName,
+} from "../../lib/mind/media";
 import { requireMind, requireText, type MindAuth } from "./access";
 import { requireEditor } from "./content";
+import { mediaKindValidator } from "./schema";
 
 const MAX_MEDIA = 500;
 
@@ -17,8 +23,9 @@ export const list = query({
     items: v.array(
       v.object({
         id: v.id("mindMedia"),
-        kind: v.union(v.literal("image"), v.literal("video")),
+        kind: mediaKindValidator,
         name: v.string(),
+        format: v.optional(v.string()),
         url: v.union(v.string(), v.null()),
         uploadedAt: v.number(),
       }),
@@ -38,6 +45,7 @@ export const list = query({
           id: row._id,
           kind: row.kind,
           name: row.name,
+          format: row.format,
           url: await ctx.storage.getUrl(row.storageId),
           uploadedAt: row._creationTime,
         })),
@@ -57,7 +65,7 @@ export const generateUploadUrl = mutation({
 });
 
 export const add = mutation({
-  args: { storageId: v.id("_storage"), name: v.string() },
+  args: { storageId: v.id("_storage"), fileName: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
@@ -66,9 +74,8 @@ export const add = mutation({
     const file = await ctx.db.system.get("_storage", args.storageId);
     if (!file) throw new ConvexError("Uploaden blev ikke fundet");
     const type = file.contentType ?? "";
-    const kind = mediaKind(type);
     const problem = mediaProblem({ type, size: file.size });
-    if (!kind || problem) throw new ConvexError(problem ?? "Filen kan ikke bruges");
+    if (problem) throw new ConvexError(problem);
     const existing = await ctx.db
       .query("mindMedia")
       .withIndex("by_storageId", (q) => q.eq("storageId", args.storageId))
@@ -81,11 +88,13 @@ export const add = mutation({
     if (rows.length >= MAX_MEDIA) {
       throw new ConvexError(`Der kan højst være ${MAX_MEDIA} medier`);
     }
+    const { name, format } = splitFileName(args.fileName);
     await ctx.db.insert("mindMedia", {
       organizationId: auth.organizationId,
       storageId: args.storageId,
-      kind,
-      name: requireText(args.name, "Navn", MAX_MEDIA_NAME_LENGTH),
+      kind: mediaKind(type),
+      name: requireText(name, "Navn", MAX_MEDIA_NAME_LENGTH),
+      format,
     });
     return null;
   },
