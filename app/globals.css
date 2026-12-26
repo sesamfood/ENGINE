@@ -142,6 +142,10 @@
   rotate: -90deg;
 }
 
+@utility pixelated {
+  image-rendering: pixelated;
+}
+
 @utility scroll-fade-x {
   &[data-scroll-right="true"] {
     mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);

@@ -1,32 +1,63 @@
-import { avatarPixels, defaultAvatar, type AvatarConfig } from "@/lib/mind/avatar";
+"use client";
+
+import { useLayoutEffect, useRef } from "react";
+import { avatarFrom, avatarOptions, type StoredAvatar } from "@/lib/mind/avatar";
+import { avatarViews, drawAvatar, hexToRgb, type AvatarView } from "@/lib/mind/avatar-art";
 import { cn } from "@/lib/utils";
+
+const parsedColors = new Map<string, [number, number, number]>();
+
+/** The theme color can be in any CSS color space, so let the browser convert it. */
+function parseColor(css: string) {
+  const known = parsedColors.get(css);
+  if (known) return known;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true })!;
+  context.fillStyle = css;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+  parsedColors.set(css, [r, g, b]);
+  return [r, g, b] as [number, number, number];
+}
 
 /** Decorative: always place it next to the person's name. */
 export function PixelAvatar({
   config,
+  view = "bust",
   className,
 }: {
-  config: AvatarConfig | null;
+  config: StoredAvatar | null;
+  view?: AvatarView;
   className?: string;
 }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const area = avatarViews[view];
+  const key = JSON.stringify(config);
+
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    const { x, y, width, height } = avatarViews[view];
+    const avatar = avatarFrom(JSON.parse(key) as StoredAvatar | null);
+    const brand = parseColor(getComputedStyle(canvas).color);
+    const backdrop = avatarOptions.background.find(({ id }) => id === avatar.background)!.color;
+    const pixels = drawAvatar(avatar, view, brand);
+    context.globalCompositeOperation = "source-over";
+    context.putImageData(new ImageData(pixels, avatarViews.full.width), -x, -y);
+    context.globalCompositeOperation = "destination-over";
+    context.fillStyle = `rgb(${(backdrop === "brand" ? brand : hexToRgb(backdrop)).join(" ")})`;
+    context.fillRect(0, 0, width, height);
+  }, [key, view]);
+
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-end overflow-hidden rounded-xl bg-muted text-primary",
-        className,
-      )}
+    <canvas
+      ref={ref}
+      width={area.width}
+      height={area.height}
+      className={cn("pixelated shrink-0 rounded-xl text-primary", className)}
       aria-hidden="true"
-    >
-      <svg viewBox="0 0 16 16" shapeRendering="crispEdges" className="size-full">
-        {avatarPixels(config ?? defaultAvatar).map(({ x, y, color, shaded }) => (
-          <g key={`${x},${y}`}>
-            <rect x={x} y={y} width={1} height={1} fill={color} />
-            {shaded ? (
-              <rect x={x} y={y} width={1} height={1} className="fill-foreground/25" />
-            ) : null}
-          </g>
-        ))}
-      </svg>
-    </span>
+    />
   );
 }

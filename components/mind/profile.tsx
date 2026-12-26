@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { defaultAvatar, type AvatarConfig } from "@/lib/mind/avatar";
+import { avatarFrom, type AvatarConfig, type StoredAvatar } from "@/lib/mind/avatar";
 import { timestampText } from "@/lib/mind/format";
 
 type View = FunctionReturnType<typeof api.mind.records.view>;
@@ -49,7 +49,7 @@ export function MindProfile() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <PixelAvatar config={employee?.avatar ?? null} className="size-20 bg-card sm:size-28" />
+        <PixelAvatar config={employee?.avatar ?? null} className="size-24 sm:size-36" />
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
       {employee ? (
@@ -176,13 +176,12 @@ function OwnInfo({
   );
 }
 
-function AvatarPanel({ avatar }: { avatar: AvatarConfig | null }) {
+function AvatarPanel({ avatar }: { avatar: StoredAvatar | null }) {
   const save = useMutation(api.mind.journey.saveAvatar);
   const { pending, run } = useSave();
   const [draft, setDraft] = useState<AvatarConfig>();
-  const saved = avatar ?? defaultAvatar;
   return (
-    <MindPanel title="Avatar">
+    <MindPanel title="Avatar" className="overflow-clip">
       {draft ? (
         <>
           <AvatarBuilder value={draft} onChange={setDraft} />
@@ -214,16 +213,18 @@ function AvatarPanel({ avatar }: { avatar: AvatarConfig | null }) {
           </div>
         </>
       ) : (
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          className="self-start"
-          onClick={() => setDraft(saved)}
-        >
-          <PencilIcon data-icon="inline-start" />
-          Redigér avatar
-        </Button>
+        <div className="flex flex-wrap items-end gap-4">
+          <PixelAvatar config={avatar} view="full" className="h-90 w-36" />
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            onClick={() => setDraft(avatarFrom(avatar))}
+          >
+            <PencilIcon data-icon="inline-start" />
+            Redigér avatar
+          </Button>
+        </div>
       )}
     </MindPanel>
   );

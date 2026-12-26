@@ -111,7 +111,7 @@ export function MindTeam() {
                 href={`/mind/team/${employee.id}`}
                 className="flex h-full items-center gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring"
               >
-                <PixelAvatar config={employee.avatar} className="size-16" />
+                <PixelAvatar config={employee.avatar} className="size-16 sm:size-24" />
                 <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-lg leading-tight font-semibold wrap-break-word">

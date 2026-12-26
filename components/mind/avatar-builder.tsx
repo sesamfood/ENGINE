@@ -1,17 +1,98 @@
 "use client";
 
+import { DicesIcon, RotateCcwIcon } from "lucide-react";
+import { useDeferredValue, useState } from "react";
 import { PixelAvatar } from "@/components/mind/avatar";
-import { FieldLegend, FieldSet } from "@/components/ui/field";
-import { avatarOptions, type AvatarConfig } from "@/lib/mind/avatar";
+import { Button } from "@/components/ui/button";
+import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  avatarOptions,
+  longSleevedTops,
+  printableTops,
+  randomAvatar,
+  type AvatarConfig,
+  type AvatarPart,
+} from "@/lib/mind/avatar";
+import type { AvatarView } from "@/lib/mind/avatar-art";
 import { cn } from "@/lib/utils";
 
-const parts: { key: keyof AvatarConfig; label: string }[] = [
-  { key: "skin", label: "Hud" },
-  { key: "hair", label: "Hår" },
-  { key: "hairColor", label: "Hårfarve" },
-  { key: "face", label: "Ansigt" },
-  { key: "outfit", label: "Tøj" },
-  { key: "accessory", label: "Tilbehør" },
+type Part = {
+  key: AvatarPart;
+  label: string;
+  /** What the option pictures show. Parts without it are color swatches. */
+  view?: AvatarView;
+  /** Hides choices that would change nothing on the avatar. */
+  shown?: (avatar: AvatarConfig) => boolean;
+};
+
+const groups: { id: string; label: string; parts: Part[] }[] = [
+  {
+    id: "body",
+    label: "Krop",
+    parts: [
+      { key: "skin", label: "Hudfarve" },
+      { key: "build", label: "Kropsbygning", view: "full" },
+      { key: "face", label: "Ansigtsform", view: "bust" },
+      { key: "tattoo", label: "Tatoveringer", view: "arms" },
+    ],
+  },
+  {
+    id: "face",
+    label: "Ansigt",
+    parts: [
+      { key: "eyes", label: "Øjne", view: "face" },
+      { key: "eyeColor", label: "Øjenfarve" },
+      { key: "brows", label: "Øjenbryn", view: "face" },
+      { key: "nose", label: "Næse", view: "face" },
+      { key: "mouth", label: "Mund", view: "face" },
+      { key: "makeup", label: "Makeup", view: "face" },
+      { key: "detail", label: "Kendetegn", view: "face" },
+    ],
+  },
+  {
+    id: "hair",
+    label: "Hår",
+    parts: [
+      { key: "hair", label: "Frisure", view: "head" },
+      { key: "hairColor", label: "Hårfarve" },
+      { key: "beard", label: "Skæg", view: "ears" },
+    ],
+  },
+  {
+    id: "clothes",
+    label: "Tøj",
+    parts: [
+      { key: "top", label: "Overdel", view: "top" },
+      { key: "topColor", label: "Farve på overdel", shown: ({ top }) => top !== "woodbird" },
+      { key: "woodbirdColor", label: "Farve på overdel", shown: ({ top }) => top === "woodbird" },
+      { key: "print", label: "Logo", view: "top", shown: ({ top }) => printableTops.includes(top) },
+      { key: "bottom", label: "Underdel", view: "bottom" },
+      { key: "bottomColor", label: "Farve på underdel" },
+      { key: "shoes", label: "Sko", view: "shoes" },
+      { key: "shoeColor", label: "Farve på sko" },
+      { key: "apron", label: "Forklæde", view: "full" },
+      { key: "apronColor", label: "Farve på forklæde", shown: ({ apron }) => apron !== "none" },
+    ],
+  },
+  {
+    id: "extras",
+    label: "Tilbehør",
+    parts: [
+      { key: "headwear", label: "Hovedbeklædning", view: "head" },
+      {
+        key: "headwearColor",
+        label: "Farve på hovedbeklædning",
+        shown: ({ headwear }) => headwear !== "none",
+      },
+      { key: "glasses", label: "Briller", view: "face" },
+      { key: "ears", label: "Ører", view: "ears" },
+      { key: "neck", label: "Hals", view: "top" },
+      { key: "wrist", label: "Håndled", view: "arms" },
+      { key: "hand", label: "I hånden", view: "hand" },
+      { key: "background", label: "Baggrund" },
+    ],
+  },
 ];
 
 export function AvatarBuilder({
@@ -21,39 +102,124 @@ export function AvatarBuilder({
   value: AvatarConfig;
   onChange: (value: AvatarConfig) => void;
 }) {
+  const [initial] = useState(value);
+  // Redrawing every option picture is slow, so let the big avatar update first.
+  const pictured = useDeferredValue(value);
   return (
-    <div className="grid items-start gap-6 md:grid-cols-(--grid-cols-avatar-builder)">
-      <PixelAvatar
-        config={value}
-        className="mx-auto size-40 rounded-4xl md:sticky md:top-4 md:size-64"
-      />
-      <div className="flex min-w-0 flex-col gap-5">
-        {parts.map(({ key, label }) => (
-          <FieldSet key={key}>
-            <FieldLegend variant="label">{label}</FieldLegend>
-            <div className="flex flex-wrap gap-2">
-              {avatarOptions[key].map((option) => {
-                const selected = value[key] === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => onChange({ ...value, [key]: option.id })}
-                    className={cn(
-                      "flex w-24 flex-col items-center gap-1 rounded-xl border-2 px-0.5 py-1.5 text-xs font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring",
-                      selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted",
-                    )}
-                  >
-                    <PixelAvatar config={{ ...value, [key]: option.id }} className="size-14" />
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </FieldSet>
-        ))}
+    <div className="grid items-start gap-4 md:grid-cols-(--grid-cols-avatar-builder) md:gap-6">
+      <div className="sticky top-16 z-10 flex items-center gap-4 bg-card py-2 md:top-22 md:flex-col md:py-0">
+        <PixelAvatar config={value} view="full" className="h-45 w-18 md:h-135 md:w-54" />
+        <div className="flex flex-col gap-2 md:w-54">
+          <Button type="button" size="lg" variant="outline" onClick={() => onChange(randomAvatar())}>
+            <DicesIcon data-icon="inline-start" />
+            Overrask mig
+          </Button>
+          <Button type="button" size="lg" variant="ghost" onClick={() => onChange(initial)}>
+            <RotateCcwIcon data-icon="inline-start" />
+            Nulstil
+          </Button>
+        </div>
       </div>
+      <Tabs defaultValue={groups[0].id} className="min-w-0">
+        <TabsList className="w-full" appearance="scrollFade">
+          {groups.map(({ id, label }) => (
+            <TabsTrigger key={id} value={id}>
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {groups.map(({ id, parts }) => (
+          <TabsContent key={id} value={id} appearance="standard">
+            <div className="flex flex-col gap-6">
+              {parts
+                .filter(({ shown }) => !shown || shown(value))
+                .map((part) => (
+                  <PartField
+                    key={part.key}
+                    part={part}
+                    value={value}
+                    pictured={pictured}
+                    onChange={onChange}
+                  />
+                ))}
+            </div>
+          </TabsContent>
+        ))}
+      </Tabs>
     </div>
+  );
+}
+
+function PartField({
+  part: { key, label, view },
+  value,
+  pictured,
+  onChange,
+}: {
+  part: Part;
+  value: AvatarConfig;
+  pictured: AvatarConfig;
+  onChange: (value: AvatarConfig) => void;
+}) {
+  const options: { id: string; label: string; color?: string }[] = avatarOptions[key];
+  // Take off what would cover the choice in the pictures.
+  const model = { ...pictured };
+  if (key === "hair" || view === "face") model.headwear = "none";
+  if (key === "tattoo") model.top = "tank";
+  return (
+    <FieldSet>
+      <FieldLegend variant="label">{label}</FieldLegend>
+      {key === "hair" && value.headwear === "hijab" ? (
+        <FieldDescription>Tørklædet dækker dit hår.</FieldDescription>
+      ) : null}
+      {key === "tattoo" && longSleevedTops.includes(value.top) && !["none", "neck"].includes(value.tattoo) ? (
+        <FieldDescription>De lange ærmer dækker dine tatoveringer.</FieldDescription>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const selected = value[key] === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={selected}
+              aria-label={option.label}
+              title={view ? undefined : option.label}
+              onClick={() => onChange({ ...value, [key]: option.id })}
+              className={cn(
+                "border-2 outline-none focus-visible:ring-3 focus-visible:ring-ring",
+                view
+                  ? "flex w-24 flex-col items-center gap-1 rounded-xl px-0.5 py-1.5 text-xs font-medium"
+                  : "size-11 rounded-full p-1",
+                selected ? "border-primary" : "border-border hover:bg-muted",
+                selected && view ? "bg-primary/5" : null,
+              )}
+            >
+              {view ? (
+                <>
+                  <PixelAvatar
+                    config={{ ...model, [key]: option.id }}
+                    view={view}
+                    className={view === "full" ? "h-35 w-14" : "size-21"}
+                  />
+                  {option.label}
+                </>
+              ) : (
+                <svg viewBox="0 0 10 10" className="size-full text-primary" aria-hidden="true">
+                  <circle
+                    cx={5}
+                    cy={5}
+                    r={4.8}
+                    fill={option.color === "brand" ? "currentColor" : option.color}
+                    strokeWidth={0.3}
+                    className="stroke-foreground/25"
+                  />
+                </svg>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </FieldSet>
   );
 }
