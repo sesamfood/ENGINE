@@ -38,6 +38,7 @@ import {
 import { resolveTimeZone } from "../../lib/timeZone";
 import { queueStockSync } from "./stock";
 import { recordSoldProducts } from "./salesAlerts";
+import { syncOnlinePosDashboardHealth } from "./lib/dashboardHealth";
 
 const SOURCE = "onlinePos";
 const STUCK_MS = 30 * 60 * 1_000;
@@ -433,6 +434,13 @@ async function startSync(
         lastError: undefined,
         updatedAt: now,
       });
+      if (status.state === "error" || Boolean(status.lastError)) {
+        await syncOnlinePosDashboardHealth(ctx, {
+          ...status,
+          state: "queued",
+          lastError: undefined,
+        });
+      }
     } else {
       await ctx.db.insert("onlinePosSyncStatus", {
         organizationId,
@@ -441,6 +449,11 @@ async function startSync(
         runToken: token,
         lastAttemptAt: now,
         updatedAt: now,
+      });
+      await syncOnlinePosDashboardHealth(ctx, {
+        organizationId,
+        locationId,
+        state: "queued",
       });
     }
   }
@@ -628,6 +641,13 @@ export const rerollLocationDayStarts = internalMutation({
         dayStartRerollError: message,
         updatedAt: Date.now(),
       });
+      if (retryCount > RECONCILE_MAX_FAIL_RETRIES) {
+        await syncOnlinePosDashboardHealth(ctx, {
+          ...status,
+          state: "error",
+          lastError: message,
+        });
+      }
       if (retryCount <= RECONCILE_MAX_FAIL_RETRIES) {
         await ctx.scheduler.runAfter(
           Math.min(
@@ -669,11 +689,16 @@ export const rerollLocationDayStartsPage = internalMutation({
     }
 
     if (status.dailyHistoryFrom === undefined) {
+      const dailyHistoryFrom = Math.max(
+        status.backfillThroughAt ?? 0,
+        Date.now() - RETENTION_MS + 2 * 86_400_000,
+      );
       await ctx.db.patch(status._id, {
-        dailyHistoryFrom: Math.max(
-          status.backfillThroughAt ?? 0,
-          Date.now() - RETENTION_MS + 2 * 86_400_000,
-        ),
+        dailyHistoryFrom,
+      });
+      await syncOnlinePosDashboardHealth(ctx, {
+        ...status,
+        dailyHistoryFrom,
       });
     }
 
@@ -817,6 +842,12 @@ export const rerollLocationDayStartsPage = internalMutation({
       productDailyGeneration: (status.productDailyGeneration ?? 0) + 1,
       updatedAt: Date.now(),
     });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...status,
+      ...(rerollFailed ? { state: "idle" as const, lastError: undefined } : {}),
+      dayStartRerollToken: undefined,
+      productDailyFrom: undefined,
+    });
     await ctx.scheduler.runAfter(
       0,
       internal.onlinePosSync.clearProductDaily,
@@ -945,6 +976,10 @@ export const resetLocationSales = internalMutation({
         productDailyFrom: undefined,
         productDailyGeneration:
           (resetStatus.productDailyGeneration ?? 0) + 1,
+      });
+      await syncOnlinePosDashboardHealth(ctx, {
+        ...resetStatus,
+        productDailyFrom: undefined,
       });
     }
     const productDaily = await ctx.db
@@ -1146,6 +1181,12 @@ async function completeWindow(
       runToken: token,
       lineIdsScoped: scopedLineIdsReady(updatedStatus),
     });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...updatedStatus,
+      state: "queued",
+      lastSuccessAt: now,
+      lastError: undefined,
+    });
     const timeZone = await organizationTimeZone(
       ctx,
       args.organizationId,
@@ -1175,6 +1216,12 @@ async function completeWindow(
       runToken: nextRunToken,
       lineIdsScoped: scopedLineIdsReady(updatedStatus),
     });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...updatedStatus,
+      state: "idle",
+      lastSuccessAt: now,
+      lastError: undefined,
+    });
     await queueStockSync(ctx, status.organizationId, status.locationId);
     return;
   }
@@ -1187,6 +1234,12 @@ async function completeWindow(
     state: "running",
     runToken: nextRunToken,
     lineIdsScoped: scopedLineIdsReady(updatedStatus),
+  });
+  await syncOnlinePosDashboardHealth(ctx, {
+    ...updatedStatus,
+    state: "running",
+    lastSuccessAt: now,
+    lastError: undefined,
   });
   await ctx.scheduler.runAfter(0, internal.onlinePosSync.backfillLocation, {
     organizationId: status.organizationId,
@@ -1251,6 +1304,11 @@ export const completeBackfillChunk = internalMutation({
       lastSuccessAt: now,
       lastError: undefined,
       updatedAt: now,
+    });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...updatedStatus,
+      lastSuccessAt: now,
+      lastError: undefined,
     });
     await scheduleBackfillIfNeeded(
       ctx,
@@ -2290,6 +2348,13 @@ export const importSalesHistory = mutation({
         lastError: undefined,
         updatedAt: now,
       });
+      if (status.state === "error" || Boolean(status.lastError)) {
+        await syncOnlinePosDashboardHealth(ctx, {
+          ...status,
+          state: "running",
+          lastError: undefined,
+        });
+      }
       await ctx.scheduler.runAfter(0, internal.onlinePosSync.backfillLocation, {
         organizationId,
         locationId,
@@ -2681,6 +2746,12 @@ export const completeReconcileDay = internalMutation({
         ...(reconcileHashes !== undefined ? { reconcileHashes } : {}),
         updatedAt: now,
       });
+      await syncOnlinePosDashboardHealth(ctx, {
+        ...status,
+        state: "queued",
+        lastSuccessAt: now,
+        lastError: undefined,
+      });
       const nextDate = dateKey(nextDayStart, timeZone);
       await ctx.scheduler.runAfter(
         0,
@@ -2712,6 +2783,12 @@ export const completeReconcileDay = internalMutation({
       ...(reconcileHashes !== undefined ? { reconcileHashes } : {}),
       syncedThroughAt,
       updatedAt: now,
+    });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...updatedStatus,
+      state: "idle",
+      lastSuccessAt: now,
+      lastError: undefined,
     });
     await queueStockSync(
       ctx,
@@ -2928,11 +3005,17 @@ export const failSync = internalMutation({
       const reconcileFailCount = midReconcile
         ? (status.reconcileFailCount ?? 0) + 1
         : status.reconcileFailCount;
+      const lastError = args.message.slice(0, 300);
       await ctx.db.patch("onlinePosSyncStatus", status._id, {
         state: "error",
-        lastError: args.message.slice(0, 300),
+        lastError,
         updatedAt: now,
         ...(midReconcile ? { reconcileFailCount } : {}),
+      });
+      await syncOnlinePosDashboardHealth(ctx, {
+        ...status,
+        state: "error",
+        lastError,
       });
       // Mid-reconcile holes must not wait for the next cron — retry with backoff.
       if (
@@ -3078,5 +3161,37 @@ export const pruneOrphanSalesLines = internalMutation({
       );
     }
     return null;
+  },
+});
+
+export const backfillOnlinePosDashboardHealth = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({
+    processed: v.number(),
+    written: v.number(),
+    isDone: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const result = await ctx.db
+      .query("onlinePosSyncStatus")
+      .paginate({ numItems: 100, cursor: args.cursor ?? null });
+    let written = 0;
+    for (const status of result.page) {
+      if (await syncOnlinePosDashboardHealth(ctx, status)) {
+        written += 1;
+      }
+    }
+    if (!result.isDone) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.onlinePosSync.backfillOnlinePosDashboardHealth,
+        { cursor: result.continueCursor },
+      );
+    }
+    return {
+      processed: result.page.length,
+      written,
+      isDone: result.isDone,
+    };
   },
 });

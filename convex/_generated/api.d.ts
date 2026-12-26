@@ -65,6 +65,7 @@ import type * as integrations_onlinepos_crons from "../integrations/onlinepos/cr
 import type * as integrations_onlinepos_financial from "../integrations/onlinepos/financial.js";
 import type * as integrations_onlinepos_lib_api from "../integrations/onlinepos/lib/api.js";
 import type * as integrations_onlinepos_lib_connections from "../integrations/onlinepos/lib/connections.js";
+import type * as integrations_onlinepos_lib_dashboardHealth from "../integrations/onlinepos/lib/dashboardHealth.js";
 import type * as integrations_onlinepos_lib_financialApi from "../integrations/onlinepos/lib/financialApi.js";
 import type * as integrations_onlinepos_lifecycle from "../integrations/onlinepos/lifecycle.js";
 import type * as integrations_onlinepos_menus from "../integrations/onlinepos/menus.js";
@@ -104,6 +105,7 @@ import type * as lib_auth from "../lib/auth.js";
 import type * as lib_authEmail from "../lib/authEmail.js";
 import type * as lib_badDeliverySettings from "../lib/badDeliverySettings.js";
 import type * as lib_cashReports from "../lib/cashReports.js";
+import type * as lib_catalogRevision from "../lib/catalogRevision.js";
 import type * as lib_categoryHierarchy from "../lib/categoryHierarchy.js";
 import type * as lib_countAreas from "../lib/countAreas.js";
 import type * as lib_countExclusions from "../lib/countExclusions.js";
@@ -296,6 +298,7 @@ declare const fullApi: ApiFromModules<{
   "integrations/onlinepos/financial": typeof integrations_onlinepos_financial;
   "integrations/onlinepos/lib/api": typeof integrations_onlinepos_lib_api;
   "integrations/onlinepos/lib/connections": typeof integrations_onlinepos_lib_connections;
+  "integrations/onlinepos/lib/dashboardHealth": typeof integrations_onlinepos_lib_dashboardHealth;
   "integrations/onlinepos/lib/financialApi": typeof integrations_onlinepos_lib_financialApi;
   "integrations/onlinepos/lifecycle": typeof integrations_onlinepos_lifecycle;
   "integrations/onlinepos/menus": typeof integrations_onlinepos_menus;
@@ -335,6 +338,7 @@ declare const fullApi: ApiFromModules<{
   "lib/authEmail": typeof lib_authEmail;
   "lib/badDeliverySettings": typeof lib_badDeliverySettings;
   "lib/cashReports": typeof lib_cashReports;
+  "lib/catalogRevision": typeof lib_catalogRevision;
   "lib/categoryHierarchy": typeof lib_categoryHierarchy;
   "lib/countAreas": typeof lib_countAreas;
   "lib/countExclusions": typeof lib_countExclusions;

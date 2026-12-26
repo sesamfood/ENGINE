@@ -96,6 +96,7 @@ type ProductConfigRow = FunctionReturnType<
 
 const MIN_PRODUCT_HISTORY = 20;
 const RANKINGS_CACHE_TTL_MS = 5 * 60 * 1_000;
+const CATALOG_CACHE_TTL_MS = 60 * 60 * 1_000;
 
 // Shows a pin or shortcut change at once. The server's answer replaces it.
 function showConfig(
@@ -466,13 +467,18 @@ const WasteProductCard = memo(function WasteProductCard({
 
 export function WasteRegistration() {
   const { locationId, locations, setDraftState } = useWasteContext();
-  const catalog = useCompleteCatalog(
-    api.waste.listCatalogPage,
-    locationId ? { locationId } : "skip",
-  );
   const viewSettings = useQuery(
     api.waste.getViewState,
     locationId ? { locationId, omitProducts: true } : "skip",
+  );
+  const catalog = useHistoricalCatalog(
+    api.waste.listCatalogPage,
+    locationId && viewSettings ? { locationId } : "skip",
+    undefined,
+    {
+      ttlMs: CATALOG_CACHE_TTL_MS,
+      cacheTag: String(viewSettings?.catalogRevision ?? 0),
+    },
   );
   const productConfigs = useCompleteCatalog(
     api.waste.listProductConfigsPage,

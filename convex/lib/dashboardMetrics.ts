@@ -1,4 +1,8 @@
 import { getOnlinePosOrganizationSettings } from "../integrations/onlinepos/lib/connections";
+import {
+  dashboardHealthFromSyncStatus,
+  type OnlinePosDashboardHealthSnapshot,
+} from "../integrations/onlinepos/lib/dashboardHealth";
 import { dateKey, addDays, daysBetween, zonedStart, DEFAULT_TIME_ZONE } from "../../lib/date";
 export { dateKey, zonedStart } from "../../lib/date";
 import { ConvexError } from "convex/values";
@@ -837,6 +841,47 @@ export async function getOnlinePosSyncStatus(
   return await promise;
 }
 
+export async function getOnlinePosDashboardHealth(
+  ctx: QueryCtx,
+  organizationId: string,
+  locationId: Id<"locations">,
+  cache?: Map<string, Promise<unknown>>,
+): Promise<OnlinePosDashboardHealthSnapshot | null> {
+  const load = async (): Promise<OnlinePosDashboardHealthSnapshot | null> => {
+    const health = await ctx.db
+      .query("onlinePosDashboardHealth")
+      .withIndex("by_organizationId_and_locationId", (q) =>
+        q.eq("organizationId", organizationId).eq("locationId", locationId),
+      )
+      .unique();
+    if (health) {
+      return {
+        hasError: health.hasError,
+        lastSuccessAt: health.lastSuccessAt,
+        dailyHistoryFrom: health.dailyHistoryFrom,
+        rerollInProgress: health.rerollInProgress,
+        productDailyFrom: health.productDailyFrom,
+      };
+    }
+    const status = await getOnlinePosSyncStatus(
+      ctx,
+      organizationId,
+      locationId,
+      cache,
+    );
+    return status ? dashboardHealthFromSyncStatus(status) : null;
+  };
+  if (!cache) return await load();
+  const key = `onlinepos-dashboard-health:${organizationId}:${locationId}`;
+  const existing = cache.get(key) as
+    | Promise<OnlinePosDashboardHealthSnapshot | null>
+    | undefined;
+  if (existing) return await existing;
+  const promise = load();
+  cache.set(key, promise);
+  return await promise;
+}
+
 export async function dashboardSummaryReady(
   ctx: QueryCtx,
   params: DashboardMetricParams,
@@ -1106,7 +1151,7 @@ async function onlinePosHealth(
       ),
       Promise.all(
         params.locations.map((location) =>
-          getOnlinePosSyncStatus(
+          getOnlinePosDashboardHealth(
             ctx,
             params.organizationId,
             location.id,
@@ -1117,9 +1162,9 @@ async function onlinePosHealth(
     ]);
     const staleBefore = params.now - INTEGRATION_FRESHNESS_INTERVAL_MS;
     return params.locations.map((location, index) => {
-      const status = statuses[index];
+      const health = statuses[index];
       const configured = master?.enabled === true && Boolean(connections[index]);
-      const lastSuccessAt = status?.lastSuccessAt ?? null;
+      const lastSuccessAt = health?.lastSuccessAt ?? null;
       return {
         locationId: location.id,
         locationName: location.name,
@@ -1128,9 +1173,7 @@ async function onlinePosHealth(
         stale:
           configured &&
           (lastSuccessAt === null || lastSuccessAt < staleBefore),
-        error:
-          configured &&
-          (status?.state === "error" || Boolean(status?.lastError)),
+        error: configured && Boolean(health?.hasError),
       };
     });
   });
@@ -2484,16 +2527,16 @@ export async function onlinePosDailyCoverage(
     cache?: Map<string, Promise<unknown>>;
   },
 ): Promise<{ from: number; through: number }> {
-  const status = await getOnlinePosSyncStatus(
+  const health = await getOnlinePosDashboardHealth(
     ctx,
     params.organizationId,
     params.locationId,
     params.cache,
   );
-  if (status?.dayStartRerollToken) {
+  if (health?.rerollInProgress) {
     throw new ConvexError("Salgsdata i den valgte tidszone er ved at blive genopbygget");
   }
-  return { from: status?.dailyHistoryFrom ?? -Infinity, through: Infinity };
+  return { from: health?.dailyHistoryFrom ?? -Infinity, through: Infinity };
 }
 
 type RawOnlinePosDailyBatch = {

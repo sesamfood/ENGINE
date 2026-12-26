@@ -232,6 +232,25 @@ export const onlineposTables = {
       "locationId",
     ]),
 
+  // Decoupled dashboard health and coverage metadata. Updated only when health
+  // or coverage materially changes (and at most every 6 hours for lastSuccessAt)
+  // so routine OnlinePOS sync transitions do not invalidate dashboard queries.
+  onlinePosDashboardHealth: defineTable({
+    organizationId: v.string(),
+    locationId: v.id("locations"),
+    hasError: v.boolean(),
+    lastSuccessAt: v.optional(v.number()),
+    dailyHistoryFrom: v.optional(v.number()),
+    rerollInProgress: v.boolean(),
+    productDailyFrom: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_organizationId_and_locationId", [
+      "organizationId",
+      "locationId",
+    ]),
+
   onlinePosFinancialMonths: defineTable({
     organizationId: v.string(),
     locationId: v.id("locations"),

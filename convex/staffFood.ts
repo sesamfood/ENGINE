@@ -295,6 +295,7 @@ async function matchingTier(
     Doc<"staffFoodSessions">,
     "durationMinutes" | "roleName" | "employeeId"
   >,
+  knownEmployee?: Doc<"employees"> | null,
 ) {
   const [tiers, employee] = await Promise.all([
     ctx.db
@@ -306,7 +307,9 @@ async function matchingTier(
       )
       .order("desc")
       .take(MAX_TIERS),
-    ctx.db.get("employees", session.employeeId),
+    knownEmployee !== undefined
+      ? Promise.resolve(knownEmployee)
+      : ctx.db.get("employees", session.employeeId),
   ]);
   return pickTier(tiers, [
     ...(session.roleName ? [session.roleName] : []),
@@ -701,23 +704,335 @@ export const startSession = mutation({
   },
 });
 
+const sessionInfoValidator = v.object({
+  id: v.id("staffFoodSessions"),
+  employeeId: v.id("employees"),
+  employeeName: v.string(),
+  employeeImageUrl: v.union(v.string(), v.null()),
+  locationId: v.id("locations"),
+  locationName: v.string(),
+  source: sessionSourceValidator,
+  workDate: v.string(),
+  startsAt: v.union(v.number(), v.null()),
+  endsAt: v.union(v.number(), v.null()),
+  durationMinutes: v.number(),
+  active: v.boolean(),
+});
+
+const tierMenuProductValidator = v.object({
+  id: v.id("products"),
+  name: v.string(),
+  categoryId: v.id("categories"),
+  allowanceCategoryId: v.id("categories"),
+  categoryName: v.string(),
+  imageUrl: v.union(v.string(), v.null()),
+  defaultUnitName: v.string(),
+  removals: v.array(modifierOptionValidator),
+  additions: v.array(modifierOptionValidator),
+});
+
+const tierMenuAllowanceValidator = v.object({
+  categoryId: v.id("categories"),
+  categoryIds: v.array(v.id("categories")),
+  expandedCategoryIds: v.array(v.id("categories")),
+  categoryName: v.string(),
+  amount: v.number(),
+  swapCategoryIds: v.array(v.id("categories")),
+});
+
+async function loadSessionSummary(
+  ctx: QueryCtx,
+  organizationId: string,
+  session: Doc<"staffFoodSessions">,
+  now: number,
+) {
+  const [employee, location, rows, active] = await Promise.all([
+    ctx.db.get("employees", session.employeeId),
+    ctx.db.get("locations", session.locationId),
+    ctx.db
+      .query("staffFoodRegistrations")
+      .withIndex("by_organizationId_and_sessionId_and_registeredAt", (q) =>
+        q.eq("organizationId", organizationId).eq("sessionId", session._id),
+      )
+      .order("desc")
+      .take(MAX_SESSION_REGISTRATIONS + 1),
+    sessionActive(ctx, organizationId, session, now),
+  ]);
+  if (
+    !employee ||
+    employee.organizationId !== organizationId ||
+    !location ||
+    location.organizationId !== organizationId
+  ) {
+    throw new ConvexError("Staff food-sessionen er ugyldig");
+  }
+  const tier = await matchingTier(ctx, organizationId, session, employee);
+  const activeRows = rows
+    .slice(0, MAX_SESSION_REGISTRATIONS)
+    .filter((row) => row.status === "active");
+  return {
+    session: {
+      id: session._id,
+      employeeId: employee._id,
+      employeeName: employee.displayName,
+      employeeImageUrl: employee.imageUrl,
+      locationId: location._id,
+      locationName: location.name,
+      source: session.source,
+      workDate: session.workDate,
+      startsAt: session.startsAt ?? null,
+      endsAt: session.endsAt ?? null,
+      durationMinutes: session.durationMinutes,
+      active,
+    },
+    tierId: tier?._id ?? null,
+    tierMinimumShiftMinutes: tier?.minimumShiftMinutes ?? null,
+    activeRows,
+    registrations: activeRows.map(registrationRow),
+    limitReached: rows.length > MAX_SESSION_REGISTRATIONS,
+  };
+}
+
+async function loadTierMenu(
+  ctx: QueryCtx,
+  organizationId: string,
+  tierId: Id<"staffFoodRuleTiers">,
+) {
+  const [allowanceRows, categoryRows] = await Promise.all([
+    ctx.db
+      .query("staffFoodRuleAllowances")
+      .withIndex("by_organizationId_and_tierId", (q) =>
+        q.eq("organizationId", organizationId).eq("tierId", tierId),
+      )
+      .take(MAX_ALLOWANCES + 1),
+    ctx.db
+      .query("categories")
+      .withIndex("by_organizationId_and_normalizedName", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .take(MAX_CATEGORIES_PER_ORGANIZATION + 1),
+  ]);
+  if (allowanceRows.length > MAX_ALLOWANCES) {
+    throw new ConvexError("Reglen har for mange kategorier");
+  }
+  if (categoryRows.length > MAX_CATEGORIES_PER_ORGANIZATION) {
+    throw new ConvexError("Organisationen har for mange kategorier");
+  }
+  const categoriesById = new Map(
+    categoryRows.map((category) => [category._id, category]),
+  );
+  const allowances = allowanceRows.flatMap((allowance) => {
+    const categoryIds = allowance.categoryIds ?? [allowance.categoryId];
+    const categories = categoryIds.map((id) => categoriesById.get(id));
+    if (categories.some((category) => !category)) return [];
+    const expandedCategoryIds = categoryRows
+      .filter((category) =>
+        categoryIds.some((rootId) =>
+          categoryIncludes(categoriesById, rootId, category._id),
+        ),
+      )
+      .map((category) => category._id);
+    return [
+      {
+        categoryId: allowance.categoryId,
+        categoryIds,
+        expandedCategoryIds,
+        categoryName: categories.map((category) => category?.name).join(", "),
+        amount: allowance.amount,
+        swapCategoryIds: allowance.swapCategoryIds ?? [],
+      },
+    ];
+  });
+
+  const productGroups = await Promise.all(
+    allowanceRows.map((allowance) =>
+      ctx.db
+        .query("staffFoodRuleProducts")
+        .withIndex("by_organizationId_and_allowanceId", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("allowanceId", allowance._id),
+        )
+        .take(MAX_PRODUCTS_PER_TIER + 1),
+    ),
+  );
+  if (
+    productGroups.reduce((total, group) => total + group.length, 0) >
+    MAX_PRODUCTS_PER_TIER
+  ) {
+    throw new ConvexError("Reglen har for mange produkter");
+  }
+  const allowanceByCategory = new Map(
+    allowances.map((allowance) => [allowance.categoryId, allowance]),
+  );
+  const allowanceByProductId = new Map<
+    Id<"products">,
+    (typeof allowances)[number]
+  >();
+  const productIds = [
+    ...new Set(
+      productGroups.flatMap((group) => group.map((row) => row.productId)),
+    ),
+  ];
+  const productRows = await Promise.all(
+    productIds.map((productId) => ctx.db.get("products", productId)),
+  );
+  const activeProductRows = productRows.filter(
+    (product): product is Doc<"products"> =>
+      product !== null &&
+      product.organizationId === organizationId &&
+      product.status === "active",
+  );
+  const productsById = new Map(
+    activeProductRows.map((product) => [product._id, product] as const),
+  );
+  const defaultUnitIds = [
+    ...new Set(activeProductRows.map((product) => product.defaultUnitId)),
+  ];
+  const [defaultUnitRows, productCategoryIdsList] = await Promise.all([
+    Promise.all(defaultUnitIds.map((unitId) => ctx.db.get("units", unitId))),
+    getProductsCategoryIds(ctx, organizationId, activeProductRows),
+  ]);
+  const defaultUnitsById = new Map(
+    defaultUnitRows.flatMap((unit) =>
+      unit ? [[unit._id, unit] as const] : [],
+    ),
+  );
+  const categoryIdsByProductId = new Map(
+    activeProductRows.map(
+      (product, index) => [product._id, productCategoryIdsList[index]] as const,
+    ),
+  );
+
+  const products = (
+    await Promise.all(
+      productGroups.flatMap((group, index) =>
+        group.map(async (row) => {
+          const allowance = allowanceByCategory.get(
+            allowanceRows[index].categoryId,
+          );
+          const product = productsById.get(row.productId);
+          const productCategoryIds = product
+            ? (categoryIdsByProductId.get(product._id) ?? [])
+            : [];
+          const categoryId =
+            product && allowance
+              ? (productCategoryIds.find((candidateId) =>
+                  allowance.categoryIds.some((rootId) =>
+                    categoryIncludes(categoriesById, rootId, candidateId),
+                  ),
+                ) ?? null)
+              : null;
+          if (!product || !allowance || !categoryId) {
+            return null;
+          }
+          allowanceByProductId.set(product._id, allowance);
+          const unit = defaultUnitsById.get(product.defaultUnitId);
+          if (!unit || unit.organizationId !== organizationId) return null;
+          const [modifiers, imageUrl] = await Promise.all([
+            productModifiers(ctx, organizationId, product._id),
+            product.imageStorageId
+              ? ctx.storage.getUrl(product.imageStorageId)
+              : null,
+          ]);
+          return {
+            id: product._id,
+            name: product.name,
+            categoryId,
+            allowanceCategoryId: allowance.categoryId,
+            categoryName: allowance.categoryName,
+            imageUrl,
+            defaultUnitName: unit.name,
+            removals: modifiers.removals,
+            additions: modifiers.additions.map(({ id, name }) => ({
+              id,
+              name,
+            })),
+          };
+        }),
+      ),
+    )
+  )
+    .filter((product) => product !== null)
+    .sort(
+      (left, right) =>
+        left.categoryName.localeCompare(right.categoryName, "da") ||
+        left.name.localeCompare(right.name, "da"),
+    );
+
+  return {
+    allowances,
+    products,
+    allowanceByProductId,
+    categoriesById,
+  };
+}
+
+export const getSessionSummary = query({
+  args: { sessionId: v.id("staffFoodSessions"), now: v.number() },
+  returns: v.object({
+    session: sessionInfoValidator,
+    tierId: v.union(v.id("staffFoodRuleTiers"), v.null()),
+    tierMinimumShiftMinutes: v.union(v.number(), v.null()),
+    registrations: v.array(registrationRowValidator),
+    limitReached: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireStaffFoodRegistrar(ctx);
+    const { organizationId } = auth;
+    requireNow(args.now);
+    const session = await requireSession(ctx, organizationId, args.sessionId);
+    requireLocationAccess(auth, session.locationId);
+    const summary = await loadSessionSummary(
+      ctx,
+      organizationId,
+      session,
+      args.now,
+    );
+    return {
+      session: summary.session,
+      tierId: summary.tierId,
+      tierMinimumShiftMinutes: summary.tierMinimumShiftMinutes,
+      registrations: summary.registrations,
+      limitReached: summary.limitReached,
+    };
+  },
+});
+
+export const getTierMenu = query({
+  args: {
+    locationId: v.id("locations"),
+    tierId: v.id("staffFoodRuleTiers"),
+  },
+  returns: v.object({
+    allowances: v.array(tierMenuAllowanceValidator),
+    products: v.array(tierMenuProductValidator),
+  }),
+  handler: async (ctx, args) => {
+    const auth = await requireStaffFoodRegistrar(ctx);
+    const { organizationId } = auth;
+    requireLocationAccess(auth, args.locationId);
+    const [, tier] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
+      ctx.db.get("staffFoodRuleTiers", args.tierId),
+    ]);
+    if (!tier || tier.organizationId !== organizationId) {
+      throw new ConvexError("Staff food-reglen blev ikke fundet");
+    }
+    const menu = await loadTierMenu(ctx, organizationId, tier._id);
+    return {
+      allowances: menu.allowances,
+      products: menu.products,
+    };
+  },
+});
+
+// Kept exported for deployed clients; new clients subscribe to getSessionSummary
+// and getTierMenu separately so clock ticks and registrations do not re-read the menu.
 export const getSessionState = query({
   args: { sessionId: v.id("staffFoodSessions"), now: v.number() },
   returns: v.object({
-    session: v.object({
-      id: v.id("staffFoodSessions"),
-      employeeId: v.id("employees"),
-      employeeName: v.string(),
-      employeeImageUrl: v.union(v.string(), v.null()),
-      locationId: v.id("locations"),
-      locationName: v.string(),
-      source: sessionSourceValidator,
-      workDate: v.string(),
-      startsAt: v.union(v.number(), v.null()),
-      endsAt: v.union(v.number(), v.null()),
-      durationMinutes: v.number(),
-      active: v.boolean(),
-    }),
+    session: sessionInfoValidator,
     tierMinimumShiftMinutes: v.union(v.number(), v.null()),
     allowances: v.array(
       v.object({
@@ -730,19 +1045,7 @@ export const getSessionState = query({
         remaining: v.number(),
       }),
     ),
-    products: v.array(
-      v.object({
-        id: v.id("products"),
-        name: v.string(),
-        categoryId: v.id("categories"),
-        allowanceCategoryId: v.id("categories"),
-        categoryName: v.string(),
-        imageUrl: v.union(v.string(), v.null()),
-        defaultUnitName: v.string(),
-        removals: v.array(modifierOptionValidator),
-        additions: v.array(modifierOptionValidator),
-      }),
-    ),
+    products: v.array(tierMenuProductValidator),
     registrations: v.array(registrationRowValidator),
     limitReached: v.boolean(),
   }),
@@ -752,216 +1055,31 @@ export const getSessionState = query({
     requireNow(args.now);
     const session = await requireSession(ctx, organizationId, args.sessionId);
     requireLocationAccess(auth, session.locationId);
-    const [employee, location, tier, rows, active] = await Promise.all([
-      ctx.db.get("employees", session.employeeId),
-      ctx.db.get("locations", session.locationId),
-      matchingTier(ctx, organizationId, session),
-      ctx.db
-        .query("staffFoodRegistrations")
-        .withIndex("by_organizationId_and_sessionId_and_registeredAt", (q) =>
-          q.eq("organizationId", organizationId).eq("sessionId", session._id),
-        )
-        .order("desc")
-        .take(MAX_SESSION_REGISTRATIONS + 1),
-      sessionActive(ctx, organizationId, session, args.now),
-    ]);
-    if (
-      !employee ||
-      employee.organizationId !== organizationId ||
-      !location ||
-      location.organizationId !== organizationId
-    ) {
-      throw new ConvexError("Staff food-sessionen er ugyldig");
-    }
-
-    const activeRows = rows
-      .slice(0, MAX_SESSION_REGISTRATIONS)
-      .filter((row) => row.status === "active");
-    if (!tier) {
+    const summary = await loadSessionSummary(
+      ctx,
+      organizationId,
+      session,
+      args.now,
+    );
+    if (!summary.tierId || summary.tierMinimumShiftMinutes === null) {
       return {
-        session: {
-          id: session._id,
-          employeeId: employee._id,
-          employeeName: employee.displayName,
-          employeeImageUrl: employee.imageUrl,
-          locationId: location._id,
-          locationName: location.name,
-          source: session.source,
-          workDate: session.workDate,
-          startsAt: session.startsAt ?? null,
-          endsAt: session.endsAt ?? null,
-          durationMinutes: session.durationMinutes,
-          active,
-        },
+        session: summary.session,
         tierMinimumShiftMinutes: null,
         allowances: [],
         products: [],
-        registrations: activeRows.map(registrationRow),
-        limitReached: rows.length > MAX_SESSION_REGISTRATIONS,
+        registrations: summary.registrations,
+        limitReached: summary.limitReached,
       };
     }
 
-    const [allowanceRows, categoryRows] = await Promise.all([
-      ctx.db
-        .query("staffFoodRuleAllowances")
-        .withIndex("by_organizationId_and_tierId", (q) =>
-          q.eq("organizationId", organizationId).eq("tierId", tier._id),
-        )
-        .take(MAX_ALLOWANCES + 1),
-      ctx.db
-        .query("categories")
-        .withIndex("by_organizationId_and_normalizedName", (q) =>
-          q.eq("organizationId", organizationId),
-        )
-        .take(MAX_CATEGORIES_PER_ORGANIZATION + 1),
-    ]);
-    if (allowanceRows.length > MAX_ALLOWANCES) {
-      throw new ConvexError("Reglen har for mange kategorier");
-    }
-    if (categoryRows.length > MAX_CATEGORIES_PER_ORGANIZATION) {
-      throw new ConvexError("Organisationen har for mange kategorier");
-    }
-    const categoriesById = new Map(
-      categoryRows.map((category) => [category._id, category]),
-    );
-    const allowances = allowanceRows.flatMap((allowance) => {
-      const categoryIds = allowance.categoryIds ?? [allowance.categoryId];
-      const categories = categoryIds.map((id) => categoriesById.get(id));
-      if (categories.some((category) => !category)) return [];
-      return [
-        {
-          categoryId: allowance.categoryId,
-          categoryIds,
-          categoryName: categories.map((category) => category?.name).join(", "),
-          amount: allowance.amount,
-          swapCategoryIds: allowance.swapCategoryIds ?? [],
-          used: 0,
-          remaining: allowance.amount,
-        },
-      ];
-    });
-
-    const productGroups = await Promise.all(
-      allowanceRows.map((allowance) =>
-        ctx.db
-          .query("staffFoodRuleProducts")
-          .withIndex("by_organizationId_and_allowanceId", (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("allowanceId", allowance._id),
-          )
-          .take(MAX_PRODUCTS_PER_TIER + 1),
-      ),
-    );
-    if (
-      productGroups.reduce((total, group) => total + group.length, 0) >
-      MAX_PRODUCTS_PER_TIER
-    ) {
-      throw new ConvexError("Reglen har for mange produkter");
-    }
-    const allowanceByCategory = new Map(
-      allowances.map((allowance) => [
-        allowance.categoryId,
-        allowance,
-      ]),
-    );
-    const allowanceByProductId = new Map<
-      Id<"products">,
-      (typeof allowances)[number]
-    >();
-    const productIds = [
-      ...new Set(
-        productGroups.flatMap((group) =>
-          group.map((row) => row.productId),
-        ),
-      ),
-    ];
-    const productRows = await Promise.all(
-      productIds.map((productId) => ctx.db.get("products", productId)),
-    );
-    const productsById = new Map(
-      productRows.flatMap((product) =>
-        product ? [[product._id, product] as const] : [],
-      ),
-    );
-    const defaultUnitIds = [
-      ...new Set(
-        productRows.flatMap((product) =>
-          product?.organizationId === organizationId
-            ? [product.defaultUnitId]
-            : [],
-        ),
-      ),
-    ];
-    const defaultUnitRows = await Promise.all(
-      defaultUnitIds.map((unitId) => ctx.db.get("units", unitId)),
-    );
-    const defaultUnitsById = new Map(
-      defaultUnitRows.flatMap((unit) =>
-        unit ? [[unit._id, unit] as const] : [],
-      ),
-    );
-    const products = (
-      await Promise.all(
-        productGroups.flatMap((group, index) =>
-          group.map(async (row) => {
-            const allowance = allowanceByCategory.get(
-              allowanceRows[index].categoryId,
-            );
-            const product = productsById.get(row.productId);
-            const categoryId =
-              product && allowance
-                ? await productCategoryInTrees(
-                    ctx,
-                    product,
-                    categoriesById,
-                    allowance.categoryIds,
-                  )
-                : null;
-            if (
-              !product ||
-              product.organizationId !== organizationId ||
-              product.status !== "active" ||
-              !allowance ||
-              !categoryId
-            ) {
-              return null;
-            }
-            allowanceByProductId.set(product._id, allowance);
-            const unit = defaultUnitsById.get(product.defaultUnitId);
-            if (!unit || unit.organizationId !== organizationId) return null;
-            const [modifiers, imageUrl] = await Promise.all([
-              productModifiers(ctx, organizationId, product._id),
-              product.imageStorageId
-                ? ctx.storage.getUrl(product.imageStorageId)
-                : null,
-            ]);
-            return {
-              id: product._id,
-              name: product.name,
-              categoryId,
-              allowanceCategoryId: allowance.categoryId,
-              categoryName: allowance.categoryName,
-              imageUrl,
-              defaultUnitName: unit.name,
-              removals: modifiers.removals,
-              additions: modifiers.additions.map(({ id, name }) => ({
-                id,
-                name,
-              })),
-            };
-          }),
-        ),
-      )
-    ).filter((product) => product !== null);
-
+    const menu = await loadTierMenu(ctx, organizationId, summary.tierId);
     const used = new Map<Id<"categories">, number>();
-    for (const row of activeRows) {
+    for (const row of summary.activeRows) {
       const allowance =
-        allowanceByProductId.get(row.productId) ??
-        allowances.find((item) =>
+        menu.allowanceByProductId.get(row.productId) ??
+        menu.allowances.find((item) =>
           item.categoryIds.some((categoryId) =>
-            categoryIncludes(categoriesById, categoryId, row.categoryId),
+            categoryIncludes(menu.categoriesById, categoryId, row.categoryId),
           ),
         );
       if (allowance) {
@@ -972,38 +1090,22 @@ export const getSessionState = query({
       }
     }
 
+    const rules = swapRules(menu.allowances);
     return {
-      session: {
-        id: session._id,
-        employeeId: employee._id,
-        employeeName: employee.displayName,
-        employeeImageUrl: employee.imageUrl,
-        locationId: location._id,
-        locationName: location.name,
-        source: session.source,
-        workDate: session.workDate,
-        startsAt: session.startsAt ?? null,
-        endsAt: session.endsAt ?? null,
-        durationMinutes: session.durationMinutes,
-        active,
-      },
-      tierMinimumShiftMinutes: tier.minimumShiftMinutes,
-      allowances: allowances.map((allowance) => ({
-        ...allowance,
+      session: summary.session,
+      tierMinimumShiftMinutes: summary.tierMinimumShiftMinutes,
+      allowances: menu.allowances.map((allowance) => ({
+        categoryId: allowance.categoryId,
+        categoryIds: allowance.categoryIds,
+        categoryName: allowance.categoryName,
+        amount: allowance.amount,
+        swapCategoryIds: allowance.swapCategoryIds,
         used: used.get(allowance.categoryId) ?? 0,
-        remaining: swapRemaining(
-          swapRules(allowances),
-          used,
-          allowance.categoryId,
-        ),
+        remaining: swapRemaining(rules, used, allowance.categoryId),
       })),
-      products: products.sort(
-        (left, right) =>
-          left.categoryName.localeCompare(right.categoryName, "da") ||
-          left.name.localeCompare(right.name, "da"),
-      ),
-      registrations: activeRows.map(registrationRow),
-      limitReached: rows.length > MAX_SESSION_REGISTRATIONS,
+      products: menu.products,
+      registrations: summary.registrations,
+      limitReached: summary.limitReached,
     };
   },
 });
