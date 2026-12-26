@@ -11,10 +11,11 @@ import {
   longSleevedTops,
   printableTops,
   randomAvatar,
+  withBody,
   type AvatarConfig,
   type AvatarPart,
 } from "@/lib/mind/avatar";
-import type { AvatarView } from "@/lib/mind/avatar-art";
+import type { AvatarView } from "@/lib/mind/avatar-canvas";
 import { cn } from "@/lib/utils";
 
 type Part = {
@@ -22,6 +23,8 @@ type Part = {
   label: string;
   /** What the option pictures show. Parts without it are color swatches. */
   view?: AvatarView;
+  /** Shows only the options in this group of the part. */
+  group?: string;
   /** Hides choices that would change nothing on the avatar. */
   shown?: (avatar: AvatarConfig) => boolean;
 };
@@ -31,6 +34,7 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
     id: "body",
     label: "Krop",
     parts: [
+      { key: "body", label: "Type", view: "full" },
       { key: "skin", label: "Hudfarve" },
       { key: "build", label: "Kropsbygning", view: "full" },
       { key: "face", label: "Ansigtsform", view: "bust" },
@@ -54,8 +58,10 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
     id: "hair",
     label: "Hår",
     parts: [
-      { key: "hair", label: "Frisure", view: "head" },
       { key: "hairColor", label: "Hårfarve" },
+      { key: "hair", label: "Kort hår", view: "head", group: "short" },
+      { key: "hair", label: "Mellemlangt hår", view: "head", group: "medium" },
+      { key: "hair", label: "Langt og opsat hår", view: "bust", group: "long" },
       { key: "beard", label: "Skæg", view: "ears" },
     ],
   },
@@ -89,8 +95,20 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
       { key: "ears", label: "Ører", view: "ears" },
       { key: "neck", label: "Hals", view: "top" },
       { key: "wrist", label: "Håndled", view: "arms" },
-      { key: "hand", label: "I hånden", view: "hand" },
+      { key: "bag", label: "Taske", view: "full" },
+      { key: "bagColor", label: "Farve på taske", shown: ({ bag }) => bag !== "none" },
+      { key: "pin", label: "Emblem", view: "top" },
       { key: "background", label: "Baggrund" },
+    ],
+  },
+  {
+    id: "hand",
+    label: "I hånden",
+    parts: [
+      { key: "hand", label: "Ting", view: "full", group: "things" },
+      { key: "hand", label: "Bowls", view: "hand", group: "bowls" },
+      { key: "hand", label: "Sandwiches", view: "hand", group: "sandwiches" },
+      { key: "hand", label: "Drikkevarer", view: "hand", group: "drinks" },
     ],
   },
 ];
@@ -136,7 +154,7 @@ export function AvatarBuilder({
                   .filter(({ shown }) => !shown || shown(value))
                   .map((part) => (
                     <PartField
-                      key={part.key}
+                      key={part.label}
                       part={part}
                       value={value}
                       pictured={pictured}
@@ -153,7 +171,7 @@ export function AvatarBuilder({
 }
 
 function PartField({
-  part: { key, label, view },
+  part: { key, label, view, group },
   value,
   pictured,
   onChange,
@@ -163,7 +181,10 @@ function PartField({
   pictured: AvatarConfig;
   onChange: (value: AvatarConfig) => void;
 }) {
-  const options: { id: string; label: string; color?: string }[] = avatarOptions[key];
+  const all: { id: string; label: string; color?: string; group?: string }[] = avatarOptions[key];
+  const options = group ? all.filter((option) => option.group === group) : all;
+  const choose = (avatar: AvatarConfig, id: string) =>
+    key === "body" ? withBody(avatar, id) : { ...avatar, [key]: id };
   // Take off what would cover the choice in the pictures.
   const model = { ...pictured };
   if (key === "hair" || view === "face") model.headwear = "none";
@@ -171,7 +192,7 @@ function PartField({
   return (
     <FieldSet>
       <FieldLegend variant="label">{label}</FieldLegend>
-      {key === "hair" && value.headwear === "hijab" ? (
+      {group === "short" && value.headwear === "hijab" ? (
         <FieldDescription>Tørklædet dækker dit hår.</FieldDescription>
       ) : null}
       {key === "tattoo" && longSleevedTops.includes(value.top) && !["none", "neck"].includes(value.tattoo) ? (
@@ -187,7 +208,7 @@ function PartField({
               aria-pressed={selected}
               aria-label={option.label}
               title={view ? undefined : option.label}
-              onClick={() => onChange({ ...value, [key]: option.id })}
+              onClick={() => onChange(choose(value, option.id))}
               className={cn(
                 "border-2 outline-none focus-visible:ring-3 focus-visible:ring-ring",
                 view
@@ -200,7 +221,7 @@ function PartField({
               {view ? (
                 <>
                   <PixelAvatar
-                    config={{ ...model, [key]: option.id }}
+                    config={choose(model, option.id)}
                     view={view}
                     className={view === "full" ? "h-35 w-14" : "size-21"}
                   />

@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { avatarFrom, avatarOptions, type StoredAvatar } from "@/lib/mind/avatar";
-import { avatarViews, drawAvatar, hexToRgb, type AvatarView } from "@/lib/mind/avatar-art";
+import { drawAvatar } from "@/lib/mind/avatar-art";
+import { avatarViews, hexToRgb, type AvatarView } from "@/lib/mind/avatar-canvas";
 import { cn } from "@/lib/utils";
 
 const parsedColors = new Map<string, [number, number, number]>();

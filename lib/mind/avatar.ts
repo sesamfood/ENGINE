@@ -1,9 +1,12 @@
 // What a user can choose in the avatar builder. lib/mind/avatar-art.ts draws the choices.
+// The things in the hand look like the products in ENGINE.
 type Option = {
   id: string;
   label: string;
   /** Set on color choices. "brand" is the organization's own color. */
   color?: string;
+  /** Splits a part with many choices under several headings in the builder. */
+  group?: string;
 };
 
 const colors = [
@@ -57,6 +60,10 @@ export const avatarOptions = {
     { id: "chestnut", label: "Kastanje", color: "#6f4128" },
     { id: "deep", label: "Mørk", color: "#56331f" },
     { id: "ebony", label: "Ibenholt", color: "#3c241a" },
+  ],
+  body: [
+    { id: "man", label: "Mand" },
+    { id: "woman", label: "Kvinde" },
   ],
   build: [
     { id: "regular", label: "Normal" },
@@ -150,33 +157,57 @@ export const avatarOptions = {
     { id: "plaster", label: "Plaster" },
   ],
   hair: [
-    { id: "short", label: "Kort" },
-    { id: "sidePart", label: "Sideskilning" },
-    { id: "quiff", label: "Opsat pandehår" },
-    { id: "slick", label: "Tilbagestrøget" },
-    { id: "messy", label: "Pjusket" },
-    { id: "undercut", label: "Undercut" },
-    { id: "buzz", label: "Karseklippet" },
-    { id: "receding", label: "Høje tindinger" },
-    { id: "crown", label: "Tynd på toppen" },
-    { id: "none", label: "Skaldet" },
-    { id: "curls", label: "Krøller" },
-    { id: "coils", label: "Tætte krøller" },
-    { id: "afro", label: "Afro" },
-    { id: "cornrows", label: "Cornrows" },
-    { id: "dreads", label: "Dreadlocks" },
-    { id: "mohawk", label: "Hanekam" },
-    { id: "mullet", label: "Mullet" },
-    { id: "pixie", label: "Pixie" },
-    { id: "bob", label: "Page" },
-    { id: "bangs", label: "Page med pandehår" },
-    { id: "long", label: "Langt glat" },
-    { id: "wavy", label: "Langt bølget" },
-    { id: "longCurls", label: "Lange krøller" },
-    { id: "ponytail", label: "Hestehale" },
-    { id: "bun", label: "Knold" },
-    { id: "spaceBuns", label: "To knolde" },
-    { id: "braids", label: "Fletninger" },
+    { id: "short", label: "Kort", group: "short" },
+    { id: "sidePart", label: "Sideskilning", group: "short" },
+    { id: "quiff", label: "Opsat pandehår", group: "short" },
+    { id: "slick", label: "Tilbagestrøget", group: "short" },
+    { id: "messy", label: "Pjusket", group: "short" },
+    { id: "spiky", label: "Pigget", group: "short" },
+    { id: "frenchCrop", label: "French crop", group: "short" },
+    { id: "crewCut", label: "Crew cut", group: "short" },
+    { id: "fade", label: "Fade", group: "short" },
+    { id: "undercut", label: "Undercut", group: "short" },
+    { id: "combOver", label: "Redt til siden", group: "short" },
+    { id: "buzz", label: "Karseklippet", group: "short" },
+    { id: "receding", label: "Høje tindinger", group: "short" },
+    { id: "crown", label: "Tynd på toppen", group: "short" },
+    { id: "none", label: "Skaldet", group: "short" },
+    { id: "curls", label: "Krøller", group: "short" },
+    { id: "coils", label: "Tætte krøller", group: "short" },
+    { id: "twists", label: "Twists", group: "short" },
+    { id: "highTop", label: "High top", group: "short" },
+    { id: "cornrows", label: "Cornrows", group: "short" },
+    { id: "mohawk", label: "Hanekam", group: "short" },
+    { id: "pixie", label: "Pixie", group: "short" },
+    { id: "curtains", label: "Midterskilning", group: "medium" },
+    { id: "bowlCut", label: "Pottehår", group: "medium" },
+    { id: "shaggy", label: "Halvlangt pjusket", group: "medium" },
+    { id: "mullet", label: "Mullet", group: "medium" },
+    { id: "wolfCut", label: "Wolf cut", group: "medium" },
+    { id: "afro", label: "Afro", group: "medium" },
+    { id: "bob", label: "Page", group: "medium" },
+    { id: "bangs", label: "Page med pandehår", group: "medium" },
+    { id: "asymmetric", label: "Skæv page", group: "medium" },
+    { id: "curlyBob", label: "Krøllet page", group: "medium" },
+    { id: "shoulder", label: "Skulderlangt", group: "medium" },
+    { id: "dreads", label: "Dreadlocks", group: "medium" },
+    { id: "long", label: "Langt glat", group: "long" },
+    { id: "longBangs", label: "Langt med pandehår", group: "long" },
+    { id: "wavy", label: "Langt bølget", group: "long" },
+    { id: "longCurls", label: "Lange krøller", group: "long" },
+    { id: "boxBraids", label: "Box braids", group: "long" },
+    { id: "halfUp", label: "Halvt opsat", group: "long" },
+    { id: "ponytail", label: "Hestehale", group: "long" },
+    { id: "highPonytail", label: "Høj hestehale", group: "long" },
+    { id: "pigtails", label: "Rottehaler", group: "long" },
+    { id: "braids", label: "Fletninger", group: "long" },
+    { id: "boxerBraids", label: "Boxerfletninger", group: "long" },
+    { id: "sideBraid", label: "Sidefletning", group: "long" },
+    { id: "bun", label: "Knold", group: "long" },
+    { id: "messyBun", label: "Rodet knold", group: "long" },
+    { id: "lowBun", label: "Lav knold", group: "long" },
+    { id: "manBun", label: "Knold og korte sider", group: "long" },
+    { id: "spaceBuns", label: "To knolde", group: "long" },
   ],
   hairColor: [
     { id: "black", label: "Sort", color: "#25201e" },
@@ -260,62 +291,126 @@ export const avatarOptions = {
   headwear: [
     { id: "none", label: "Ingen" },
     { id: "bucketHat", label: "Bøllehat" },
+    { id: "ribbedHat", label: "Ribbet bøllehat" },
     { id: "cap", label: "Kasket" },
     { id: "capBack", label: "Omvendt kasket" },
+    { id: "visor", label: "Solskærm" },
     { id: "beanie", label: "Hue" },
+    { id: "beret", label: "Baret" },
+    { id: "strawHat", label: "Stråhat" },
+    { id: "cowboyHat", label: "Cowboyhat" },
     { id: "headband", label: "Pandebånd" },
     { id: "bandana", label: "Bandana" },
     { id: "chefHat", label: "Kokkehue" },
+    { id: "hairnet", label: "Hårnet" },
     { id: "hijab", label: "Tørklæde" },
     { id: "turban", label: "Turban" },
+    { id: "bow", label: "Sløjfe" },
+    { id: "flowerCrown", label: "Blomsterkrans" },
+    { id: "catEars", label: "Katteører" },
+    { id: "crown", label: "Krone" },
+    { id: "partyHat", label: "Festhat" },
     { id: "santa", label: "Nissehue" },
   ],
   headwearColor: colors,
   glasses: [
     { id: "none", label: "Ingen" },
     { id: "round", label: "Runde" },
+    { id: "big", label: "Store runde" },
     { id: "square", label: "Firkantede" },
     { id: "thin", label: "Tynde" },
     { id: "cat", label: "Cat-eye" },
     { id: "sun", label: "Solbriller" },
     { id: "aviator", label: "Pilotbriller" },
     { id: "blue", label: "Farvede glas" },
+    { id: "heart", label: "Hjerter" },
+    { id: "sport", label: "Sportsbriller" },
   ],
   ears: [
     { id: "none", label: "Ingen" },
     { id: "studs", label: "Ørestikker" },
+    { id: "smallHoops", label: "Små creoler" },
     { id: "hoops", label: "Creoler" },
+    { id: "silverHoops", label: "Sølvcreoler" },
     { id: "pearls", label: "Perler" },
+    { id: "drops", label: "Hængende" },
+    { id: "helix", label: "Flere piercinger" },
     { id: "earbuds", label: "Earbuds" },
     { id: "headphones", label: "Høretelefoner" },
   ],
   neck: [
     { id: "none", label: "Ingen" },
     { id: "chain", label: "Guldkæde" },
+    { id: "silver", label: "Sølvkæde" },
+    { id: "layers", label: "Flere kæder" },
     { id: "pendant", label: "Vedhæng" },
     { id: "pearls", label: "Perlekæde" },
+    { id: "choker", label: "Choker" },
     { id: "neckerchief", label: "Halstørklæde" },
     { id: "scarf", label: "Vintertørklæde" },
     { id: "bowTie", label: "Butterfly" },
+    { id: "tie", label: "Slips" },
     { id: "lanyard", label: "Nøglesnor" },
+    { id: "medal", label: "Medalje" },
   ],
   wrist: [
     { id: "none", label: "Ingen" },
     { id: "watch", label: "Ur" },
+    { id: "smartwatch", label: "Smartwatch" },
     { id: "gold", label: "Guldarmbånd" },
+    { id: "silver", label: "Sølvarmbånd" },
+    { id: "bangles", label: "Armringe" },
     { id: "beads", label: "Perlearmbånd" },
+    { id: "festival", label: "Festivalarmbånd" },
     { id: "sweatband", label: "Svedbånd" },
   ],
+  bag: [
+    { id: "none", label: "Ingen" },
+    { id: "backpack", label: "Rygsæk" },
+    { id: "crossbody", label: "Skuldertaske" },
+    { id: "beltBag", label: "Bæltetaske" },
+    { id: "tote", label: "Mulepose" },
+  ],
+  bagColor: colors,
+  pin: [
+    { id: "none", label: "Ingen" },
+    { id: "mascot", label: "SESAM-figuren" },
+    { id: "nameTag", label: "Navneskilt" },
+    { id: "heart", label: "Hjerte" },
+    { id: "star", label: "Stjerne" },
+    { id: "smiley", label: "Smiley" },
+    { id: "flag", label: "Dannebrog" },
+    { id: "rainbow", label: "Regnbue" },
+  ],
   hand: [
-    { id: "none", label: "Ingenting" },
-    { id: "bowl", label: "Bowl" },
-    { id: "coffee", label: "Kaffe" },
-    { id: "bag", label: "Takeaway-pose" },
-    { id: "spatula", label: "Paletkniv" },
-    { id: "ladle", label: "Suppeske" },
-    { id: "phone", label: "Telefon" },
-    { id: "skateboard", label: "Skateboard" },
-    { id: "flowers", label: "Blomster" },
+    { id: "none", label: "Ingenting", group: "things" },
+    { id: "bag", label: "To go-pose", group: "things" },
+    { id: "coffeeBag", label: "SESAM. kaffe", group: "things" },
+    { id: "phone", label: "Telefon", group: "things" },
+    { id: "skateboard", label: "Skateboard", group: "things" },
+    { id: "bowl", label: "Woodbird", group: "bowls" },
+    { id: "salmonBowl", label: "Asian Salmon", group: "bowls" },
+    { id: "chickenBowl", label: "Chicken Cashew", group: "bowls" },
+    { id: "greenBowl", label: "Pointy Green", group: "bowls" },
+    { id: "pulledBowl", label: "Pulled Mind", group: "bowls" },
+    { id: "gyozaBowl", label: "Gyoza", group: "bowls" },
+    { id: "chickenSandwich", label: "Chicken", group: "sandwiches" },
+    { id: "porkSandwich", label: "Spicy Pork", group: "sandwiches" },
+    { id: "truffleSandwich", label: "Truffle", group: "sandwiches" },
+    { id: "groundedSandwich", label: "Grounded", group: "sandwiches" },
+    { id: "coffee", label: "Latte", group: "drinks" },
+    { id: "twoCoffees", label: "To kaffer", group: "drinks" },
+    { id: "tea", label: "Te", group: "drinks" },
+    { id: "icedLatte", label: "Iced Latte", group: "drinks" },
+    { id: "breeze", label: "Breeze", group: "drinks" },
+    { id: "cuera", label: "Cuera", group: "drinks" },
+    { id: "detox", label: "Detox", group: "drinks" },
+    { id: "greenPlus", label: "Green+", group: "drinks" },
+    { id: "peakHour", label: "Peak Hour", group: "drinks" },
+    { id: "redPixel", label: "Red Pixel", group: "drinks" },
+    { id: "wellness", label: "Wellness", group: "drinks" },
+    { id: "cooler", label: "Cooler", group: "drinks" },
+    { id: "kombucha", label: "Kombucha", group: "drinks" },
   ],
 } satisfies Record<string, Option[]>;
 
@@ -335,6 +430,7 @@ const partNames = Object.keys(avatarOptions) as AvatarPart[];
 export const defaultAvatar: AvatarConfig = {
   background: "light",
   skin: "golden",
+  body: "man",
   build: "regular",
   tattoo: "none",
   face: "oval",
@@ -364,6 +460,9 @@ export const defaultAvatar: AvatarConfig = {
   ears: "none",
   neck: "none",
   wrist: "none",
+  bag: "none",
+  bagColor: "black",
+  pin: "none",
   hand: "none",
 };
 
@@ -407,6 +506,23 @@ export function avatarFrom(stored: StoredAvatar | null): AvatarConfig {
   return config;
 }
 
+const starterLooks: Record<string, Partial<AvatarConfig>> = {
+  man: { hair: "short", eyes: "normal", brows: "natural" },
+  woman: { hair: "shoulder", eyes: "lashes", brows: "arched" },
+};
+
+/** Changes the body, and the rest of the look where the user hasn't picked something else. */
+export function withBody(config: AvatarConfig, body: string): AvatarConfig {
+  if (body === config.body) return config;
+  const changed = { ...config, body };
+  const from = starterLooks[config.body];
+  for (const part of Object.keys(from) as AvatarPart[]) {
+    if (config[part] === from[part]) changed[part] = starterLooks[body][part] ?? config[part];
+  }
+  if (body === "woman") changed.beard = "none";
+  return changed;
+}
+
 const plainChoices: AvatarPart[] = [
   "tattoo",
   "makeup",
@@ -418,6 +534,8 @@ const plainChoices: AvatarPart[] = [
   "ears",
   "neck",
   "wrist",
+  "bag",
+  "pin",
   "hand",
 ];
 
@@ -431,5 +549,6 @@ export function randomAvatar(): AvatarConfig {
         ? "none"
         : options[Math.floor(Math.random() * options.length)].id;
   }
+  if (config.body === "woman") config.beard = "none";
   return config;
 }
