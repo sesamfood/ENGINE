@@ -3,16 +3,24 @@
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { ImageIcon, ImagePlusIcon, LinkIcon, PencilIcon, SearchIcon } from "lucide-react";
-import Link from "next/link";
-import { useState } from "react";
-import { MindPanel, MindTitle } from "@/components/mind/brand";
+import {
+  ExternalLinkIcon,
+  FileIcon,
+  FilmIcon,
+  ImageIcon,
+  MusicIcon,
+  PlayIcon,
+  SearchIcon,
+  UploadIcon,
+} from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { toast } from "sonner";
+import { PageTitle } from "@/components/app-page-header";
 import { ConfirmButton } from "@/components/mind/confirm-button";
-import { ImageField } from "@/components/mind/image-field";
-import { PageSpinner, useMind } from "@/components/mind/mind-shell";
+import { LinkButton } from "@/components/mind/link-button";
+import { PageSpinner } from "@/components/mind/mind-shell";
 import { OptionSelect } from "@/components/mind/option-select";
 import { useSave } from "@/components/mind/use-save";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,69 +30,175 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import { MAX_MEDIA_NAME_LENGTH, mediaProblem } from "@/lib/mind/media";
+import { uploadToStorage } from "@/lib/upload-to-storage";
+import { getUserErrorMessage } from "@/lib/user-errors";
 
-type Training = FunctionReturnType<typeof api.mind.media.list>["groups"][number]["modules"][number];
-type Media = Training["media"][number];
-type Editing = { training: Training; type: Media["type"]; media: Media | null };
+type Media = FunctionReturnType<typeof api.mind.media.list>["items"][number];
 
 const filters = [
-  { value: "all", label: "Alle moduler" },
-  { value: "missing", label: "Moduler uden medier" },
-  { value: "filled", label: "Moduler med medier" },
+  { value: "all", label: "Alle medier" },
+  { value: "image", label: "Billeder" },
+  { value: "video", label: "Videoer" },
+  { value: "audio", label: "Lyd" },
+  { value: "file", label: "Andre filer" },
 ];
+const dateFormat = new Intl.DateTimeFormat("da-DK", { dateStyle: "medium" });
+
+const kinds = {
+  image: { label: "Billede", icon: ImageIcon },
+  video: { label: "Video", icon: FilmIcon },
+  audio: { label: "Lyd", icon: MusicIcon },
+  file: { label: "Fil", icon: FileIcon },
+};
+
+function describe(media: Media) {
+  return `${media.format ?? kinds[media.kind].label} · ${dateFormat.format(media.uploadedAt)}`;
+}
 
 export function MindMedia() {
-  const mind = useMind();
   const data = useQuery(api.mind.media.list);
+  const generateUploadUrl = useMutation(api.mind.media.generateUploadUrl);
+  const add = useMutation(api.mind.media.add);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const [editing, setEditing] = useState<Editing>();
+  const [open, setOpen] = useState<Media>();
+  const canDrop = Boolean(data?.canEdit) && !uploading && !open;
+
+  async function upload(files: File[]) {
+    setUploading(files.length);
+    let added = 0;
+    for (const file of files) {
+      const problem = mediaProblem(file);
+      if (problem) {
+        toast.error(`${file.name}: ${problem}`);
+      } else {
+        try {
+          const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file });
+          await add({ storageId, fileName: file.name });
+          added += 1;
+        } catch (error) {
+          toast.error(
+            `${file.name}: ${getUserErrorMessage(error, "Filen kunne ikke uploades. Prøv igen.")}`,
+          );
+        }
+      }
+      setUploading((left) => left - 1);
+    }
+    if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
+  }
+
+  const onDragOver = useEffectEvent((event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+    setDragging(canDrop);
+  });
+  const onDrop = useEffectEvent((event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    setDragging(false);
+    const files = [...event.dataTransfer.files];
+    if (canDrop && files.length) void upload(files);
+  });
+  // The whole window takes files. Otherwise the browser opens one dropped beside the content.
+  useEffect(() => {
+    const over = (event: DragEvent) => onDragOver(event);
+    const drop = (event: DragEvent) => onDrop(event);
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    window.addEventListener("dragleave", leave);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("dragleave", leave);
+    };
+  }, []);
   if (!data) return <PageSpinner />;
 
-  const all = data.groups.flatMap((group) => group.modules);
-  const filled = all.filter((training) => training.media.length).length;
+  const { items, canEdit } = data;
   const term = search.trim().toLocaleLowerCase("da");
-  const groups = data.groups
-    .map((group) => ({
-      ...group,
-      modules: group.modules.filter(
-        (training) =>
-          (filter === "all" || (filter === "filled") === training.media.length > 0) &&
-          training.title.toLocaleLowerCase("da").includes(term),
-      ),
-    }))
-    .filter((group) => group.modules.length);
+  const shown = items.filter(
+    (item) =>
+      (filter === "all" || item.kind === filter) &&
+      item.name.toLocaleLowerCase("da").includes(term),
+  );
 
   return (
-    <>
-      <MindTitle>Medier</MindTitle>
-      <div className="flex max-w-2xl flex-col gap-2">
-        <p>
-          Her tilføjer og udskifter du billeder og links til videoer og filer i modulerne.
-          {all.length
-            ? ` ${filled} af ${all.length} ${all.length === 1 ? "modul" : "moduler"} har medier.`
-            : null}
-        </p>
-        {mind.permissions.announce ? (
-          <p className="text-sm text-muted-foreground">
-            Billeder i nyheder retter du under{" "}
-            <Link href="/mind/announcements" className="font-semibold text-primary underline">
-              Nyheder
-            </Link>
-            .
-          </p>
+    <div className="flex flex-1 flex-col gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-1">
+          <PageTitle>Medier</PageTitle>
+          {canEdit ? (
+            <HelpTooltip
+              label="medier"
+              content={
+                <>
+                  Upload billeder, videoer, lyd, PDF og andre filer. Billeder må højst fylde 20 MB
+                  og andre filer 200 MB.
+                  <span className="pointer-coarse:hidden"> Du kan også trække filer ind på siden.</span>
+                </>
+              }
+            />
+          ) : null}
+        </div>
+        {canEdit ? (
+          <>
+            <input
+              ref={fileInput}
+              type="file"
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              multiple
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                event.target.value = "";
+                if (files.length) void upload(files);
+              }}
+            />
+            <Button
+              type="button"
+              size="lg"
+              disabled={uploading > 0}
+              onClick={() => fileInput.current?.click()}
+            >
+              {uploading ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <UploadIcon data-icon="inline-start" />
+              )}
+              {uploading ? `Uploader (${uploading})` : "Upload"}
+            </Button>
+          </>
         ) : null}
-        {data.canEdit ? null : (
-          <p>Kun brugere med adgang til alle lokationer kan ændre modulerne.</p>
-        )}
-      </div>
-      {all.length ? (
-        <div className="grid gap-3 rounded-4xl bg-card p-4 sm:grid-cols-2">
+      </header>
+      {canEdit ? null : (
+        <p className="text-muted-foreground">
+          Kun brugere med adgang til alle lokationer kan uploade og ændre medier.
+        </p>
+      )}
+
+      {items.length ? (
+        <div className="grid gap-3 sm:grid-cols-2">
           <div className="relative">
             <SearchIcon
               className="pointer-events-none absolute top-3.5 left-3 size-4 text-muted-foreground"
@@ -93,7 +207,7 @@ export function MindMedia() {
             <Input
               type="search"
               appearance="search"
-              aria-label="Søg efter modul"
+              aria-label="Søg efter medie"
               placeholder="Søg"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -106,318 +220,219 @@ export function MindMedia() {
             <OptionSelect id="media-filter" options={filters} value={filter} onChange={setFilter} />
           </div>
         </div>
-      ) : (
-        <p className="rounded-4xl bg-card p-6">
-          Der er ingen moduler endnu. Opret dem under{" "}
-          <Link href="/mind/program" className="font-semibold text-primary underline">
-            Onboardingplan
-          </Link>
-          .
-        </p>
-      )}
-      {all.length && !groups.length ? (
-        <p className="rounded-4xl bg-card p-6">
-          Ingen moduler passer til søgningen eller filteret.
-        </p>
       ) : null}
 
-      {groups.map((group) => (
-        <MindPanel key={group.id} title={group.title ?? "Ikke i planen"}>
-          <ul className="flex flex-col divide-y">
-            {group.modules.map((training) => (
-              <ModuleMedia
-                key={training.id}
-                training={training}
-                canEdit={data.canEdit}
-                onEdit={(type, media) => setEditing({ training, type, media })}
-              />
-            ))}
-          </ul>
-        </MindPanel>
-      ))}
-
-      {editing ? <MediaDialog {...editing} onClose={() => setEditing(undefined)} /> : null}
-    </>
-  );
-}
-
-function ModuleMedia({
-  training,
-  canEdit,
-  onEdit,
-}: {
-  training: Training;
-  canEdit: boolean;
-  onEdit: (type: Media["type"], media: Media | null) => void;
-}) {
-  const images = training.media.flatMap((item) => (item.type === "image" ? [item] : []));
-  const links = training.media.flatMap((item) => (item.type === "link" ? [item] : []));
-  return (
-    <li className="flex flex-col gap-4 py-5 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-48 flex-1 flex-col">
-          <h3 className="flex flex-wrap items-center gap-2 font-bold wrap-break-word">
-            <Link
-              href={`/mind/modules/${training.id}`}
-              className="flex min-h-11 items-center rounded-lg text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
-            >
-              {training.title}
-            </Link>
-            {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
-          </h3>
-          {training.summary ? (
-            <p className="max-w-2xl text-sm text-muted-foreground">{training.summary}</p>
-          ) : null}
-        </div>
-        {canEdit ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              aria-label={`Tilføj billede til ${training.title}`}
-              onClick={() => onEdit("image", null)}
-            >
-              <ImagePlusIcon data-icon="inline-start" />
-              Tilføj billede
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              aria-label={`Tilføj link til ${training.title}`}
-              onClick={() => onEdit("link", null)}
-            >
-              <LinkIcon data-icon="inline-start" />
-              Tilføj link
-            </Button>
-          </div>
-        ) : null}
-      </div>
-      {images.length ? (
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {images.map((item) => (
-            <li key={item.id} className="flex min-w-0 flex-col gap-2">
-              {item.imageUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
-                <img
-                  src={item.imageUrl}
-                  alt={item.alt}
-                  loading="lazy"
-                  className="aspect-video w-full rounded-lg bg-muted object-contain"
-                />
-              ) : (
-                <span className="grid aspect-video place-items-center rounded-lg bg-muted">
-                  <ImageIcon className="size-8 text-muted-foreground" aria-hidden="true" />
-                </span>
-              )}
-              <p className="line-clamp-2 flex-1 text-sm wrap-break-word text-muted-foreground">
-                {item.caption || item.alt}
-              </p>
-              {canEdit ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  aria-label={`Redigér billede: ${item.alt}`}
-                  onClick={() => onEdit("image", item)}
-                >
-                  <PencilIcon data-icon="inline-start" />
-                  Redigér
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {links.length ? (
-        <ul className="flex flex-col gap-2">
-          {links.map((item) => (
-            <li
-              key={item.id}
-              className="flex items-center justify-between gap-3 rounded-lg bg-muted p-2 pl-4"
-            >
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
+      {shown.length ? (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {shown.map((item) => (
+            <li key={item.id} className="min-w-0">
+              <button
+                type="button"
+                onClick={() => setOpen(item)}
+                className="flex w-full flex-col overflow-hidden rounded-lg border bg-card text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
               >
-                <span className="font-semibold wrap-break-word text-primary">
-                  {item.label}
-                  <span className="sr-only"> (åbner i ny fane)</span>
+                <Thumbnail media={item} />
+                <span className="flex w-full min-w-0 flex-col p-2">
+                  <span className="truncate text-sm font-medium">{item.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{describe(item)}</span>
                 </span>
-                <span className="truncate text-sm text-muted-foreground">{item.url}</span>
-              </a>
-              {canEdit ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Redigér link: ${item.label}`}
-                  onClick={() => onEdit("link", item)}
-                >
-                  <PencilIcon />
-                </Button>
-              ) : null}
+              </button>
             </li>
           ))}
         </ul>
+      ) : (
+        <Empty appearance="outlined">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              {items.length ? <SearchIcon /> : <ImageIcon />}
+            </EmptyMedia>
+            <EmptyTitle>{items.length ? "Ingen resultater" : "Ingen medier endnu"}</EmptyTitle>
+            <EmptyDescription>
+              {items.length
+                ? "Ingen medier passer til søgningen eller filteret."
+                : canEdit
+                  ? "Upload billeder, videoer og andre filer."
+                  : "Der er ikke uploadet filer endnu."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+
+      {dragging ? (
+        <div className="pointer-events-none fixed inset-2 z-50 flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/90 font-medium">
+          <UploadIcon aria-hidden="true" />
+          Slip for at uploade
+        </div>
       ) : null}
-    </li>
+      {open ? (
+        <MediaDialog media={open} canEdit={canEdit} onClose={() => setOpen(undefined)} />
+      ) : null}
+    </div>
   );
 }
 
-function MediaDialog({ training, type, media, onClose }: Editing & { onClose: () => void }) {
-  const save = useMutation(api.mind.media.save);
+function Thumbnail({ media }: { media: Media }) {
+  // Browsers cannot show every format, such as HEIC and AVI.
+  const [failed, setFailed] = useState(false);
+  const Icon = kinds[media.kind].icon;
+  const shown = media.url && !failed;
+  return (
+    <span className="relative grid aspect-square w-full place-items-center overflow-hidden bg-muted text-muted-foreground">
+      {shown && media.kind === "image" ? (
+        // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+        <img
+          src={media.url ?? undefined}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="absolute size-full object-cover"
+        />
+      ) : shown && media.kind === "video" ? (
+        <>
+          <video
+            src={`${media.url}#t=0.1`}
+            muted
+            playsInline
+            preload="metadata"
+            onError={() => setFailed(true)}
+            className="absolute size-full object-cover"
+          />
+          <span className="relative rounded-full bg-card p-3 text-foreground">
+            <PlayIcon className="size-5" aria-hidden="true" />
+          </span>
+        </>
+      ) : (
+        <Icon className="size-10" aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
+function Preview({ media }: { media: Media }) {
+  const [failed, setFailed] = useState(false);
+  if (!media.url) return <p>Filen kunne ikke hentes.</p>;
+  // Phones without a built-in PDF viewer get the button below instead of an empty frame.
+  if (media.format === "PDF" && navigator.pdfViewerEnabled) {
+    return (
+      <iframe
+        src={`${media.url}#navpanes=0`}
+        title={media.name}
+        className="h-128 w-full rounded-lg border bg-muted"
+      />
+    );
+  }
+  if (failed || media.kind === "file") {
+    return <p className="text-muted-foreground">Filen kan ikke vises her. Åbn den i stedet.</p>;
+  }
+  if (media.kind === "image") {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+      <img
+        src={media.url}
+        alt={media.name}
+        onError={() => setFailed(true)}
+        className="max-h-96 w-full rounded-lg bg-muted object-contain"
+      />
+    );
+  }
+  if (media.kind === "audio") {
+    return (
+      <audio src={media.url} controls onError={() => setFailed(true)} className="w-full" />
+    );
+  }
+  return (
+    <video
+      src={media.url}
+      controls
+      playsInline
+      preload="metadata"
+      onError={() => setFailed(true)}
+      className="max-h-96 w-full rounded-lg bg-muted"
+    />
+  );
+}
+
+function MediaDialog({
+  media,
+  canEdit,
+  onClose,
+}: {
+  media: Media;
+  canEdit: boolean;
+  onClose: () => void;
+}) {
+  const rename = useMutation(api.mind.media.rename);
   const remove = useMutation(api.mind.media.remove);
   const { pending, run } = useSave();
-  const [id] = useState(() => media?.id ?? crypto.randomUUID());
-  const [uploading, setUploading] = useState(false);
-  const image = media?.type === "image" ? media : null;
-  const link = media?.type === "link" ? media : null;
-  const [storageId, setStorageId] = useState<Id<"_storage"> | null>(image?.storageId ?? null);
-  const [alt, setAlt] = useState(image?.alt ?? "");
-  const [caption, setCaption] = useState(image?.caption ?? "");
-  const [label, setLabel] = useState(link?.label ?? "");
-  const [url, setUrl] = useState(link?.url ?? "");
-  const name = type === "image" ? "billede" : "link";
-  const isNew = !media;
-  const busy = pending || uploading;
-
-  async function submit() {
-    const done = await run(
-      async () => {
-        if (type === "link") {
-          await save({ moduleId: training.id, isNew, block: { id, type, label, url } });
-        } else if (storageId) {
-          await save({
-            moduleId: training.id,
-            isNew,
-            block: { id, type, storageId, alt, caption },
-          });
-        }
-      },
-      {
-        success: type === "image" ? "Billedet er gemt" : "Linket er gemt",
-        failure: "Ændringen kunne ikke gemmes. Prøv igen.",
-      },
-    );
-    if (done) onClose();
-  }
+  const [name, setName] = useState(media.name);
+  const changed = name.trim() !== media.name;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto">
+    <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
+      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{media ? `Redigér ${name}` : `Tilføj ${name}`}</DialogTitle>
-          <DialogDescription>
-            <span className="block font-semibold">Modul: {training.title}</span>
-            {training.status === "published"
-              ? "Medarbejderne ser ændringen, så snart du gemmer."
-              : "Modulet er en kladde. Medarbejderne ser ændringen, når det bliver udgivet."}
-          </DialogDescription>
+          <DialogTitle className="mr-8 wrap-break-word">{media.name}</DialogTitle>
+          <DialogDescription>{describe(media)}</DialogDescription>
         </DialogHeader>
-        <form
-          className="flex flex-col gap-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          {type === "image" ? (
-            <FieldGroup>
-              <ImageField
-                label="Billede"
-                purpose="module"
-                clearLabel="Skift billede"
-                url={image && storageId === image.storageId ? image.imageUrl : null}
-                onChange={setStorageId}
-                onBusy={setUploading}
+        <Preview media={media} />
+        {media.url ? (
+          <LinkButton
+            href={media.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="outline"
+            size="lg"
+          >
+            <ExternalLinkIcon data-icon="inline-start" />
+            Åbn fil
+          </LinkButton>
+        ) : null}
+        {canEdit ? (
+          <form
+            className="flex flex-col gap-5"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const done = await run(() => rename({ mediaId: media.id, name }), {
+                success: "Navnet er gemt",
+                failure: "Navnet kunne ikke gemmes. Prøv igen.",
+              });
+              if (done) onClose();
+            }}
+          >
+            <Field>
+              <FieldLabel htmlFor="media-name">Navn</FieldLabel>
+              <Input
+                id="media-name"
+                value={name}
+                maxLength={MAX_MEDIA_NAME_LENGTH}
+                onChange={(event) => setName(event.target.value)}
               />
-              <Field>
-                <FieldLabel htmlFor="media-alt">Billedbeskrivelse</FieldLabel>
-                <Input
-                  id="media-alt"
-                  value={alt}
-                  maxLength={200}
-                  onChange={(event) => setAlt(event.target.value)}
-                />
-                <FieldDescription>Læses højt for dem, der ikke kan se billedet.</FieldDescription>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="media-caption">Billedtekst (valgfri)</FieldLabel>
-                <Input
-                  id="media-caption"
-                  value={caption}
-                  maxLength={300}
-                  onChange={(event) => setCaption(event.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-          ) : (
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="media-label">Tekst på knappen</FieldLabel>
-                <Input
-                  id="media-label"
-                  value={label}
-                  maxLength={120}
-                  onChange={(event) => setLabel(event.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="media-url">Link til video eller fil</FieldLabel>
-                <Input
-                  id="media-url"
-                  type="url"
-                  value={url}
-                  maxLength={500}
-                  onChange={(event) => setUrl(event.target.value)}
-                />
-                <FieldDescription>Skal starte med https://</FieldDescription>
-              </Field>
-            </FieldGroup>
-          )}
-          {media ? null : (
-            <p className="text-sm text-muted-foreground">
-              {type === "image" ? "Billedet" : "Linket"} bliver sat ind nederst i modulet. Du kan
-              flytte det under Onboardingplan.
-            </p>
-          )}
-          <DialogFooter>
-            {media ? (
+            </Field>
+            <DialogFooter>
               <ConfirmButton
                 size="lg"
-                disabled={busy}
-                title={type === "image" ? "Vil du slette billedet?" : "Vil du slette linket?"}
-                description={`Det forsvinder fra modulet ${training.title}.`}
-                confirm={type === "image" ? "Slet billede" : "Slet link"}
+                disabled={pending}
+                title="Vil du slette mediet?"
+                description={`${media.name} bliver slettet og kan ikke gendannes.`}
+                confirm="Slet"
                 onConfirm={async () => {
-                  const done = await run(
-                    () => remove({ moduleId: training.id, blockId: media.id }),
-                    {
-                      success: type === "image" ? "Billedet er slettet" : "Linket er slettet",
-                      failure: `${type === "image" ? "Billedet" : "Linket"} kunne ikke slettes. Prøv igen.`,
-                    },
-                  );
+                  const done = await run(() => remove({ mediaId: media.id }), {
+                    success: "Mediet er slettet",
+                    failure: "Mediet kunne ikke slettes. Prøv igen.",
+                  });
                   if (done) onClose();
                   return done;
                 }}
               >
-                {type === "image" ? "Slet billede" : "Slet link"}
+                Slet
               </ConfirmButton>
-            ) : null}
-            <Button
-              type="submit"
-              size="lg"
-              disabled={
-                busy ||
-                (type === "image" ? !storageId || !alt.trim() : !label.trim() || !url.trim())
-              }
-            >
-              {pending ? <Spinner data-icon="inline-start" /> : null}
-              {type === "image" ? "Gem billede" : "Gem link"}
-            </Button>
-          </DialogFooter>
-        </form>
+              <Button type="submit" size="lg" disabled={pending || !name.trim() || !changed}>
+                {pending ? <Spinner data-icon="inline-start" /> : null}
+                Gem navn
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

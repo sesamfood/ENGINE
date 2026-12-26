@@ -153,35 +153,86 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
     );
   }
   if (context.status === "noAccess") {
+    return <NoAccess message={context.message} signOut={signOut} />;
+  }
+  const isMedia = pathname === "/mind/media";
+  if (isMedia && !context.permissions.content) {
     return (
-      <FullPage>
-        <Empty className="max-w-md">
-          <EmptyHeader>
-            <EmptyTitle>Du kan ikke åbne SESAM MIND</EmptyTitle>
-            <EmptyDescription>
-              {context.message}. Spørg din leder, hvis du mener, det er en fejl.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <div className="flex flex-wrap justify-center gap-2">
-              <LinkButton href="/">Gå til forsiden</LinkButton>
-              <Button type="button" variant="outline" onClick={signOut}>
-                Log ud
-              </Button>
-            </div>
-          </EmptyContent>
-        </Empty>
-      </FullPage>
+      <NoAccess
+        message="Du har ikke adgang til Medier"
+        canOpenEngine={context.hasEngine}
+        signOut={signOut}
+      />
     );
   }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
       {pathname === "/mind/welcome" ? (
         <main className="min-h-svh bg-canvas">{children}</main>
+      ) : isMedia ? (
+        <MediaFrame>{children}</MediaFrame>
       ) : (
         <Navigation>{children}</Navigation>
       )}
     </MindContext.Provider>
+  );
+}
+
+function NoAccess({
+  message,
+  canOpenEngine = true,
+  signOut,
+}: {
+  message: string;
+  canOpenEngine?: boolean;
+  signOut: () => void;
+}) {
+  return (
+    <FullPage>
+      <Empty className="max-w-md">
+        <EmptyHeader>
+          <EmptyTitle>Du kan ikke åbne SESAM MIND</EmptyTitle>
+          <EmptyDescription>
+            {message}. Spørg din leder, hvis du mener, det er en fejl.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap justify-center gap-2">
+            {canOpenEngine ? <LinkButton href="/">Gå til forsiden</LinkButton> : null}
+            <Button type="button" variant="outline" onClick={signOut}>
+              Log ud
+            </Button>
+          </div>
+        </EmptyContent>
+      </Empty>
+    </FullPage>
+  );
+}
+
+/** The media page stands alone, in ENGINE's style and without the MIND navigation. */
+function MediaFrame({ children }: { children: ReactNode }) {
+  const mind = useMind();
+  return (
+    <div className="flex min-h-svh flex-col bg-background">
+      <header className="sticky top-0 z-40 border-b bg-background">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center px-4 sm:px-6">
+          {mind.hasEngine ? (
+            <LinkButton href="/" variant="outline" size="lg">
+              <ArrowLeftIcon data-icon="inline-start" />
+              Gå til ENGINE
+            </LinkButton>
+          ) : (
+            <Button type="button" variant="outline" size="lg" onClick={mind.signOut}>
+              <LogOutIcon data-icon="inline-start" />
+              Log ud
+            </Button>
+          )}
+        </div>
+      </header>
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
+        {children}
+      </main>
+    </div>
   );
 }
 
@@ -254,7 +305,6 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/team")) return mind.showTeam;
   if (pathname.startsWith("/mind/announcements")) return mind.permissions.announce;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
-  if (pathname.startsWith("/mind/media")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
 }

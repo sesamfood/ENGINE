@@ -1,6 +1,7 @@
 import type { PermissionId } from "./auth-permissions";
 import { featureForPath, type FeatureId } from "./features";
 import { kioskDestinations } from "./kiosk";
+import { mindMediaOnly } from "./mind/release";
 import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 const administrationPermissions: PermissionId[] = [
@@ -80,7 +81,11 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees", permission: "employees.schedule" },
     { href: "/employees/directory", permission: "employees.directory" },
   ],
-  mind: [{ href: "/mind", permission: "mind.use" }],
+  mind: [
+    mindMediaOnly
+      ? { href: "/mind/media", permission: "mind.content" }
+      : { href: "/mind", permission: "mind.use" },
+  ],
   organization: administrationPermissions.map((permission) => ({
     href: "/administration",
     permission,
