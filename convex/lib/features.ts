@@ -16,6 +16,7 @@ export const featureIds = [
   "staffFood",
   "count",
   "employees",
+  "mind",
 ] as const;
 
 export const featureIdValidator = v.union(
@@ -190,6 +191,13 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "finance.editBankBalance": null,
   "employees.schedule": "employees",
   "employees.directory": "employees",
+  "mind.use": "mind",
+  "mind.announce": "mind",
+  "mind.content": "mind",
+  "mind.people": "mind",
+  "mind.contactData": "mind",
+  "mind.payrollData": "mind",
+  "mind.settings": "mind",
   "catalog.manage": null,
   "locations.manage": null,
   "count.settings": null,

@@ -603,6 +603,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
             await requireActiveOrganization(ctx, invitation.organizationId);
             await requireNoOrganizationMembership(ctx, user.id);
           },
+          afterAcceptInvitation: async ({ invitation, member }) => {
+            await requireActionCtx(ctx).runMutation(
+              internal.mind.lifecycle.acceptInvitation,
+              { invitationId: invitation.id, userId: member.userId },
+            );
+          },
           afterRemoveMember: async ({ member }) => {
             await requireActionCtx(ctx).runMutation(
               internal.access.removeMemberLocationAccess,

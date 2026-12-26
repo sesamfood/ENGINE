@@ -22,6 +22,7 @@ import {
   requireOrganization,
   requireOrganizationAdmin,
 } from "./lib/auth";
+import { ORGANIZATION_MEMBERSHIP_LIMIT } from "./lib/memberLifecycle";
 import { assertApiKeyRoleWithinCeiling } from "./lib/roles";
 
 const pageIds = new Set<string>(kioskDestinations.map((page) => page.id));
@@ -260,7 +261,7 @@ export const listAccounts = query({
     const members = await adapter.findMany<Member>({
       model: "member",
       where: [{ field: "organizationId", value: organizationId }],
-      limit: 100,
+      limit: ORGANIZATION_MEMBERSHIP_LIMIT,
     });
     const result = [];
     for (const member of members) {

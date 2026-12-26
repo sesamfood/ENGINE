@@ -29,10 +29,13 @@ export function InvitationCard({
   invitationId,
   email,
   hasAccount,
+  redirectTo,
 }: {
   invitationId: string;
   email: string;
   hasAccount: boolean;
+  /** Where to go once the invitation is accepted. */
+  redirectTo: string;
 }) {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
@@ -52,7 +55,7 @@ export function InvitationCard({
       .acceptInvitation({ invitationId })
       .then((result) => {
         if (!result.error && result.data) {
-          router.replace("/");
+          router.replace(redirectTo);
           router.refresh();
           return;
         }
@@ -63,7 +66,7 @@ export function InvitationCard({
         }
 
         if (result.error && isExistingMemberError(result.error)) {
-          router.replace("/");
+          router.replace(redirectTo);
           router.refresh();
           return;
         }
@@ -88,7 +91,7 @@ export function InvitationCard({
             "Invitationen kunne ikke accepteres. Kontrollér forbindelsen og prøv igen.",
         });
       });
-  }, [invitationId, router, session]);
+  }, [invitationId, redirectTo, router, session]);
 
   async function signOut() {
     setSigningOut(true);

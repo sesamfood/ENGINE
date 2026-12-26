@@ -24,6 +24,8 @@ const shelllessRoutes = [
   "/help",
   "/platform",
   "/oauth",
+  // SESAM MIND has its own shell, so staff there never load anything from ENGINE.
+  "/mind",
 ];
 
 // Only these may reuse the last organization's colors. Shared dashboards and
@@ -102,8 +104,7 @@ export function AppRouteShell({ children }: { children: ReactNode }) {
   const shellless = matchesRoute(shelllessRoutes, pathname);
   const requiresAuth =
     !shellless ||
-    pathname === "/onboarding" ||
-    Boolean(pathname?.startsWith("/platform"));
+    matchesRoute(["/onboarding", "/platform", "/mind"], pathname);
 
   if (requiresAuth && !isLoading && !isAuthenticated) {
     return <AuthenticationRecovery />;

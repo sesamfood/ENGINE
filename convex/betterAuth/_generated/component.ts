@@ -2958,7 +2958,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "query",
         "internal",
         { limit: number; organizationId: string },
-        Array<{ email: string; name: string; userId: string }>,
+        Array<{
+          email: string;
+          isKioskAccount: boolean;
+          name: string;
+          role: string;
+          userId: string;
+        }>,
         Name
       >;
       organization: FunctionReference<

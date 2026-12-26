@@ -48,6 +48,8 @@ export function StoredOrganizationTheme({ children }: { children: ReactNode }) {
   return children;
 }
 
+type Branding = { theme: Parameters<typeof getOrganizationThemeCssVariables>[0] | null };
+
 export function OrganizationTheme({ children }: { children: ReactNode }) {
   const boot = useShellBoot();
   const organization = useActiveOrganization();
@@ -57,8 +59,12 @@ export function OrganizationTheme({ children }: { children: ReactNode }) {
     !boot && organization.data && isAuthenticated ? {} : "skip",
   );
   // Without an organization this stays undefined and keeps the stored theme.
-  const branding = boot ? boot.data?.organization?.branding : standaloneBranding;
+  useBrandingTheme(boot ? boot.data?.organization?.branding : standaloneBranding);
+  return children;
+}
 
+/** Applies the organization's colors. Pass undefined while the branding loads. */
+export function useBrandingTheme(branding: Branding | undefined) {
   useEffect(() => {
     const root = document.documentElement;
     let variables: Record<string, string> | null = null;
@@ -91,6 +97,4 @@ export function OrganizationTheme({ children }: { children: ReactNode }) {
       }
     };
   }, [branding]);
-
-  return children;
 }

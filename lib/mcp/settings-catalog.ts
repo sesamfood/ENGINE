@@ -107,7 +107,7 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
       whenToUse:
         "Brug som første trin ved opsætning af en ny organisation for at skjule moduler, kæden endnu ikke bruger.",
       questionsToAsk: [
-        "Hvilke driftsmoduler skal medarbejderne bruge i hverdagen (fx Count, Waste, Bestilling, Transfer, Food safety, Staff food, Datomærkning, Varemodtagelse, Udgift, Salg, Medarbejdere, Dashboard)?",
+        "Hvilke driftsmoduler skal medarbejderne bruge i hverdagen (fx Count, Waste, Bestilling, Transfer, Food safety, Staff food, Datomærkning, Varemodtagelse, Udgift, Salg, Medarbejdere, Dashboard, SESAM MIND)?",
         "Skal visse moduler først slås til senere, når lokationerne er klar?",
       ],
       recommendedDefaults:

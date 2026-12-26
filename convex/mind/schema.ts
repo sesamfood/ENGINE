@@ -1,0 +1,253 @@
+import { defineTable } from "convex/server";
+import { v } from "convex/values";
+
+const itemValidator = v.object({
+  id: v.string(),
+  term: v.string(),
+  explanation: v.string(),
+});
+
+export const imageBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("image"),
+  storageId: v.id("_storage"),
+  alt: v.string(),
+  caption: v.string(),
+});
+
+export const linkBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("link"),
+  label: v.string(),
+  url: v.string(),
+});
+
+// The training format. Checklists, questions and exercises are signed off by the
+// onboarder; the rest is reading material.
+export const moduleBlockValidator = v.union(
+  v.object({
+    id: v.string(),
+    type: v.literal("text"),
+    heading: v.string(),
+    body: v.string(),
+  }),
+  v.object({
+    id: v.string(),
+    type: v.literal("why"),
+    body: v.string(),
+  }),
+  v.object({
+    id: v.string(),
+    type: v.literal("checklist"),
+    heading: v.string(),
+    items: v.array(itemValidator),
+  }),
+  v.object({
+    id: v.string(),
+    type: v.literal("questions"),
+    items: v.array(v.object({ id: v.string(), text: v.string() })),
+  }),
+  v.object({
+    id: v.string(),
+    type: v.literal("exercise"),
+    title: v.string(),
+    instructions: v.string(),
+    criteria: v.string(),
+  }),
+  imageBlockValidator,
+  linkBlockValidator,
+);
+
+export const moduleStatusValidator = v.union(
+  v.literal("draft"),
+  v.literal("published"),
+);
+
+export const moduleContentFields = {
+  title: v.string(),
+  summary: v.string(),
+  minutes: v.number(),
+  required: v.boolean(),
+  status: moduleStatusValidator,
+  blocks: v.array(moduleBlockValidator),
+};
+
+export const stageKindValidator = v.union(
+  v.literal("introduction"),
+  v.literal("shift"),
+  v.literal("checkin"),
+);
+
+export const stageValidator = v.object({
+  id: v.string(),
+  kind: stageKindValidator,
+  title: v.string(),
+  goal: v.string(),
+  // What the onboarder must see before the stage counts as learned.
+  verify: v.string(),
+  // Check-ins only: day in the employment, where the start date is day 1.
+  day: v.union(v.number(), v.null()),
+  moduleIds: v.array(v.id("mindModules")),
+});
+
+export const avatarValidator = v.object({
+  skin: v.string(),
+  hair: v.string(),
+  hairColor: v.string(),
+  face: v.string(),
+  outfit: v.string(),
+  accessory: v.string(),
+});
+
+export const announcementCategoryValidator = v.union(
+  v.literal("important"),
+  v.literal("news"),
+  v.literal("event"),
+  v.literal("culture"),
+);
+
+export const announcementFields = {
+  title: v.string(),
+  category: announcementCategoryValidator,
+  slides: v.array(
+    v.object({
+      text: v.string(),
+      storageId: v.union(v.id("_storage"), v.null()),
+      alt: v.string(),
+    }),
+  ),
+  requireAck: v.boolean(),
+  publishAt: v.number(),
+  // null reaches the whole organization.
+  locationIds: v.union(v.array(v.id("locations")), v.null()),
+};
+
+export const recordGroupValidator = v.union(
+  v.literal("payroll"),
+  v.literal("contact"),
+);
+
+export const mindTables = {
+  mindSettings: defineTable({
+    organizationId: v.string(),
+    // Legal name of the data controller, shown in the privacy notice.
+    controllerName: v.string(),
+    privacyContact: v.string(),
+    payrollRetentionMonths: v.number(),
+    recordRetentionMonths: v.number(),
+    updatedAt: v.number(),
+  }).index("by_organizationId", ["organizationId"]),
+
+  mindModules: defineTable({
+    organizationId: v.string(),
+    ...moduleContentFields,
+    updatedAt: v.number(),
+    updatedByName: v.string(),
+  }).index("by_organizationId", ["organizationId"]),
+
+  mindPrograms: defineTable({
+    organizationId: v.string(),
+    stages: v.array(stageValidator),
+    updatedAt: v.number(),
+    updatedByName: v.string(),
+  }).index("by_organizationId", ["organizationId"]),
+
+  mindAnnouncements: defineTable({
+    organizationId: v.string(),
+    ...announcementFields,
+    createdByUserId: v.string(),
+    createdByName: v.string(),
+    updatedAt: v.number(),
+  }).index("by_organizationId_and_publishAt", ["organizationId", "publishAt"]),
+
+  // One row per image in a module or announcement, so storage cleanup can find it.
+  mindImages: defineTable({
+    organizationId: v.string(),
+    ownerId: v.string(),
+    storageId: v.id("_storage"),
+  })
+    .index("by_organizationId_and_ownerId", ["organizationId", "ownerId"])
+    .index("by_storageId", ["storageId"]),
+
+  // Personal data below. Never copied to test organizations.
+  mindEmployees: defineTable({
+    organizationId: v.string(),
+    status: v.union(
+      v.literal("invited"),
+      v.literal("active"),
+      v.literal("ended"),
+    ),
+    name: v.string(),
+    email: v.string(),
+    userId: v.optional(v.string()),
+    invitationId: v.optional(v.string()),
+    title: v.string(),
+    locationId: v.id("locations"),
+    onboarderUserId: v.optional(v.string()),
+    storeLeadUserId: v.optional(v.string()),
+    startDate: v.string(),
+    hoursPerWeek: v.number(),
+    // The person in the synced shift plan.
+    scheduleEmployeeId: v.optional(v.id("employees")),
+    avatar: v.optional(avatarValidator),
+    noticeVersion: v.optional(v.string()),
+    noticeAt: v.optional(v.number()),
+    infoSubmittedAt: v.optional(v.number()),
+    stageDates: v.array(v.object({ stageId: v.string(), date: v.string() })),
+    // Mirrors mindSignoffs.approvedAt, so lists can show progress without reading them.
+    approvedModuleIds: v.array(v.id("mindModules")),
+    createdAt: v.number(),
+    endedAt: v.optional(v.number()),
+  })
+    .index("by_organizationId", ["organizationId"])
+    .index("by_organizationId_and_userId", ["organizationId", "userId"])
+    .index("by_organizationId_and_locationId", ["organizationId", "locationId"])
+    .index("by_invitationId", ["invitationId"])
+    .index("by_status_and_createdAt", ["status", "createdAt"]),
+
+  // Kept apart from the training data and encrypted. See mind/crypto.ts.
+  mindRecords: defineTable({
+    organizationId: v.string(),
+    employeeId: v.id("mindEmployees"),
+    group: recordGroupValidator,
+    payload: v.string(),
+    updatedAt: v.number(),
+  }).index("by_organizationId_and_employeeId_and_group", [
+    "organizationId",
+    "employeeId",
+    "group",
+  ]),
+
+  mindSignoffs: defineTable({
+    organizationId: v.string(),
+    employeeId: v.id("mindEmployees"),
+    moduleId: v.id("mindModules"),
+    // Labels are copied, so later edits to a module do not change what was signed.
+    moduleTitle: v.string(),
+    ticks: v.array(
+      v.object({
+        itemId: v.string(),
+        label: v.string(),
+        byUserId: v.string(),
+        byName: v.string(),
+        at: v.number(),
+      }),
+    ),
+    approvedAt: v.optional(v.number()),
+    approvedByUserId: v.optional(v.string()),
+    approvedByName: v.optional(v.string()),
+  }).index("by_organizationId_and_employeeId_and_moduleId", [
+    "organizationId",
+    "employeeId",
+    "moduleId",
+  ]),
+
+  mindAnnouncementReads: defineTable({
+    organizationId: v.string(),
+    announcementId: v.id("mindAnnouncements"),
+    userId: v.string(),
+    at: v.number(),
+  })
+    .index("by_organizationId_and_userId", ["organizationId", "userId"])
+    .index("by_announcementId_and_userId", ["announcementId", "userId"]),
+};
