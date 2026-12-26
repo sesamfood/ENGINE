@@ -273,6 +273,7 @@ export const getContext = query({
     currency: v.string(),
     historyStartAt: v.number(),
     historyEndAt: v.number(),
+    historyRevision: v.string(),
     warning: v.union(v.string(), v.null()),
     openingDays: v.array(forecastOpeningDayValidator),
     environment: v.object({
@@ -355,6 +356,7 @@ export const getContext = query({
       },
       historyStartAt: history.from,
       historyEndAt: history.to,
+      historyRevision: `${status?.mappingRevision ?? 0}:${status?.recalculation?.completedAt ?? 0}:${status?.unmappedQuantity ?? 0}`,
       warning:
         !integration?.enabled ||
         !integration.stockSyncEnabled ||

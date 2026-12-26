@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getFunctionName, type PaginationResult } from "convex/server";
+import {
+  getFunctionName,
+  makeFunctionReference,
+  type PaginationResult,
+} from "convex/server";
 import { convexToJson, jsonToConvex, type JSONValue, type Value } from "convex/values";
 import {
   useConvex,
@@ -134,7 +138,7 @@ export function useCompleteCatalog<Query extends PaginatedQueryReference>(
   return products;
 }
 
-const HISTORICAL_CACHE_TTL_MS = 10 * 60 * 1_000;
+const HISTORICAL_CACHE_TTL_MS = 2 * 60 * 60 * 1_000;
 const HISTORICAL_CACHE_MAX_ENTRIES = 60;
 const historicalCache = new Map<string, { data: unknown[]; expiresAt: number }>();
 const historicalInFlight = new Map<string, Promise<unknown[]>>();
@@ -149,38 +153,43 @@ function readHistoricalCache<T>(key: string): T[] | undefined {
   return entry.data as T[];
 }
 
-function writeHistoricalCache(key: string, data: unknown[]) {
+function writeHistoricalCache(key: string, data: unknown[], ttlMs: number) {
   if (historicalCache.size >= HISTORICAL_CACHE_MAX_ENTRIES) {
     const oldest = historicalCache.keys().next().value;
     if (oldest !== undefined) historicalCache.delete(oldest);
   }
   historicalCache.set(key, {
     data,
-    expiresAt: Date.now() + HISTORICAL_CACHE_TTL_MS,
+    expiresAt: Date.now() + ttlMs,
   });
 }
 
 // Point-in-time paginated fetch for completed historical windows (such as
-// 90-day ordering history) that do not need live reactive subscriptions.
+// 90-day ordering history) or rankings that do not need live reactive subscriptions.
 export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
   query: Query,
   args: ListArgs<Query> | ListArgs<Query>[] | "skip",
   pageSize = COMPLETE_CATALOG_PAGE_SIZE,
+  options?: { ttlMs?: number; cacheTag?: string },
 ): PaginatedQueryItem<Query>[] | undefined {
   const convex = useConvex();
   const organizationId = useActiveOrganization().data?.id;
   const userId = useShellBoot()?.data?.userId ?? null;
+  const ttlMs = options?.ttlMs ?? HISTORICAL_CACHE_TTL_MS;
+  const cacheTag = options?.cacheTag ?? "";
+  const functionName = getFunctionName(query);
   const parts = args === "skip" ? [] : Array.isArray(args) ? args : [args];
   const partsJson =
     args !== "skip" ? JSON.stringify(parts.map((part) => convexToJson(part))) : null;
   const key =
     partsJson !== null && organizationId
       ? JSON.stringify([
-          getFunctionName(query),
+          functionName,
           partsJson,
           userId,
           organizationId,
           pageSize,
+          cacheTag,
         ])
       : null;
 
@@ -191,19 +200,34 @@ export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
     error: Error | null;
   }>(() => ({
     key,
-    items: key ? readHistoricalCache<Item>(key) : undefined,
+    items: key && ttlMs > 0 ? readHistoricalCache<Item>(key) : undefined,
     error: null,
   }));
 
   useEffect(() => {
     if (key === null || partsJson === null) return;
-    const cached = readHistoricalCache<Item>(key);
-    if (cached !== undefined) return;
     let cancelled = false;
+
+    const cached = ttlMs > 0 ? readHistoricalCache<Item>(key) : undefined;
+    if (cached !== undefined) {
+      queueMicrotask(() => {
+        if (!cancelled) {
+          setState((prev) =>
+            prev.key === key && prev.items === cached && prev.error === null
+              ? prev
+              : { key, items: cached, error: null },
+          );
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const currentParts = (JSON.parse(partsJson) as JSONValue[]).map(
       (part) => jsonToConvex(part) as ListArgs<Query>,
     );
+    const queryRef = makeFunctionReference<"query">(functionName);
     let promise = historicalInFlight.get(key) as Promise<Item[]> | undefined;
     if (!promise) {
       const fetchPart = async (part: ListArgs<Query>): Promise<Item[]> => {
@@ -212,14 +236,14 @@ export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
           let cursor: string | null = null;
           try {
             while (true) {
-              const result = (await convex.query(query, {
+              const result = (await convex.query(queryRef, {
                 ...part,
                 paginationOpts: {
                   numItems: pageSize,
                   cursor,
                   ...(attempt ? { id: attempt } : {}),
                 },
-              } as never)) as PaginationResult<Item>;
+              })) as PaginationResult<Item>;
               collected.push(...result.page);
               if (result.isDone) return collected;
               cursor = result.continueCursor;
@@ -240,7 +264,7 @@ export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
       promise = Promise.all(currentParts.map(fetchPart))
         .then((pages) => {
           const merged = pages.flat();
-          writeHistoricalCache(key, merged);
+          if (ttlMs > 0) writeHistoricalCache(key, merged, ttlMs);
           return merged;
         })
         .finally(() => {
@@ -255,11 +279,16 @@ export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
       },
       (error: unknown) => {
         if (!cancelled) {
-          setState({
-            key,
-            items: undefined,
-            error: error instanceof Error ? error : new Error(String(error)),
-          });
+          setState((prev) =>
+            // Keep previously loaded data for this key rather than crashing on a background refresh failure.
+            prev.key === key && prev.items !== undefined
+              ? prev
+              : {
+                  key,
+                  items: undefined,
+                  error: error instanceof Error ? error : new Error(String(error)),
+                },
+          );
         }
       },
     );
@@ -267,9 +296,10 @@ export function useHistoricalCatalog<Query extends PaginatedQueryReference>(
     return () => {
       cancelled = true;
     };
-  }, [convex, key, pageSize, partsJson, query]);
+  }, [convex, functionName, key, pageSize, partsJson, ttlMs]);
 
   if (state.key === key && state.error) throw state.error;
   if (key === null) return undefined;
-  return state.key === key ? state.items : readHistoricalCache<Item>(key);
+  if (state.key === key && state.items !== undefined) return state.items;
+  return ttlMs > 0 ? readHistoricalCache<Item>(key) : undefined;
 }

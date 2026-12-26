@@ -348,7 +348,6 @@ async function startSync(
     stockOnly?: boolean;
     masterEnabled?: boolean;
     connection?: Doc<"onlinePosLocationIntegrations">;
-    delayMs?: number;
   } = {},
 ) {
   const location = await ctx.db.get("locations", locationId);
@@ -472,18 +471,14 @@ async function startSync(
       ? status.syncedThroughAt - overlapMs
       : now - OVERLAP_MS;
   const to = now;
-  await ctx.scheduler.runAfter(
-    options.delayMs ?? 0,
-    internal.onlinePosSync.syncLocationWindow,
-    {
-      organizationId,
-      locationId,
-      runToken: token,
-      from,
-      to,
-      ...(quiet ? { quiet: true } : {}),
-    },
-  );
+  await ctx.scheduler.runAfter(0, internal.onlinePosSync.syncLocationWindow, {
+    organizationId,
+    locationId,
+    runToken: token,
+    from,
+    to,
+    ...(quiet ? { quiet: true } : {}),
+  });
   return true;
 }
 
@@ -1054,9 +1049,6 @@ export const dispatchEnabledLocations = internalMutation({
       string,
       { enabled: boolean; stockSyncEnabled: boolean }
     >();
-    // Stagger locations within each organization so concurrent batches do not
-    // contend on shared onlinePosSoldProducts / onlinePosModifierPairs rows.
-    const scheduledCountByOrg = new Map<string, number>();
     for (const connection of result.page) {
       let orgState = orgStateByOrg.get(connection.organizationId);
       if (orgState === undefined) {
@@ -1072,14 +1064,11 @@ export const dispatchEnabledLocations = internalMutation({
       }
       if (!orgState.enabled) continue;
       if (args.stockOnly && !orgState.stockSyncEnabled) continue;
-      const orgIndex = scheduledCountByOrg.get(connection.organizationId) ?? 0;
-      scheduledCountByOrg.set(connection.organizationId, orgIndex + 1);
       await startSync(ctx, connection.organizationId, connection.locationId, {
         mode: args.kind,
         stockOnly: args.stockOnly,
         masterEnabled: orgState.enabled,
         connection,
-        delayMs: orgIndex * 3_000,
       });
     }
     if (!result.isDone) {

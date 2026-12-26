@@ -86,7 +86,7 @@ const MAX_DASHBOARDS = 8;
 const MAX_SHARE_NAME = 100;
 const MAX_SHARE_DAYS = 90;
 const CLEANUP_PAGE = 50;
-const MAX_METRIC_BATCH = 3;
+const MAX_METRIC_BATCH = 6;
 
 const dashboardSyncStateValidator = v.union(
   v.literal("queued"),
@@ -1669,6 +1669,10 @@ export const getMetrics = query({
                 hasDynamicSeriesKeys:
                   widget.metric.kind === "custom" &&
                   Boolean(customMetrics.get(widget.metric.id)!.spec.dimension),
+                comparable:
+                  widget.metric.kind !== "builtin" ||
+                  (widget.metric.id !== "headcountToday" &&
+                    widget.metric.id !== "predictedSalesRevenue"),
               },
             ),
             params.scopeTruncated,

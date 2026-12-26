@@ -626,26 +626,39 @@ function Planner({
   const historyRange = context
     ? { from: context.historyStartAt, to: context.historyEndAt }
     : orderHistoryRange(orderDate(asOf, deviceTimeZone), deviceTimeZone);
+  // Staff food rows count towards workDate, so night shifts can register after midnight.
+  const staffFoodRange = {
+    from: historyRange.from,
+    to: historyRange.to + 6 * 3_600_000,
+  };
   const historyFor =
     canPlan && locationId && !supermarket
-      ? (days: number) =>
-          historySlices(historyRange, days).map((slice) => ({
+      ? (days: number, range = historyRange) =>
+          historySlices(range, days).map((slice) => ({
             locationId,
             ...slice,
           }))
       : null;
+  const historyOptions = {
+    ttlMs: context?.warning ? 0 : undefined,
+    cacheTag: context
+      ? `${context.historyRevision}:${context.warning ? "warn" : "ok"}`
+      : "pending",
+  };
   const consumption = useHistoricalCatalog(
     api.ordering.listConsumption,
     historyFor?.(SALES_SLICE_DAYS) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
   const staffFood = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
-    historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
+    historyFor?.(REGISTRATION_SLICE_DAYS, staffFoodRange).map((args) => ({
       ...args,
       source: "staffFood" as const,
     })) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
   const waste = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
@@ -654,6 +667,7 @@ function Planner({
       source: "waste" as const,
     })) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
   const operationalHistory = useMemo(() => {
     function group(rows: NonNullable<typeof staffFood>) {

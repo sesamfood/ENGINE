@@ -5,7 +5,7 @@ import {
   productGridClassName,
 } from "@/components/catalog/product-card-media";
 
-import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
+import { useCompleteCatalog, useHistoricalCatalog } from "@/hooks/use-complete-catalog";
 
 import { usePermission } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -90,41 +90,60 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWasteContext } from "./waste-header";
 
-type ProductViewState = FunctionReturnType<
-  typeof api.waste.listProductViewStatePage
+type ProductConfigRow = FunctionReturnType<
+  typeof api.waste.listProductConfigsPage
 >["page"][number];
+
+const MIN_PRODUCT_HISTORY = 20;
+const RANKINGS_CACHE_TTL_MS = 5 * 60 * 1_000;
 
 // Shows a pin or shortcut change at once. The server's answer replaces it.
 function showConfig(
   store: OptimisticLocalStore,
   { locationId, productId }: { locationId: Id<"locations">; productId: Id<"products"> },
-  change: Partial<NonNullable<ProductViewState["config"]>>,
+  change: Partial<ProductConfigRow>,
 ) {
+  let updated = false;
   updateLoadedQueries(
     store,
-    api.waste.listProductViewStatePage,
-    (result, args) =>
-      args.locationId === locationId &&
-      result.page.some((row) => row.productId === productId)
-        ? {
-            ...result,
-            page: result.page.map((row) =>
-              row.productId === productId
-                ? {
-                    ...row,
-                    config: {
-                      productId,
-                      pinnedAt: null,
-                      shortcutOverrides: null,
-                      ...row.config,
-                      ...change,
-                    },
-                  }
-                : row,
-            ),
-          }
-        : result,
+    api.waste.listProductConfigsPage,
+    (result, args) => {
+      if (args.locationId !== locationId) return result;
+      if (result.page.some((row) => row.productId === productId)) {
+        updated = true;
+        return {
+          ...result,
+          page: result.page.map((row) =>
+            row.productId === productId ? { ...row, ...change } : row,
+          ),
+        };
+      }
+      return result;
+    },
   );
+  if (!updated) {
+    updateLoadedQueries(
+      store,
+      api.waste.listProductConfigsPage,
+      (result, args) => {
+        if (args.locationId !== locationId || args.paginationOpts.cursor !== null) {
+          return result;
+        }
+        return {
+          ...result,
+          page: [
+            ...result.page,
+            {
+              productId,
+              pinnedAt: null,
+              shortcutOverrides: null,
+              ...change,
+            },
+          ],
+        };
+      },
+    );
+  }
 }
 
 type Catalog = NonNullable<
@@ -455,25 +474,48 @@ export function WasteRegistration() {
     api.waste.getViewState,
     locationId ? { locationId, omitProducts: true } : "skip",
   );
-  const productViewState = useCompleteCatalog(
-    api.waste.listProductViewStatePage,
+  const productConfigs = useCompleteCatalog(
+    api.waste.listProductConfigsPage,
     locationId ? { locationId } : "skip",
   );
-  const state = useMemo(
-    () =>
-      viewSettings && productViewState
-        ? {
-            settings: viewSettings.settings,
-            rankings: productViewState.flatMap((product) =>
-              product.ranking ? [product.ranking] : [],
-            ),
-            configs: productViewState.flatMap((product) =>
-              product.config ? [product.config] : [],
-            ),
-          }
-        : undefined,
-    [productViewState, viewSettings],
+  const rankingsCacheTag = viewSettings?.settings.popularityPeriod ?? "";
+  const locationRankings = useHistoricalCatalog(
+    api.waste.listProductRankingsPage,
+    locationId && viewSettings && viewSettings.settings.historyScope !== "organization"
+      ? { locationId, scope: "location" as const }
+      : "skip",
+    undefined,
+    { ttlMs: RANKINGS_CACHE_TTL_MS, cacheTag: rankingsCacheTag },
   );
+  const organizationRankings = useHistoricalCatalog(
+    api.waste.listProductRankingsPage,
+    locationId && viewSettings
+      ? { locationId, scope: "organization" as const }
+      : "skip",
+    undefined,
+    { ttlMs: RANKINGS_CACHE_TTL_MS, cacheTag: rankingsCacheTag },
+  );
+  const state = useMemo(() => {
+    if (!viewSettings || !productConfigs || !organizationRankings) return undefined;
+    const useLocationRankings =
+      viewSettings.settings.historyScope !== "organization";
+    if (useLocationRankings && !locationRankings) return undefined;
+    const rankingsByProduct = new Map(
+      organizationRankings.map((row) => [row.productId, row] as const),
+    );
+    if (useLocationRankings && locationRankings) {
+      for (const row of locationRankings) {
+        if (row.count >= MIN_PRODUCT_HISTORY || !rankingsByProduct.has(row.productId)) {
+          rankingsByProduct.set(row.productId, row);
+        }
+      }
+    }
+    return {
+      settings: viewSettings.settings,
+      rankings: [...rankingsByProduct.values()],
+      configs: productConfigs,
+    };
+  }, [locationRankings, organizationRankings, productConfigs, viewSettings]);
   const registerWaste = useMutation(api.waste.registerWaste);
   const undoWaste = useMutation(api.waste.undoWasteRegistration);
   const setPinned = useMutation(api.waste.setPinned).withOptimisticUpdate(

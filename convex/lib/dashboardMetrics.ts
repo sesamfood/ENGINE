@@ -689,9 +689,9 @@ export async function computeWithComparison(
   params: DashboardMetricParams,
   comparison: ComparisonPeriod,
   compute: (params: DashboardMetricParams) => Promise<MetricResult>,
-  options?: { hasDynamicSeriesKeys?: boolean },
+  options?: { hasDynamicSeriesKeys?: boolean; comparable?: boolean },
 ): Promise<MetricResult> {
-  if (comparison === "previousPeriod") {
+  if (comparison === "previousPeriod" || options?.comparable === false) {
     const current = await compute(params);
     return { ...current, comparison: "previousPeriod" };
   }
@@ -702,10 +702,7 @@ export async function computeWithComparison(
     previousFrom: params.from,
     previousTo: params.from,
   });
-  if (
-    current.emptyMessage !== undefined ||
-    current.series.every((series) => series.previousTotal === null)
-  ) {
+  if (current.emptyMessage !== undefined) {
     return { ...current, comparison: "previousPeriod" };
   }
   const shift = (time: number) =>
@@ -737,8 +734,8 @@ export async function computeWithComparison(
         const previous = lastYearByKey.get(series.key);
         return {
           ...series,
-          previousTotal: series.previousTotal === null ? null : previous?.total ?? null,
-          ...(previous && series.previousTotal !== null
+          previousTotal: previous?.total ?? null,
+          ...(previous
             ? { previousPoints: previous.points.map((point) => ({ t: unshift(point.t), value: point.value })) }
             : {}),
         };
@@ -780,7 +777,7 @@ export async function computeWithComparison(
       const previous = previousByKey.get(series.key);
       return {
         ...series,
-        previousTotal: series.previousTotal === null ? null : previous?.total ?? null,
+        previousTotal: previous?.total ?? null,
       };
     }),
     ...(current.headlinePrevious !== undefined
@@ -1740,7 +1737,8 @@ const badDeliveries: MetricComputer = async (ctx, params) => {
 };
 
 async function countRows(ctx: QueryCtx, params: DashboardMetricParams) {
-  return await cached(params, "counts", async () => {
+  const locationKey = params.locations.map((location) => location.id).join(",");
+  return await cachedShared(params, `counts:${params.organizationId}:${locationKey}`, async () => {
     const parts = await Promise.all(
       params.locations.map((location) =>
         ctx.db
@@ -2498,6 +2496,156 @@ export async function onlinePosDailyCoverage(
   return { from: status?.dailyHistoryFrom ?? -Infinity, through: Infinity };
 }
 
+type RawOnlinePosDailyBatch = {
+  rows: Doc<"salesDaily">[];
+  truncated: boolean;
+  previousAvailable: boolean;
+};
+
+type RawWoltDailyBatch = {
+  rows: Doc<"woltSalesDaily">[];
+  truncated: boolean;
+};
+
+async function readRawOnlinePosDaily(
+  ctx: QueryCtx,
+  params: DashboardMetricParams,
+): Promise<RawOnlinePosDailyBatch> {
+  const locationKey = params.locations.map((location) => location.id).join(",");
+  return await cached(
+    params,
+    `raw-sales-daily:onlinepos:${locationKey}:${params.previousFrom}:${params.to}`,
+    async () => {
+      const rows: Doc<"salesDaily">[] = [];
+      let truncated = false;
+      let previousAvailable = true;
+      const statusCache = params.sharedCache ?? params.cache;
+      const fetchLocation = async (
+        location: DashboardLocation,
+        limit: number,
+      ) => {
+        const coverage = await onlinePosDailyCoverage(ctx, {
+          organizationId: params.organizationId,
+          locationId: location.id,
+          cache: statusCache,
+        });
+        if (params.from < coverage.from) {
+          throw new ConvexError(
+            "Salgsdata i den valgte tidszone dækker ikke hele perioden",
+          );
+        }
+        const locationPreviousAvailable = params.previousFrom >= coverage.from;
+        const locationRows = await ctx.db
+          .query("salesDaily")
+          .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", location.id)
+              .gte("dayStart", Math.max(params.previousFrom, coverage.from))
+              .lt("dayStart", params.to),
+          )
+          .take(limit);
+        return {
+          rows: locationRows,
+          fetchedLength: locationRows.length,
+          previousAvailable: locationPreviousAvailable,
+        };
+      };
+      for (
+        let start = 0;
+        start < params.locations.length;
+        start += LOCATION_BATCH_SIZE
+      ) {
+        const remaining = MAX_ROWS - rows.length;
+        if (remaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const batch = params.locations.slice(start, start + LOCATION_BATCH_SIZE);
+        const cap = Math.ceil((remaining + 1) / batch.length);
+        const parts = await Promise.all(
+          batch.map((location) => fetchLocation(location, cap)),
+        );
+        for (const part of parts) {
+          if (!part.previousAvailable) previousAvailable = false;
+        }
+        if (batch.length === 1) {
+          const part = parts[0];
+          rows.push(...part.rows.slice(0, remaining));
+          if (part.fetchedLength > remaining) {
+            truncated = true;
+            break;
+          }
+          continue;
+        }
+        const batchTotal = parts.reduce((sum, part) => sum + part.rows.length, 0);
+        if (rows.length + batchTotal > MAX_ROWS) {
+          for (const part of parts) {
+            const left = MAX_ROWS - rows.length;
+            if (left <= 0) break;
+            rows.push(...part.rows.slice(0, left));
+          }
+          truncated = true;
+          break;
+        }
+        const saturated: DashboardLocation[] = [];
+        for (let index = 0; index < batch.length; index += 1) {
+          if (parts[index].fetchedLength >= cap) {
+            saturated.push(batch[index]);
+          } else {
+            rows.push(...parts[index].rows);
+          }
+        }
+        for (const location of saturated) {
+          const left = MAX_ROWS - rows.length;
+          if (left <= 0) {
+            truncated = true;
+            break;
+          }
+          const part = await fetchLocation(location, left + 1);
+          if (!part.previousAvailable) previousAvailable = false;
+          rows.push(...part.rows.slice(0, left));
+          if (part.fetchedLength > left) {
+            truncated = true;
+            break;
+          }
+        }
+        if (truncated) break;
+      }
+      return { rows, truncated, previousAvailable };
+    },
+  );
+}
+
+async function readRawWoltDaily(
+  ctx: QueryCtx,
+  params: DashboardMetricParams,
+): Promise<RawWoltDailyBatch> {
+  const locationKey = params.locations.map((location) => location.id).join(",");
+  return await cached(
+    params,
+    `raw-sales-daily:wolt:${locationKey}:${params.previousFrom}:${params.to}`,
+    async () => {
+      const rows = await readSelectedLocationRows(params, (locationId, limit) =>
+        ctx.db
+          .query("woltSalesDaily")
+          .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
+            q
+              .eq("organizationId", params.organizationId)
+              .eq("locationId", locationId)
+              .gte("dayStart", params.previousFrom)
+              .lt("dayStart", params.to),
+          )
+          .take(limit),
+      );
+      return {
+        rows: rows.slice(0, MAX_ROWS),
+        truncated: rows.length > MAX_ROWS,
+      };
+    },
+  );
+}
+
 async function salesDailyRows(
   ctx: QueryCtx,
   params: DashboardMetricParams,
@@ -2508,9 +2656,6 @@ async function salesDailyRows(
 }> {
   const source = params.salesSource ?? "onlinePos";
   return await cached(params, `sales-daily:${source}:${params.previousFrom}:${params.to}`, async () => {
-    const rows: SalesDailyMetricRow[] = [];
-    let truncated = false;
-    let previousAvailable = true;
     const paymentType = salesSourcePaymentType(source);
     const channel = paymentType
       ? "online"
@@ -2528,147 +2673,62 @@ async function salesDailyRows(
         throw new ConvexError("Vælg online betalingstyper i OnlinePOS-indstillingerne");
       }
     }
-    const statusCache = params.sharedCache ?? params.cache;
-    const tasks = salesSourceProviders(source).flatMap((provider) =>
-      params.locations.map((location) => ({ provider, location })),
+    const locationCurrencies = new Map(
+      params.locations.map((location) => [
+        location.id,
+        location.currency || DEFAULT_CURRENCY,
+      ]),
     );
-    const fetchTask = async (
-      provider: MetricSource,
-      location: DashboardLocation,
-      limit: number,
-    ): Promise<{
-      rows: SalesDailyMetricRow[];
-      fetchedLength: number;
-      previousAvailable: boolean;
-    }> => {
-      if (provider === "onlinepos") {
-        const coverage = await onlinePosDailyCoverage(ctx, {
-          organizationId: params.organizationId,
-          locationId: location.id,
-          cache: statusCache,
-        });
-        if (params.from < coverage.from) {
-          throw new ConvexError("Salgsdata i den valgte tidszone dækker ikke hele perioden");
-        }
-        const locationPreviousAvailable = params.previousFrom >= coverage.from;
-        const locationRows = await ctx.db
-          .query("salesDaily")
-          .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
-            q
-              .eq("organizationId", params.organizationId)
-              .eq("locationId", location.id)
-              .gte("dayStart", Math.max(params.previousFrom, coverage.from))
-              .lt("dayStart", params.to),
-          )
-          .take(limit);
-        const mapped: SalesDailyMetricRow[] = [];
-        for (const row of locationRows) {
-          // Days without a breakdown predate retained orders and cannot be split.
-          if (channel && !row.paymentTypes) continue;
-          const totals = channel
-            ? splitPaymentTypes(row.paymentTypes!, onlinePaymentTypes)[channel]
-            : row;
-          mapped.push({
-            locationId: row.locationId,
-            dayStart: row.dayStart,
-            currency: location.currency || DEFAULT_CURRENCY,
-            revenue: totals.revenue,
-            orderCount: totals.orderCount,
-            itemCount: totals.itemCount,
-            canceledCount: 0,
-            totalCount: totals.orderCount,
-          });
-        }
-        return {
-          rows: mapped,
-          fetchedLength: locationRows.length,
-          previousAvailable: locationPreviousAvailable,
-        };
-      }
-      const locationRows = await ctx.db
-        .query("woltSalesDaily")
-        .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
-          q
-            .eq("organizationId", params.organizationId)
-            .eq("locationId", location.id)
-            .gte("dayStart", params.previousFrom)
-            .lt("dayStart", params.to),
-        )
-        .take(limit);
-      return {
-        rows: locationRows.map((row) => ({
+    const providers = salesSourceProviders(source);
+    const [onlinePosRaw, woltRaw] = await Promise.all([
+      providers.includes("onlinepos") ? readRawOnlinePosDaily(ctx, params) : null,
+      providers.includes("wolt") ? readRawWoltDaily(ctx, params) : null,
+    ]);
+    const rows: SalesDailyMetricRow[] = [];
+    if (onlinePosRaw) {
+      for (const row of onlinePosRaw.rows) {
+        // Days without a breakdown predate retained orders and cannot be split.
+        if (channel && !row.paymentTypes) continue;
+        const totals = channel
+          ? splitPaymentTypes(row.paymentTypes!, onlinePaymentTypes)[channel]
+          : row;
+        rows.push({
           locationId: row.locationId,
           dayStart: row.dayStart,
-          currency: row.currency || location.currency || DEFAULT_CURRENCY,
+          currency: locationCurrencies.get(row.locationId) ?? DEFAULT_CURRENCY,
+          revenue: totals.revenue,
+          orderCount: totals.orderCount,
+          itemCount: totals.itemCount,
+          canceledCount: 0,
+          totalCount: totals.orderCount,
+        });
+      }
+    }
+    if (woltRaw) {
+      for (const row of woltRaw.rows) {
+        rows.push({
+          locationId: row.locationId,
+          dayStart: row.dayStart,
+          currency:
+            row.currency ||
+            locationCurrencies.get(row.locationId) ||
+            DEFAULT_CURRENCY,
           revenue: row.revenue,
           orderCount: row.orderCount,
           itemCount: row.itemCount,
           canceledCount: row.canceledCount,
           totalCount: row.totalCount,
-        })),
-        fetchedLength: locationRows.length,
-        previousAvailable: true,
-      };
-    };
-
-    for (let start = 0; start < tasks.length; start += LOCATION_BATCH_SIZE) {
-      const remaining = MAX_ROWS - rows.length;
-      if (remaining <= 0) {
-        truncated = true;
-        break;
+        });
       }
-      const batch = tasks.slice(start, start + LOCATION_BATCH_SIZE);
-      const cap = Math.ceil((remaining + 1) / batch.length);
-      const parts = await Promise.all(
-        batch.map(({ provider, location }) => fetchTask(provider, location, cap)),
-      );
-      for (const part of parts) {
-        if (!part.previousAvailable) previousAvailable = false;
-      }
-      if (batch.length === 1) {
-        const part = parts[0];
-        rows.push(...part.rows.slice(0, remaining));
-        if (part.fetchedLength > remaining) {
-          truncated = true;
-          break;
-        }
-        continue;
-      }
-      const batchMappedTotal = parts.reduce((sum, part) => sum + part.rows.length, 0);
-      if (rows.length + batchMappedTotal > MAX_ROWS) {
-        for (const part of parts) {
-          const left = MAX_ROWS - rows.length;
-          if (left <= 0) break;
-          rows.push(...part.rows.slice(0, left));
-        }
-        truncated = true;
-        break;
-      }
-      const saturated: typeof batch = [];
-      for (let index = 0; index < batch.length; index += 1) {
-        if (parts[index].fetchedLength >= cap) {
-          saturated.push(batch[index]);
-        } else {
-          rows.push(...parts[index].rows);
-        }
-      }
-      for (const task of saturated) {
-        const left = MAX_ROWS - rows.length;
-        if (left <= 0) {
-          truncated = true;
-          break;
-        }
-        const part = await fetchTask(task.provider, task.location, left + 1);
-        if (!part.previousAvailable) previousAvailable = false;
-        rows.push(...part.rows.slice(0, left));
-        if (part.fetchedLength > left) {
-          truncated = true;
-          break;
-        }
-      }
-      if (truncated) break;
     }
-    return { rows, truncated, previousAvailable };
+    const truncated =
+      Boolean(onlinePosRaw?.truncated || woltRaw?.truncated) ||
+      rows.length > MAX_ROWS;
+    return {
+      rows: rows.slice(0, MAX_ROWS),
+      truncated,
+      previousAvailable: onlinePosRaw ? onlinePosRaw.previousAvailable : true,
+    };
   });
 }
 

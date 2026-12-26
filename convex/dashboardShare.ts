@@ -37,7 +37,7 @@ import { getIntegrationState } from "./integrations/state";
 import { combineDisabledFeatures, getEntitlements, getOrganizationDisabledFeatures } from "./lib/features";
 import { customMetricAvailable, widgetAvailable } from "../integrations/dashboard";
 
-const MAX_METRIC_BATCH = 3;
+const MAX_METRIC_BATCH = 6;
 
 const unlockShareValidator = v.union(
   v.object({
@@ -461,7 +461,13 @@ export const getSharedMetrics = query({
               widget.metric.kind === "builtin"
                 ? queryMetricComputer(widget.metric.id)(ctx, comparisonParams)
                 : executeCustomMetric(ctx, customSpec!, comparisonParams),
-            { hasDynamicSeriesKeys: Boolean(customSpec?.dimension) },
+            {
+              hasDynamicSeriesKeys: Boolean(customSpec?.dimension),
+              comparable:
+                widget.metric.kind !== "builtin" ||
+                (widget.metric.id !== "headcountToday" &&
+                  widget.metric.id !== "predictedSalesRevenue"),
+            },
           ),
         };
       }),

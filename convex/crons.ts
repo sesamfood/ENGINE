@@ -12,7 +12,7 @@ registerWoltCrons(crons);
 
 // Forecasts hide after 26h without an update; check every 6h so day rollovers
 // and transient failures recover promptly while dispatch/claim skip locations
-// whose 11h weather cache and sales history are still fresh.
+// whose 17h weather cache and sales history are still fresh.
 crons.interval("refresh weather and holiday forecasts", { hours: 6 }, internal.forecasts.dispatch, { cursor: null });
 
 crons.interval(

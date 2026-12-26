@@ -80,36 +80,63 @@ function save() {
   } catch {}
 }
 
+// One-shot historical/ranking queries that should never be recorded for 10s reactive prewarming.
+const NEVER_RECORD = new Set([
+  "ordering:listConsumption",
+  "ordering:listOperationalConsumption",
+  "waste:listProductRankingsPage",
+]);
+
 /** Remembers the queries of the page being opened. */
 export class PageQueryClient extends ConvexReactClient {
   override watchQuery<Query extends FunctionReference<"query">>(
     ...params: Parameters<typeof ConvexReactClient.prototype.watchQuery<Query>>
   ) {
     const [query, args] = params;
+    const name = getFunctionName(query);
     if (
       recording &&
       !preparing &&
+      !NEVER_RECORD.has(name) &&
       Date.now() < recording.until &&
       recording.queries.size < MAX_QUERIES &&
       window.location.pathname === recording.path
     ) {
-      recording.queries.add(pack(getFunctionName(query), args ?? {}));
+      recording.queries.add(pack(name, args ?? {}));
     }
     return super.watchQuery(...params);
   }
 }
 
+// Heavy queries that should not fire from accidental mouse hovers over sidebar links.
+const SKIP_ON_HOVER = new Set([
+  "dashboard:getMetrics",
+  "waste:listCatalogPage",
+  "waste:listProductViewStatePage",
+  "waste:listProductConfigsPage",
+  "waste:listProductRankingsPage",
+  "ordering:listProducts",
+  "ordering:listOperationalConsumption",
+  "ordering:listConsumption",
+]);
+
 /** Asks for what a page needed last time, without waiting for the page. */
-export function preparePage(client: ConvexReactClient, path: string) {
+export function preparePage(
+  client: ConvexReactClient,
+  path: string,
+  options?: { trigger?: "hover" | "press" | "open" },
+) {
   if (path === "/dashboard") {
     // It moves on to the dashboard shown last time.
     const last = window.localStorage.getItem(LAST_VIEWED_DASHBOARD_KEY);
-    if (last) preparePage(client, `/dashboard/${last}`);
+    if (last) preparePage(client, `/dashboard/${last}`, options);
   }
   const queries = read().pages.find(([stored]) => stored === path)?.[1];
+  const isHover = options?.trigger === "hover";
   preparing = true;
   for (const packed of queries ?? []) {
     const { name, args } = unpack(packed);
+    if (isHover && SKIP_ON_HOVER.has(name)) continue;
     client.prewarmQuery({
       query: makeFunctionReference<"query">(name),
       args,
