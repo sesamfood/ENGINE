@@ -1,14 +1,7 @@
 import type { Metadata } from "next";
-import { Press_Start_2P } from "next/font/google";
 import type { ReactNode } from "react";
 import { MindShell } from "@/components/mind/mind-shell";
 import { pageTitlePrefix } from "@/lib/page-title";
-
-const pressStart = Press_Start_2P({
-  weight: "400",
-  subsets: ["latin"],
-  variable: "--font-press-start",
-});
 
 export const metadata: Metadata = {
   title: {
@@ -23,9 +16,5 @@ export const metadata: Metadata = {
 };
 
 export default function MindLayout({ children }: { children: ReactNode }) {
-  return (
-    <div className={pressStart.variable}>
-      <MindShell>{children}</MindShell>
-    </div>
-  );
+  return <MindShell>{children}</MindShell>;
 }

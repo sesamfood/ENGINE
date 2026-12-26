@@ -53,9 +53,8 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
           </LinkButton>
         ) : null}
       </div>
-      <article className="flex overflow-hidden rounded-4xl bg-card">
-        <span aria-hidden="true" className="w-3 shrink-0 bg-primary sm:w-5" />
-        <div className="flex min-w-0 flex-1 flex-col gap-8 p-5 sm:p-8 lg:p-10">
+      <article className="flex overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+        <div className="flex min-w-0 flex-1 flex-col gap-8 p-4 sm:p-6">
           <header className="flex flex-col items-start gap-4">
             <div className="flex flex-wrap items-center gap-3">
               {training.stageLabel ? <StageTag>{training.stageLabel}</StageTag> : null}
@@ -63,7 +62,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
               {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
               {training.required ? null : <Badge variant="outline">Valgfrit</Badge>}
             </div>
-            <h1 className="max-w-3xl text-3xl leading-none font-extrabold tracking-tight wrap-break-word text-primary uppercase sm:text-5xl">
+            <h1 className="max-w-3xl text-3xl font-semibold tracking-tight wrap-break-word sm:text-4xl">
               {training.title}
             </h1>
             {training.summary ? <p className="max-w-2xl text-lg">{training.summary}</p> : null}
@@ -93,9 +92,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
 }
 
 function Heading({ children }: { children: ReactNode }) {
-  return (
-    <h2 className="text-lg font-extrabold tracking-tight text-primary uppercase">{children}</h2>
-  );
+  return <h2 className="text-lg font-semibold">{children}</h2>;
 }
 
 function BlockView({
@@ -122,7 +119,7 @@ function BlockView({
       );
     case "why":
       return (
-        <section className="flex max-w-3xl flex-col gap-2 rounded-2xl bg-canvas p-5">
+        <section className="flex max-w-3xl flex-col gap-2 rounded-lg bg-muted p-4">
           <Heading>Why</Heading>
           <p className="text-base leading-relaxed whitespace-pre-line">{block.body}</p>
         </section>
@@ -136,7 +133,7 @@ function BlockView({
               point(
                 item.id,
                 <>
-                  <strong className="font-bold">{item.term}</strong>
+                  <strong className="font-semibold">{item.term}</strong>
                   {item.explanation ? (
                     <span className="text-muted-foreground"> = {item.explanation}</span>
                   ) : null}
@@ -161,7 +158,7 @@ function BlockView({
             {point(
               block.id,
               <span className="flex flex-col gap-2">
-                <strong className="font-bold">{block.title}</strong>
+                <strong className="font-semibold">{block.title}</strong>
                 <span className="whitespace-pre-line">{block.instructions}</span>
                 <span className="text-muted-foreground">
                   <span className="font-semibold text-foreground">Bestået, når:</span>{" "}

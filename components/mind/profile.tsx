@@ -78,7 +78,7 @@ export function MindProfile() {
           </MindPanel>
         </>
       ) : (
-        <p className="rounded-4xl bg-card p-6">
+        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           Du er ikke oprettet som medarbejder i SESAM MIND, så her er ingen personoplysninger.
         </p>
       )}

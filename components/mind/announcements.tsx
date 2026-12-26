@@ -67,7 +67,7 @@ export function MindAnnouncements() {
             <li key={item.id}>
               <Link
                 href={`/mind/announcements/${item.id}`}
-                className="flex flex-col gap-2 rounded-4xl bg-card p-5 outline-none hover:ring-2 hover:ring-primary/40 focus-visible:ring-3 focus-visible:ring-ring"
+                className="flex flex-col gap-2 rounded-xl bg-card ring-1 ring-foreground/10 p-5 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring"
               >
                 <span className="flex flex-wrap items-center gap-2">
                   <Badge variant={item.category === "important" ? "default" : "secondary"}>
@@ -76,7 +76,7 @@ export function MindAnnouncements() {
                   {item.publishAt > now ? <Badge variant="paused">Planlagt</Badge> : null}
                   {item.requireAck ? <Badge variant="outline">Skal bekræftes</Badge> : null}
                 </span>
-                <span className="text-lg leading-tight font-extrabold tracking-tight wrap-break-word">
+                <span className="text-lg leading-tight font-semibold wrap-break-word">
                   {item.title}
                 </span>
                 <span className="text-sm text-muted-foreground">
@@ -88,7 +88,7 @@ export function MindAnnouncements() {
           ))}
         </ul>
       ) : (
-        <p className="rounded-4xl bg-card p-6">
+        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           Der er ingen nyheder endnu. Det, du skriver her, vises på medarbejdernes forside.
         </p>
       )}
@@ -214,7 +214,7 @@ function AnnouncementForm({
   return (
     <form
       onSubmit={(event) => void submit(event)}
-      className="flex max-w-3xl flex-col gap-8 rounded-4xl bg-card p-5 sm:p-8"
+      className="flex max-w-3xl flex-col gap-8 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6"
     >
       <FieldGroup>
         <Field>
