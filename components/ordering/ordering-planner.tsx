@@ -99,7 +99,7 @@ import { api } from "@/convex/_generated/api";
 import { addDays } from "@/lib/date";
 import { DatePicker } from "@/components/date-picker";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
+import { useCompleteCatalog, useHistoricalCatalog } from "@/hooks/use-complete-catalog";
 import { authClient } from "@/lib/auth-client";
 import { downloadOrderCsv } from "@/lib/ordering-csv";
 import {
@@ -622,39 +622,52 @@ function Planner({
   );
   // The days depend on the location's time zone, which is nearly always this
   // device's. So the history can load along with the context.
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const historyRange = context
     ? { from: context.historyStartAt, to: context.historyEndAt }
-    : orderHistoryRange(
-        orderDate(asOf, Intl.DateTimeFormat().resolvedOptions().timeZone),
-      );
+    : orderHistoryRange(orderDate(asOf, deviceTimeZone), deviceTimeZone);
+  // Staff food rows count towards workDate, so night shifts can register after midnight.
+  const staffFoodRange = {
+    from: historyRange.from,
+    to: historyRange.to + 6 * 3_600_000,
+  };
   const historyFor =
     canPlan && locationId && !supermarket
-      ? (days: number) =>
-          historySlices(historyRange, days).map((slice) => ({
+      ? (days: number, range = historyRange) =>
+          historySlices(range, days).map((slice) => ({
             locationId,
             ...slice,
           }))
       : null;
-  const consumption = useCompleteCatalog(
+  const historyOptions = {
+    ttlMs: context?.warning ? 0 : undefined,
+    cacheTag: context
+      ? `${context.historyRevision}:${context.warning ? "warn" : "ok"}`
+      : "pending",
+  };
+  const consumption = useHistoricalCatalog(
     api.ordering.listConsumption,
     historyFor?.(SALES_SLICE_DAYS) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
-  const staffFood = useCompleteCatalog(
+  const staffFood = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
-    historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
+    historyFor?.(REGISTRATION_SLICE_DAYS, staffFoodRange).map((args) => ({
       ...args,
       source: "staffFood" as const,
     })) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
-  const waste = useCompleteCatalog(
+  const waste = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
     historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
       ...args,
       source: "waste" as const,
     })) ?? "skip",
     HISTORY_PAGE_SIZE,
+    historyOptions,
   );
   const operationalHistory = useMemo(() => {
     function group(rows: NonNullable<typeof staffFood>) {

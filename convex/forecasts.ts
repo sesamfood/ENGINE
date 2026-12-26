@@ -46,8 +46,9 @@ import {
   SALES_FORECAST_DAYS,
 } from "../lib/sales-forecast";
 
-// Under two 6h cron intervals, so a location refreshes every second tick.
-const FORECAST_WEATHER_CACHE_MS = 11 * 3_600_000;
+// Under three 6h cron intervals, so a location refreshes once per day while
+// keeping a full 6h retry window before the 26h forecast expiry and 18h stale check.
+const FORECAST_WEATHER_CACHE_MS = 17 * 3_600_000;
 const FAILED_WARNING = "Prognosen kunne ikke opdateres. Prøv igen senere.";
 const INCREMENTAL_OVERLAP_GUARD_MS = 2 * 3_600_000;
 

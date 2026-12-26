@@ -79,18 +79,20 @@ function PageQueries({ sessionId }: { sessionId: string | null }) {
   }, [pathname, sessionId]);
   useEffect(() => {
     let hover: number | undefined;
-    const prepare = (path: string | null) => {
-      if (path && path !== window.location.pathname) preparePage(convex, path);
+    const prepare = (path: string | null, trigger: "hover" | "press") => {
+      if (path && path !== window.location.pathname) {
+        preparePage(convex, path, { trigger });
+      }
     };
     const onPress = (event: Event) => {
       window.clearTimeout(hover);
-      prepare(linkedPath(event));
+      prepare(linkedPath(event), "press");
     };
     const onHover = (event: PointerEvent) => {
       window.clearTimeout(hover);
       if (event.pointerType !== "mouse") return;
       const path = linkedPath(event);
-      if (path) hover = window.setTimeout(() => prepare(path), HOVER_MS);
+      if (path) hover = window.setTimeout(() => prepare(path, "hover"), HOVER_MS);
     };
     document.addEventListener("pointerdown", onPress, { passive: true });
     document.addEventListener("pointerover", onHover, { passive: true });
