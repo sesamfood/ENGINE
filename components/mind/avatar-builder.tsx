@@ -94,7 +94,9 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
       { key: "glasses", label: "Briller", view: "face" },
       { key: "ears", label: "Ører", view: "ears" },
       { key: "neck", label: "Hals", view: "top" },
-      { key: "wrist", label: "Håndled", view: "arms" },
+      // The avatar faces the user, so its right wrist is to the left in the picture.
+      { key: "wrist", label: "Højre håndled", view: "arms" },
+      { key: "otherWrist", label: "Venstre håndled", view: "arms" },
       { key: "bag", label: "Taske", view: "full" },
       { key: "bagColor", label: "Farve på taske", shown: ({ bag }) => bag !== "none" },
       { key: "background", label: "Baggrund" },

@@ -33,6 +33,18 @@ const colors = [
   { id: "brand", label: "Firmafarve", color: "brand" },
 ] satisfies Option[];
 
+const wrists: Option[] = [
+  { id: "none", label: "Ingen" },
+  { id: "watch", label: "Ur" },
+  { id: "smartwatch", label: "Smartwatch" },
+  { id: "gold", label: "Guldarmbånd" },
+  { id: "silver", label: "Sølvarmbånd" },
+  { id: "bangles", label: "Armringe" },
+  { id: "beads", label: "Perlearmbånd" },
+  { id: "festival", label: "Festivalarmbånd" },
+  { id: "sweatband", label: "Svedbånd" },
+];
+
 export const avatarOptions = {
   background: [
     { id: "light", label: "Lysegrå", color: "#ebebeb" },
@@ -353,17 +365,8 @@ export const avatarOptions = {
     { id: "lanyard", label: "Nøglesnor" },
     { id: "medal", label: "Medalje" },
   ],
-  wrist: [
-    { id: "none", label: "Ingen" },
-    { id: "watch", label: "Ur" },
-    { id: "smartwatch", label: "Smartwatch" },
-    { id: "gold", label: "Guldarmbånd" },
-    { id: "silver", label: "Sølvarmbånd" },
-    { id: "bangles", label: "Armringe" },
-    { id: "beads", label: "Perlearmbånd" },
-    { id: "festival", label: "Festivalarmbånd" },
-    { id: "sweatband", label: "Svedbånd" },
-  ],
+  wrist: wrists,
+  otherWrist: wrists,
   bag: [
     { id: "none", label: "Ingen" },
     { id: "backpack", label: "Rygsæk" },
@@ -376,8 +379,8 @@ export const avatarOptions = {
     { id: "none", label: "Ingenting", group: "things" },
     { id: "bag", label: "To go-pose", group: "things" },
     { id: "coffeeBag", label: "SESAM. kaffe", group: "things" },
-    { id: "laptop", label: "Bærbar", group: "things" },
-    { id: "slimLaptop", label: "Enkel bærbar", group: "things" },
+    { id: "laptop", label: "Bærbar med klistermærker", group: "things" },
+    { id: "slimLaptop", label: "Bærbar", group: "things" },
     { id: "phone", label: "Telefon", group: "things" },
     { id: "skateboard", label: "Skateboard", group: "things" },
     { id: "bowl", label: "Woodbird", group: "bowls" },
@@ -452,6 +455,7 @@ export const defaultAvatar: AvatarConfig = {
   ears: "none",
   neck: "none",
   wrist: "none",
+  otherWrist: "none",
   bag: "none",
   bagColor: "black",
   hand: "none",
@@ -525,6 +529,7 @@ const plainChoices: AvatarPart[] = [
   "ears",
   "neck",
   "wrist",
+  "otherWrist",
   "bag",
   "hand",
 ];

@@ -548,29 +548,32 @@ function drawHead(
   };
   const lip = lipsticks[makeup] ?? (woman ? mix(skin[2], [196, 62, 74], 0.62) : mix(skin[2], [178, 62, 58], 0.45));
   const lipDark = mix(lip, [60, 12, 16], 0.5);
+  // s softens the corners, so the mouth curves instead of ending in a square.
   const mouths: Record<string, string[]> = {
-    grin: ["d........d", ".dwwwwwwd.", "..wwwwww..", "...llll..."],
-    smile: ["d......d", ".dddddd.", "..llll.."],
-    laugh: ["dddddddddd", ".wwwwwwww.", ".mmmmmmmm.", "..mrrrrm..", "...llll..."],
-    smirk: [".......d", "ddddddd.", "..llll.."],
-    calm: [".dddddd.", "..llll.."],
-    full: ["..ll.ll..", ".lllllll.", "ddddddddd", ".lpplll..", "..lllll.."],
-    surprised: [".llll.", "lmmmml", "lmmmml", ".llll."],
-    tongue: ["d........d", ".dddddddd.", "..wrrrrw..", "...rrrr...", "...rrrr..."],
+    grin: ["s........s", ".dddddddd.", "..wwwwww..", "..swwwws..", "...llll..."],
+    smile: ["s........s", ".dd....dd.", "...dddd...", "...ssss..."],
+    laugh: [".dddddddd.", ".dwwwwwwd.", ".dmmmmmmd.", "..dmrrmd..", "...llll..."],
+    smirk: [".......s", "......d.", "sddddd..", "..sss..."],
+    calm: ["........", "sdddddds", "..ssss.."],
+    full: ["...l..l...", "..llllll..", "sdddddddds", "..llppll..", "...llll..."],
+    surprised: [".dddd.", "dmmmmd", "dmmmmd", "dmrrmd", ".llll."],
+    tongue: ["s........s", ".dddddddd.", "...rrrr...", "...rttr...", "...rrrr...", "....rr...."],
   };
   if (woman) {
-    mouths.smile = ["d..ll..d", ".dddddd.", "..lppl.."];
-    mouths.smirk = ["...ll..d", ".dddddd.", "..lppl.."];
-    mouths.calm = ["..llll..", ".dddddd.", "..lppl.."];
+    mouths.smile = ["s......s", ".dlllld.", "..dddd..", "..lppl.."];
+    mouths.smirk = [".......s", "..lllld.", "sddddd..", "..lppl.."];
+    mouths.calm = ["...ll...", ".llllll.", "sdddddds", "..lppl.."];
   }
   const mouth = mouths[config.mouth];
-  sprite(mouth, Math.round(middle - mouth[0].length / 2), config.mouth === "surprised" ? 43 : 44, {
+  sprite(mouth, middle - mouth[0].length / 2, 43, {
     d: lipDark,
     l: lip,
+    s: mix(skin[2], lipDark, 0.5),
     p: mix(lip, [255, 235, 225], 0.4),
     w: [246, 240, 228],
     m: [72, 16, 20],
     r: [214, 92, 92],
+    t: [178, 62, 68],
   });
 
   if (config.detail === "mole") set(38, 43, [58, 28, 18]);

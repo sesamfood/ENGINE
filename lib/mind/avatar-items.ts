@@ -191,7 +191,7 @@ const mascotHead = {
   colors: { ...mascot.colors, w: white },
 };
 
-/** Draws the bent forearms, what is on the wrist, and the thing with the fingers around it. */
+/** Draws the bent forearms, what is on the wrists, and the thing with the fingers around it. */
 export function drawHands(
   canvas: Canvas,
   config: AvatarConfig,
@@ -202,9 +202,12 @@ export function drawHands(
 ) {
   const { paint, set } = canvas;
   const pose = poseOf(config);
-  // The left arm in the picture has the watch, and side is -1 there.
+  const onWrist = (side: 1 | -1) => (side === -1 ? config.wrist : config.otherWrist);
+  // Side is -1 for the arm to the left in the picture.
   const arm = (side: 1 | -1) => {
     const size = stretch(88);
+    // What is in a raised hand covers the end of the arm, so the wrist sits further down.
+    const cuffAt = (sleeve ? 0.76 : 0.6) - (pose === "raise" ? 0.18 : 0);
     const elbow: Point = [middle + side * 20.6 * size, 88.6];
     const palm: Point =
       pose === "raise" ? [64.4, 80] : [middle + side * palmAt(config.hand), config.hand in bowls ? 101.5 : 99];
@@ -224,26 +227,26 @@ export function drawHands(
     paint(lower(5, 3.4), skin, { shadow: 1, light: 0, tone: shade, joins: upper });
     drawForearmTattoo(canvas, config, side, lower(4.6, 3), skin, along(0.5));
     if (sleeve) {
-      paint(within(lower(5.8, 4.4), (x, y) => progress(x, y) < 0.72), sleeve, {
+      paint(within(lower(5.8, 4.4), (x, y) => progress(x, y) < cuffAt - 0.04), sleeve, {
         shadow: 1,
         light: 0,
         joins: upper,
-        tone: (x, y) => shade(x, y, 0) + (noise(x / 3, y / 3) - 0.5) * 1.2 - (Math.abs(progress(x, y) - 0.56) < 0.05 ? 0.8 : 0),
+        tone: (x, y) => shade(x, y, 0) + (noise(x / 3, y / 3) - 0.5) * 1.2 - (Math.abs(progress(x, y) - cuffAt + 0.2) < 0.05 ? 0.8 : 0),
       });
     }
-    return { cuff: along(sleeve ? 0.76 : 0.6), direction };
+    const cuff = along(cuffAt);
+    const length = Math.hypot(...direction);
+    drawWrist(canvas, onWrist(side), cuff, (x, y) => ((x - cuff[0]) * direction[0] + (y - cuff[1]) * direction[1]) / length, pose === "raise" ? 4 : 5);
+  };
+  const hanging = (side: 1 | -1) => {
+    const row = sleeve ? 108.5 : 102.5;
+    drawWrist(canvas, onWrist(side), [middle + side * 20.6 * stretch(row), row], (_, y) => y - row, 4.4 * stretch(row));
   };
 
-  if (pose === "both") {
-    const { cuff, direction } = arm(-1);
-    arm(1);
-    const length = Math.hypot(...direction);
-    drawWrist(canvas, config, cuff, (x, y) => ((x - cuff[0]) * direction[0] + (y - cuff[1]) * direction[1]) / length, 5);
-  } else {
-    if (pose === "raise") arm(1);
-    const row = sleeve ? 108.5 : 102.5;
-    drawWrist(canvas, config, [middle - 20.6 * stretch(row), row], (_, y) => y - row, 4.4 * stretch(row));
-  }
+  if (pose === "both") arm(-1);
+  else hanging(-1);
+  if (pose === "both" || pose === "raise") arm(1);
+  else hanging(1);
 
   const kind = config.hand;
   if (pose === "hang") behindHand(canvas, 1, stretch, () => drawThing(canvas, kind));
@@ -340,7 +343,7 @@ function drawForearmTattoo(
 /** Along is the distance up or down the arm from the middle of the wrist. */
 function drawWrist(
   { paint, sprite, set }: Canvas,
-  { wrist }: AvatarConfig,
+  wrist: string,
   [cx, cy]: Point,
   along: (x: number, y: number) => number,
   half: number,
@@ -559,15 +562,18 @@ function drawPhone({ paint, sprite }: Canvas) {
   sprite(mascotHead.rows, 55, 66, mascotHead.colors);
 }
 
+const aluminium = ramp([206, 208, 213], [70, 72, 84], [255, 255, 255]);
+
 /** An open laptop seen from the back, with SESAM. stickers on the lid. */
 function drawLaptop({ paint, sprite }: Canvas) {
-  const metal = ramp([176, 180, 188], [40, 42, 54], [255, 255, 255]);
-  paint(polygon([[17, 81], [18, 80], [46, 80], [47, 81], [47, 101], [17, 101]]), metal, {
+  paint(polygon([[17, 81], [18, 80], [46, 80], [47, 81], [47, 101], [17, 101]]), aluminium, {
     shadow: 2,
-    grain: 0.2,
-    tone: (x, y) => (x + y < 112 ? 0.7 : 0),
+    grain: 0,
+    light: 0,
+    edge: 0.9,
+    tone: (x, y) => (x + y * 0.8 < 107 ? 0.8 : 0),
   });
-  paint(polygon([[15, 101], [49, 101], [49, 103], [47.4, 104], [16.6, 104], [15, 103]]), metal, { tone: () => -0.6, grain: 0, shadow: 1 });
+  paint(polygon([[15, 101], [49, 101], [49, 103], [47.4, 104], [16.6, 104], [15, 103]]), aluminium, { tone: () => -1.2, grain: 0, light: 0, edge: 0.6, shadow: 1 });
   sprite(logos.small, 21, 84, { w: ink });
   sprite(mascotHead.rows, 36, 91, mascotHead.colors);
   sprite([".bbb.", "bwwbb", "bbwwb", ".bbb."], 21, 94, { b: sesamBlue, w: white });
@@ -575,8 +581,7 @@ function drawLaptop({ paint, sprite }: Canvas) {
 
 /** A thin aluminium laptop with rounded corners and only a small mark on the lid. */
 function drawSlimLaptop({ paint, sprite }: Canvas) {
-  const metal = ramp([206, 208, 213], [70, 72, 84], [255, 255, 255]);
-  paint(polygon([[17, 83], [17.6, 81.6], [19, 81], [45, 81], [46.4, 81.6], [47, 83], [47, 101.4], [17, 101.4]]), metal, {
+  paint(polygon([[17, 83], [17.6, 81.6], [19, 81], [45, 81], [46.4, 81.6], [47, 83], [47, 101.4], [17, 101.4]]), aluminium, {
     shadow: 2,
     grain: 0,
     light: 0,
@@ -584,8 +589,8 @@ function drawSlimLaptop({ paint, sprite }: Canvas) {
     // One soft reflection across the lid.
     tone: (x, y) => (x + y * 0.8 < 107 ? 0.8 : 0),
   });
-  paint(polygon([[16, 101], [48, 101], [48, 102], [46.6, 103], [17.4, 103], [16, 102]]), metal, { tone: () => -1.2, grain: 0, light: 0, edge: 0.6, shadow: 1 });
-  sprite([".mm.", "mmmm", "mmmm", ".mm."], 30, 89, { m: metal[1] });
+  paint(polygon([[16, 101], [48, 101], [48, 102], [46.6, 103], [17.4, 103], [16, 102]]), aluminium, { tone: () => -1.2, grain: 0, light: 0, edge: 0.6, shadow: 1 });
+  sprite([".mm.", "mmmm", "mmmm", ".mm."], 30, 89, { m: aluminium[1] });
 }
 
 /** The square blue to go bag with the SESAM figure. */
