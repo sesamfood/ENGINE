@@ -546,34 +546,38 @@ function drawHead(
     pink: [224, 92, 128],
     plum: [108, 30, 58],
   };
-  const lip = lipsticks[makeup] ?? (woman ? mix(skin[2], [196, 62, 74], 0.62) : mix(skin[2], [178, 62, 58], 0.45));
-  const lipDark = mix(lip, [60, 12, 16], 0.5);
-  // s softens the corners, so the mouth curves instead of ending in a square.
+  const lipstick = lipsticks[makeup];
+  const lip = lipstick ?? mix(skin[3], [196, 66, 72], woman ? 0.5 : 0.24);
+  const line = lipstick ? mix(lipstick, [60, 12, 16], 0.5) : mix(skin[1], [84, 24, 24], 0.5);
+  const teeth: Rgb = mix([246, 240, 228], skin[4], 0.1);
+  // Shaded like the skin instead of outlined, with s, c and v softening the corners.
   const mouths: Record<string, string[]> = {
-    grin: ["s........s", ".dddddddd.", "..wwwwww..", "..swwwws..", "...llll..."],
-    smile: ["s........s", ".dd....dd.", "...dddd...", "...ssss..."],
-    laugh: [".dddddddd.", ".dwwwwwwd.", ".dmmmmmmd.", "..dmrrmd..", "...llll..."],
-    smirk: [".......s", "......d.", "sddddd..", "..sss..."],
-    calm: ["........", "sdddddds", "..ssss.."],
-    full: ["...l..l...", "..llllll..", "sdddddddds", "..llppll..", "...llll..."],
-    surprised: [".dddd.", "dmmmmd", "dmmmmd", "dmrrmd", ".llll."],
-    tongue: ["s........s", ".dddddddd.", "...rrrr...", "...rttr...", "...rrrr...", "....rr...."],
+    grin: ["c.ssssss.c", ".dvwwwwvd.", "..svwwvs..", "...llll..."],
+    smile: ["c......c", ".cddddc.", "..llll.."],
+    laugh: ["c.ssssss.c", ".dvwwwwvd.", ".dmmmmmmd.", "..dmrrmd..", "...llll..."],
+    smirk: [".....c", "sdddd.", ".lll.."],
+    calm: ["......", "sdddds", ".llll."],
+    full: ["..uuuu..", "sdddddds", ".llllll.", "..llll.."],
+    surprised: [".uu.", "dmmd", "dmmd", ".ll."],
+    tongue: ["s......s", ".dddddd.", "..trrt..", "..rrrr..", "...rr..."],
   };
   if (woman) {
-    mouths.smile = ["s......s", ".dlllld.", "..dddd..", "..lppl.."];
-    mouths.smirk = [".......s", "..lllld.", "sddddd..", "..lppl.."];
-    mouths.calm = ["...ll...", ".llllll.", "sdddddds", "..lppl.."];
+    mouths.smile = ["c......c", ".duuuud.", "..dddd..", "..llll.."];
+    mouths.smirk = [".uuu.c", "sdddd.", ".lll.."];
+    mouths.calm = ["..uuuu..", "sdddddds", "..llll.."];
   }
   const mouth = mouths[config.mouth];
-  sprite(mouth, middle - mouth[0].length / 2, 43, {
-    d: lipDark,
+  sprite(mouth, middle - mouth[0].length / 2, 44, {
+    d: line,
+    s: mix(skin[2], line, 0.35),
+    c: mix(skin[2], line, 0.65),
     l: lip,
-    s: mix(skin[2], lipDark, 0.5),
-    p: mix(lip, [255, 235, 225], 0.4),
-    w: [246, 240, 228],
-    m: [72, 16, 20],
-    r: [214, 92, 92],
-    t: [178, 62, 68],
+    u: mix(lip, line, 0.25),
+    w: teeth,
+    v: mix(teeth, line, 0.35),
+    m: [84, 26, 28],
+    r: [214, 100, 98],
+    t: [176, 70, 72],
   });
 
   if (config.detail === "mole") set(38, 43, [58, 28, 18]);
@@ -603,9 +607,9 @@ function drawHead(
 function drawBeard(paint: Canvas["paint"], config: AvatarConfig, head: Shape, hair: Rgb[]) {
   const kind = config.beard;
   const bristle: Tone = (x, y) => (noise(x / 1.5, y / 1.9) - 0.5) * 3 + (Math.abs(x - middle) < 5 ? 0.5 : -0.7);
-  const moustache = mirrored([[0, 41], [3, 41.4], [6.4, 43], [7, 45], [4.6, 44.4], [0, 43.6]]);
-  const jaw = mirrored([[12, 37], [9.6, 37], [8.8, 42.4], [6.8, 44], [6, 47.6], [0, 48.6], [0, 54], [12, 54]]);
-  const chin = mirrored([[0, 48.2], [3.6, 48.2], [3.4, 52.6], [0, 53.4]]);
+  const moustache = mirrored([[0, 41.4], [3, 41.8], [6.4, 43.8], [7, 46], [4.6, 45.4], [0, 44.6]]);
+  const jaw = mirrored([[12, 37], [9.6, 37], [8.8, 42.8], [6.8, 45], [6, 48.4], [0, 49.4], [0, 54], [12, 54]]);
+  const chin = mirrored([[0, 49.2], [3.6, 49.2], [3.4, 52.8], [0, 53.6]]);
   if (kind === "stubble") {
     const full = within(head, any(moustache, jaw));
     paint(full, hair, { edge: 0, alpha: 0.36, tone: (x, y) => (hash(x, y) - 0.5) * 3 - 0.6 });
@@ -613,12 +617,12 @@ function drawBeard(paint: Canvas["paint"], config: AvatarConfig, head: Shape, ha
   }
   const shapes: Record<string, Shape> = {
     short: within(head, any(moustache, jaw)),
-    full: rough(any(within(head, any(moustache, jaw)), mirrored([[0, 48.6], [7, 47.4], [10.6, 41], [10.8, 47], [8.6, 52.4], [4, 55.6], [0, 56]])), 2, 1),
-    long: rough(any(within(head, any(moustache, jaw)), mirrored([[0, 48.6], [7, 47.4], [10.6, 41], [11, 49], [10, 57], [6, 65], [2, 69], [0, 69.4]])), 2.2, 1.4),
+    full: rough(any(within(head, any(moustache, jaw)), mirrored([[0, 49.4], [7, 48.2], [10.6, 41], [10.8, 47], [8.6, 52.4], [4, 55.6], [0, 56]])), 2, 1),
+    long: rough(any(within(head, any(moustache, jaw)), mirrored([[0, 49.4], [7, 48.2], [10.6, 41], [11, 49], [10, 57], [6, 65], [2, 69], [0, 69.4]])), 2.2, 1.4),
     moustache,
-    handlebar: any(moustache, mirrored([[5, 43], [8, 44.6], [9.4, 42], [10, 43], [8.4, 46.4], [5, 45]])),
+    handlebar: any(moustache, mirrored([[5, 44], [8, 45.6], [9.4, 43], [10, 44], [8.4, 47.4], [5, 46]])),
     goatee: chin,
-    circle: any(moustache, chin, mirrored([[5.6, 43], [7, 43.6], [6.4, 49], [3, 52], [2.6, 49.4], [5.4, 47.6]])),
+    circle: any(moustache, chin, mirrored([[5.6, 44], [7, 44.6], [6.4, 49.6], [3, 52.4], [2.6, 50.2], [5.4, 48.6]])),
     chinstrap: within(head, without(mirrored([[12, 34], [9.4, 34], [8.6, 45], [6, 48.6], [0, 50.2], [0, 54], [12, 54]]))),
   };
   paint(shapes[kind], hair, { tone: bristle, edge: 0.7, shadow: kind === "long" || kind === "full" ? 2 : 0 });
