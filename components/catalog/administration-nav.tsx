@@ -7,8 +7,10 @@ import { useEffect } from "react";
 import {
   BookOpenIcon,
   ContainerIcon,
+  ImagesIcon,
   LayoutGridIcon,
   ListPlusIcon,
+  MonitorPlayIcon,
   PackageIcon,
   RulerIcon,
   ShieldCheckIcon,
@@ -17,7 +19,7 @@ import {
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { SectionNav, type SectionNavItem } from "@/components/section-nav";
-import { usePermission } from "@/components/app-shell";
+import { useKiosk, usePermission } from "@/components/app-shell";
 
 const administrationPath = "/administration";
 
@@ -76,6 +78,7 @@ const sectionTitles = [
   { value: "goods-receipts", label: "Varemodtagelse" },
   { value: "waste", label: "Waste" },
   { value: "kiosk", label: "Kiosk" },
+  { value: "screens/media", label: "Medier" },
   { value: "screens", label: "Skærme" },
   { value: "day-tasks", label: "Dagsopgaver" },
   { value: "sidebar", label: "Sidemenu" },
@@ -96,6 +99,12 @@ export function AdministrationHeader() {
   const inCatalog = catalogSections.some((item) =>
     pathname.startsWith(`${administrationPath}/${item.value}`),
   );
+  const canManageScreens = usePermission("screens.manage");
+  const kioskMode = Boolean(useKiosk()?.kioskModeEnabled);
+  const screensPath = `${administrationPath}/screens`;
+  const onScreenMedia = pathname === `${screensPath}/media`;
+  // Not on a screen's playlist, which has its own way back.
+  const inScreens = (pathname === screensPath || onScreenMedia) && canManageScreens && !kioskMode;
   const inUsers = pathname.startsWith(`${administrationPath}/users`);
   const visibleUserSections = userSections.filter((item) =>
     item.permission === "members.manage" ? canManageMembers : canManageRoles,
@@ -187,7 +196,15 @@ export function AdministrationHeader() {
                 : "users"),
           })),
         }
-      : null;
+      : inScreens
+        ? {
+            label: "Skærmsektioner",
+            items: [
+              { href: screensPath, label: "Skærme", icon: MonitorPlayIcon, active: !onScreenMedia },
+              { href: `${screensPath}/media`, label: "Medier", icon: ImagesIcon, active: onScreenMedia },
+            ],
+          }
+        : null;
 
   return (
     <>

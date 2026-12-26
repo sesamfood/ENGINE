@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
@@ -234,18 +235,15 @@ function ClearBacklogButton({
   );
 }
 
-export function TodayFoodSafety({
-  initialLocationId,
-}: {
-  initialLocationId?: string;
-}) {
+export function TodayFoodSafety() {
+  const initialLocationId = useSearchParams().get("locationId");
   const { locations, isLocked, lockedId, lockedName } = useLocationAccess();
   const kiosk = useKiosk();
   const canManage = usePermission("foodSafety.manage") && !kiosk?.kioskModeEnabled;
   const canClearBacklog =
     usePermission("foodSafety.clearBacklog") && !kiosk?.kioskModeEnabled;
   const [selectedLocation, setSelectedLocation] = useState<string | null>(
-    initialLocationId ?? null,
+    initialLocationId,
   );
   const locationId =
     lockedId ??

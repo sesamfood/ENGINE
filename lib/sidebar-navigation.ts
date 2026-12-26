@@ -15,6 +15,7 @@ export const sidebarItems = [
   { id: "staffFood", label: "Staff food" },
   { id: "count", label: "Count" },
   { id: "employees", label: "Medarbejdere" },
+  { id: "mind", label: "SESAM MIND" },
   { id: "organization", label: "Administration" },
 ] as const;
 

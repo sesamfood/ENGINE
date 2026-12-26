@@ -561,6 +561,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
   const [prepSteps, setPrepSteps] = useState<PrepStepDraft[]>([]);
   const [prepCutoffPercent, setPrepCutoffPercent] = useState("");
   const [salesPrice, setSalesPrice] = useState("");
+  const [costPrice, setCostPrice] = useState("");
   const [productAllergens, setProductAllergens] = useState<AllergenId[]>([]);
   const [expiryValue, setExpiryValue] = useState("");
   const [expiryUnit, setExpiryUnit] = useState<Expiry["unit"]>("days");
@@ -642,6 +643,11 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
       product.salesPrice === null
         ? ""
         : (product.salesPrice / 100).toFixed(2).replace(".", ","),
+    );
+    setCostPrice(
+      product.costPrice === null
+        ? ""
+        : (product.costPrice / 100).toFixed(2).replace(".", ","),
     );
     setProductAllergens(product.allergens);
     setCategoryValues(
@@ -1121,6 +1127,9 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
     if (salesPrice.trim() && !SALES_PRICE_INPUT.test(salesPrice.trim())) {
       nextErrors.salesPrice = "Angiv et beløb med højst to decimaler";
     }
+    if (costPrice.trim() && !SALES_PRICE_INPUT.test(costPrice.trim())) {
+      nextErrors.costPrice = "Angiv et beløb med højst to decimaler";
+    }
     if (categoryValues.length === 0) {
       nextErrors.category = "Vælg eller opret mindst én kategori";
     }
@@ -1293,6 +1302,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
               ? Number(prepCutoffPercent.trim().replace(",", "."))
               : null,
             salesPrice: parseSalesPrice(salesPrice),
+            costPrice: parseSalesPrice(costPrice),
             allergens: productAllergens,
             expiry: expiryValue.trim()
               ? { value: Number(expiryValue), unit: expiryUnit }
@@ -1322,6 +1332,7 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
               ? Number(prepCutoffPercent.trim().replace(",", "."))
               : null,
             salesPrice: parseSalesPrice(salesPrice),
+            costPrice: parseSalesPrice(costPrice),
             allergens: productAllergens,
             expiry: expiryValue.trim()
               ? { value: Number(expiryValue), unit: expiryUnit }
@@ -1543,6 +1554,25 @@ export function ProductForm({ productId }: { productId?: Id<"products"> }) {
                   </InputGroup>
                   <FieldDescription>Inklusive moms</FieldDescription>
                   <FieldError>{errors.salesPrice}</FieldError>
+                </Field>
+
+                <Field data-invalid={Boolean(errors.costPrice)}>
+                  <FieldLabel htmlFor="product-cost-price">Kostpris</FieldLabel>
+                  <InputGroup className="h-11">
+                    <InputGroupInput
+                      id="product-cost-price"
+                      type="text"
+                      inputMode="decimal"
+                      value={costPrice}
+                      onChange={(event) => setCostPrice(event.target.value)}
+                      aria-invalid={Boolean(errors.costPrice)}
+                    />
+                    <InputGroupAddon align="inline-end">kr.</InputGroupAddon>
+                  </InputGroup>
+                  <FieldDescription>
+                    Pr. standardenhed (ekskl. moms)
+                  </FieldDescription>
+                  <FieldError>{errors.costPrice}</FieldError>
                 </Field>
               </div>
 

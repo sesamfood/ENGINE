@@ -1,4 +1,5 @@
 import {
+  isAnalyticsEventAllowed,
   redactAnalyticsProperties,
   redactAnalyticsUrl,
 } from "@/lib/analytics-privacy";
@@ -115,6 +116,9 @@ async function loadPostHog(): Promise<PostHogInstance | null> {
             advanced_disable_feature_flags: true,
             before_send(event) {
               if (!event) return null;
+              if (!isAnalyticsEventAllowed(event.event, window.location.pathname)) {
+                return null;
+              }
               return {
                 ...event,
                 properties: redactAnalyticsProperties(event.properties),
@@ -287,6 +291,14 @@ export function startSessionRecording(
   enqueue((client) => {
     client.startSessionRecording(override);
   }, true);
+}
+
+/** Stops session recording on pages with staff data. Returns a function that resumes it. */
+export function pauseSessionRecording(): () => void {
+  enqueue((client) => client.stopSessionRecording(), false);
+  return () => {
+    if (process.env.NODE_ENV !== "development") startSessionRecording();
+  };
 }
 
 export function getSessionReplayUrl(

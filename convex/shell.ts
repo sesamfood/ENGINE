@@ -1,7 +1,7 @@
 import { v } from "convex/values";
+import { components } from "./_generated/api";
 import { query } from "./_generated/server";
 import { getRuntimeContextFor, runtimeContextValidator } from "./access";
-import { getDatabaseAdapter } from "./auth";
 import { integrationStateValidator } from "./integrations";
 import {
   getIntegrationState,
@@ -9,11 +9,12 @@ import {
 } from "./integrations/state";
 import {
   getActiveSupportGrant,
-  getUserSession,
+  getSessionMember,
+  getSessionOrganization,
   isApiKeyIdentity,
-  requireOrganization,
 } from "./lib/auth";
 import { getCountConfiguration } from "./lib/countWindow";
+import { isMindOnly } from "../lib/auth-permissions";
 import { normalizeSidebarOrder } from "../lib/sidebar-navigation";
 import {
   getTestOrganization,
@@ -79,16 +80,17 @@ export const getBootContext = query({
       activeOrganization: v.union(activeOrganizationValidator, v.null()),
       testOrganization: v.union(testOrganizationValidator, v.null()),
       organization: v.union(organizationShellValidator, v.null()),
+      mindOnly: v.boolean(),
     }),
     v.null(),
   ),
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity || isApiKeyIdentity(identity)) return null;
-    const session = await getUserSession(ctx, identity);
-    if (!session || typeof identity.sessionId !== "string") return null;
+    const found = await getSessionMember(ctx, identity);
+    if (!found || typeof identity.sessionId !== "string") return null;
+    const { session, member } = found;
     const { userId } = session;
-    const adapter = getDatabaseAdapter(ctx);
 
     const [platformMemberRow, grant] = await Promise.all([
       ctx.db
@@ -122,40 +124,18 @@ export const getBootContext = query({
       };
     } else if (session.activeOrganizationId) {
       const organizationId = session.activeOrganizationId;
-      const [member, organization, test] = await Promise.all([
-        adapter.findOne<{ id: string }>({
-          model: "member",
-          where: [
-            { field: "organizationId", value: organizationId },
-            { field: "userId", value: userId },
-          ],
-        }),
-        adapter.findOne<{
-          id: string;
-          name: string;
-          slug: string;
-          logo?: string | null;
-        }>({
-          model: "organization",
-          where: [{ field: "id", value: organizationId }],
-        }),
+      const [organization, test] = await Promise.all([
+        ctx.runQuery(components.betterAuth.lookup.organization, { organizationId }),
         getTestOrganization(ctx, organizationId),
       ]);
-      if (member && organization) {
-        activeOrganization = {
-          id: organization.id,
-          name: organization.name,
-          slug: organization.slug,
-          logo: organization.logo ?? null,
-        };
-      }
+      if (member) activeOrganization = organization;
       // Read from the session so users can leave a test organization while it resets.
       if (!session.isKioskAccount) {
         if (test) {
-          const source = await adapter.findOne<{ name: string }>({
-            model: "organization",
-            where: [{ field: "id", value: test.sourceOrganizationId }],
-          });
+          const source = await ctx.runQuery(
+            components.betterAuth.lookup.organization,
+            { organizationId: test.sourceOrganizationId },
+          );
           testOrganization = {
             kind: "test" as const,
             sourceOrganizationId: test.sourceOrganizationId,
@@ -185,11 +165,15 @@ export const getBootContext = query({
       support,
       activeOrganization,
       testOrganization,
+      mindOnly: false,
     };
     if (!activeOrganization) return { ...base, organization: null };
 
     // One shared authorization pass instead of one per shell query.
-    const auth = await requireOrganization(ctx);
+    const auth = await getSessionOrganization(ctx, identity, found, grant);
+    if (isMindOnly(auth.permissions)) {
+      return { ...base, mindOnly: true, organization: null };
+    }
     const { organizationId } = auth;
     const countDisabled = auth.disabledFeatures.has("count");
     const [

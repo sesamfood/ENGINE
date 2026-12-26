@@ -36,6 +36,7 @@ import { invalidateSalesStockMappings } from "./lib/salesStock";
 import { recordAudit, requireAuditReason } from "./lib/audit";
 import {
   activeProductCatalogValidator,
+  catalogPaginationOptions,
   listActiveProductPage,
   paginateActiveProducts,
   listLocationActiveProductCatalog,
@@ -45,6 +46,7 @@ import {
   dashboardSummaryTimeZone,
   reconcileDashboardSummary,
 } from "./lib/dashboardSummaries";
+import { rowsByProduct } from "./lib/rowsByProduct";
 
 const MAX_PRODUCTS = 500;
 const TOP_AMOUNT_CANDIDATES = 10;
@@ -1263,6 +1265,86 @@ const productViewConfigValidator = v.object({
   shortcutOverrides: v.union(v.array(shortcutValidator), v.null()),
 });
 
+export const listProductConfigsPage = query({
+  args: { locationId: v.id("locations"), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(productViewConfigValidator),
+  handler: async (ctx, args) => {
+    const auth = await requireWasteRegistrar(ctx, "waste.register");
+    const { organizationId } = auth;
+    requireLocationAccess(auth, args.locationId);
+    await requireLocation(ctx, organizationId, args.locationId);
+    const result = await ctx.db
+      .query("wasteProductConfigs")
+      .withIndex("by_org_location_product", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("locationId", args.locationId),
+      )
+      .paginate(catalogPaginationOptions(args.paginationOpts));
+    return {
+      ...result,
+      page: result.page.map((config) => ({
+        productId: config.productId,
+        pinnedAt: config.pinnedAt ?? null,
+        shortcutOverrides: config.shortcutOverrides ?? null,
+      })),
+    };
+  },
+});
+
+export const listProductRankingsPage = query({
+  args: {
+    locationId: v.id("locations"),
+    scope: v.union(v.literal("location"), v.literal("organization")),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(productRankingValidator),
+  handler: async (ctx, args) => {
+    const auth = await requireWasteRegistrar(ctx, "waste.register");
+    const { organizationId } = auth;
+    requireLocationAccess(auth, args.locationId);
+    const [, settings, result] = await Promise.all([
+      requireLocation(ctx, organizationId, args.locationId),
+      settingsFor(ctx, organizationId),
+      args.scope === "location"
+        ? ctx.db
+            .query("wasteProductStats")
+            .withIndex("by_org_location_product", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("locationId", args.locationId),
+            )
+            .paginate(catalogPaginationOptions(args.paginationOpts))
+        : ctx.db
+            .query("wasteOrganizationProductStats")
+            .withIndex("by_org_product", (q) =>
+              q.eq("organizationId", organizationId),
+            )
+            .paginate(catalogPaginationOptions(args.paginationOpts)),
+    ]);
+    return {
+      ...result,
+      page: result.page.flatMap((stat) => {
+        const count = countForPeriod(stat, settings.popularityPeriod);
+        if (count <= 0) return [];
+        return [
+          {
+            productId: stat.productId,
+            count,
+            lastRegisteredAt: stat.lastRegisteredAt,
+            learnedShortcuts:
+              settings.popularityPeriod === "30Days"
+                ? stat.top30Days
+                : settings.popularityPeriod === "90Days"
+                  ? stat.top90Days
+                  : stat.topAllTime,
+          },
+        ];
+      }),
+    };
+  },
+});
+
 export const listProductViewStatePage = query({
   args: { locationId: v.id("locations"), paginationOpts: paginationOptsValidator },
   returns: paginationResultValidator(v.object({
@@ -1284,64 +1366,85 @@ export const listProductViewStatePage = query({
         args.locationId,
       ),
     ]);
-    return {
-      ...result,
-      page: await Promise.all(
-        result.page.map(async (product) => {
-          const configPromise = ctx.db
+    const products = result.page;
+    const [configs, locationStats, organizationStats] = await Promise.all([
+      rowsByProduct(
+        products,
+        (limit) =>
+          ctx.db
+            .query("wasteProductConfigs")
+            .withIndex("by_org_location_product", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("locationId", args.locationId),
+            )
+            .take(limit),
+        (productId) =>
+          ctx.db
             .query("wasteProductConfigs")
             .withIndex("by_org_location_product", (q) =>
               q
                 .eq("organizationId", organizationId)
                 .eq("locationId", args.locationId)
-                .eq("productId", product._id),
+                .eq("productId", productId),
             )
-            .unique();
-          let stat:
-            | Doc<"wasteProductStats">
-            | Doc<"wasteOrganizationProductStats">
-            | null;
-          let config: Doc<"wasteProductConfigs"> | null;
-          if (settings.historyScope === "organization") {
-            [stat, config] = await Promise.all([
+            .take(1),
+      ),
+      settings.historyScope === "organization"
+        ? null
+        : rowsByProduct(
+            products,
+            (limit) =>
               ctx.db
-                .query("wasteOrganizationProductStats")
-                .withIndex("by_org_product", (q) =>
+                .query("wasteProductStats")
+                .withIndex("by_org_location_product", (q) =>
                   q
                     .eq("organizationId", organizationId)
-                    .eq("productId", product._id),
+                    .eq("locationId", args.locationId),
                 )
-                .unique(),
-              configPromise,
-            ]);
-          } else {
-            const [locationStat, loadedConfig] = await Promise.all([
+                .take(limit),
+            (productId) =>
               ctx.db
                 .query("wasteProductStats")
                 .withIndex("by_org_location_product", (q) =>
                   q
                     .eq("organizationId", organizationId)
                     .eq("locationId", args.locationId)
-                    .eq("productId", product._id),
+                    .eq("productId", productId),
                 )
-                .unique(),
-              configPromise,
-            ]);
-            config = loadedConfig;
-            stat =
-              locationStat &&
-              countForPeriod(locationStat, settings.popularityPeriod) >=
-                MIN_PRODUCT_HISTORY
-                ? locationStat
-                : ((await ctx.db
-                    .query("wasteOrganizationProductStats")
-                    .withIndex("by_org_product", (q) =>
-                      q
-                        .eq("organizationId", organizationId)
-                        .eq("productId", product._id),
-                    )
-                    .unique()) ?? locationStat);
-          }
+                .take(1),
+          ),
+      rowsByProduct(
+        products,
+        (limit) =>
+          ctx.db
+            .query("wasteOrganizationProductStats")
+            .withIndex("by_org_product", (q) =>
+              q.eq("organizationId", organizationId),
+            )
+            .take(limit),
+        (productId) =>
+          ctx.db
+            .query("wasteOrganizationProductStats")
+            .withIndex("by_org_product", (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("productId", productId),
+            )
+            .take(1),
+      ),
+    ]);
+    return {
+      ...result,
+      page: products.map((product, index) => {
+          const config = configs[index][0];
+          const locationStat = locationStats?.[index][0];
+          const stat =
+            locationStat &&
+            countForPeriod(locationStat, settings.popularityPeriod) >=
+              MIN_PRODUCT_HISTORY
+              ? locationStat
+              : (organizationStats[index][0] ?? locationStat);
           return {
             productId: product._id,
             ranking:
@@ -1367,7 +1470,6 @@ export const listProductViewStatePage = query({
               : null,
           };
         }),
-      ),
     };
   },
 });

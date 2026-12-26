@@ -43,7 +43,8 @@ const MAX_SOLD = 1000;
 const MAX_ITEMS = 200;
 const MAX_INGREDIENT_ROWS = 4000;
 // Skip rewriting a row for every batch of the same busy product.
-const LAST_SOLD_PRECISION_MS = 60 * 60 * 1000;
+// lastSoldAt is displayed as a date and queried over multi-day windows.
+const LAST_SOLD_PRECISION_MS = 6 * 60 * 60 * 1000;
 
 export async function recordSoldProducts(
   ctx: MutationCtx,
@@ -138,12 +139,65 @@ async function recordModifierPairs(
     orders.set(line.orderKey, order);
   }
   if (![...orders.values()].some((order) => order.length > 1)) return;
-  const catalog = await loadCatalog(
-    ctx,
-    organizationId,
-    master,
+  const distinctIds = new Set<number>();
+  for (const order of orders.values()) {
+    if (order.length < 2) continue;
+    for (const line of order) {
+      const id = Number(line.externalProductId);
+      if (Number.isSafeInteger(id)) distinctIds.add(id);
+    }
+  }
+  const catalogId = onlinePosCatalogId(master);
+  const [productMap, menus] = await Promise.all([
+    distinctIds.size <= 200
+      ? Promise.all(
+          [...distinctIds].map((onlinePosProductId) =>
+            ctx.db
+              .query("onlinePosProductMappings")
+              .withIndex(
+                "by_organizationId_and_integrationId_and_onlinePosProductId",
+                (q) =>
+                  q
+                    .eq("organizationId", organizationId)
+                    .eq("integrationId", catalogId)
+                    .eq("onlinePosProductId", onlinePosProductId),
+              )
+              .first(),
+          ),
+        ).then(
+          (rows) =>
+            new Map(
+              rows.flatMap((row) =>
+                row ? [[row.onlinePosProductId, row.productId] as const] : [],
+              ),
+            ),
+        )
+      : ctx.db
+          .query("onlinePosProductMappings")
+          .withIndex("by_organizationId_and_integrationId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("integrationId", catalogId),
+          )
+          .take(501)
+          .then(
+            (rows) =>
+              new Map(
+                rows.map((row) => [row.onlinePosProductId, row.productId]),
+              ),
+          ),
     loadOrganizationMenus(ctx, organizationId),
-  );
+  ]);
+  const catalog = {
+    products: productMap,
+    menus: new Map(
+      menus.flatMap((menu) =>
+        menuOnlinePosProductIds(menu, catalogId).map(
+          (id) => [id, menu] as const,
+        ),
+      ),
+    ),
+  };
   const pairs = new Map<
     string,
     { onlinePosProductId: number; productId: Id<"products">; occurredAt: number }

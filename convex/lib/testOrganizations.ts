@@ -1,8 +1,7 @@
 import { ConvexError } from "convex/values";
-import { internal } from "../_generated/api";
+import { components, internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
-import { getDatabaseAdapter } from "../auth";
 
 export async function getTestOrganization(
   ctx: QueryCtx | MutationCtx,
@@ -50,12 +49,9 @@ export async function resolveTestOrganizationMember(
   if (testOrganization.status !== "ready") {
     throw new ConvexError("Testorganisationen er ikke klar. Prøv igen om lidt");
   }
-  const source = await getDatabaseAdapter(ctx).findOne<{ role: string }>({
-    model: "member",
-    where: [
-      { field: "organizationId", value: testOrganization.sourceOrganizationId },
-      { field: "userId", value: userId },
-    ],
+  const source = await ctx.runQuery(components.betterAuth.lookup.member, {
+    organizationId: testOrganization.sourceOrganizationId,
+    userId,
   });
   if (!source) throw new ConvexError("Ingen aktiv organisation");
   const access = await ctx.db

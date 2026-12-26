@@ -19,6 +19,7 @@ import {
   nonEntitledFeatures,
   unavailableDisplayValidator,
 } from "../lib/features";
+import { ORGANIZATION_MEMBERSHIP_LIMIT } from "../lib/memberLifecycle";
 import { requirePlatformMember } from "../lib/platformAuth";
 import { getTestOrganization } from "../lib/testOrganizations";
 
@@ -130,7 +131,7 @@ export const list = query({
           adapter.findMany({
             model: "member",
             where: [{ field: "organizationId", value: organization._id }],
-            limit: 100,
+            limit: ORGANIZATION_MEMBERSHIP_LIMIT,
           }),
           countLocations(ctx, organization._id),
           getTestOrganization(ctx, organization._id),
@@ -273,7 +274,7 @@ export const get = query({
       adapter.findMany<AuthMember>({
         model: "member",
         where: [{ field: "organizationId", value: organizationId }],
-        limit: 100,
+        limit: ORGANIZATION_MEMBERSHIP_LIMIT,
       }),
       adapter.findMany<AuthInvitation>({
         model: "invitation",
@@ -306,7 +307,9 @@ export const get = query({
           q.eq("organizationId", organizationId),
         )
         .order("desc")
-        .take(50),
+        .take(50)
+        // Who handles staff data in SESAM MIND is the organization's own matter.
+        .then((rows) => rows.filter((row) => row.entityTable !== "mindEmployees")),
       ctx.db
         .query("supportGrants")
         .withIndex("by_organizationId_and_startedAt", (q) =>

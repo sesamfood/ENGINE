@@ -2940,4 +2940,68 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    lookup: {
+      member: FunctionReference<
+        "query",
+        "internal",
+        { organizationId: string; userId: string },
+        {
+          id: string;
+          kioskLocationId: string | null;
+          organizationId: string;
+          role: string;
+          userId: string;
+        } | null,
+        Name
+      >;
+      memberUsers: FunctionReference<
+        "query",
+        "internal",
+        { limit: number; organizationId: string },
+        Array<{
+          email: string;
+          isKioskAccount: boolean;
+          name: string;
+          role: string;
+          userId: string;
+        }>,
+        Name
+      >;
+      organization: FunctionReference<
+        "query",
+        "internal",
+        { organizationId: string },
+        { id: string; logo: string | null; name: string; slug: string } | null,
+        Name
+      >;
+      sessionMember: FunctionReference<
+        "query",
+        "internal",
+        { sessionId: string },
+        {
+          member: {
+            id: string;
+            kioskLocationId: string | null;
+            organizationId: string;
+            role: string;
+            userId: string;
+          } | null;
+          session: {
+            activeOrganizationId: string | null;
+            expiresAt: number;
+            isKioskAccount: boolean;
+            kioskModeEnabled: boolean;
+            userId: string;
+          };
+        } | null,
+        Name
+      >;
+      user: FunctionReference<
+        "query",
+        "internal",
+        { userId: string },
+        { email: string; name: string } | null,
+        Name
+      >;
+    };
   };

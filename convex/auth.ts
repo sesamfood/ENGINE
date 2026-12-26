@@ -271,6 +271,17 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       maxPasswordLength: 256,
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
+      // Only actions can reach the Node runtime. Elsewhere Better Auth's default runs.
+      ...("runAction" in ctx
+        ? {
+            password: {
+              hash: (password: string): Promise<string> =>
+                ctx.runAction(internal.passwords.hash, { password }),
+              verify: (input: { hash: string; password: string }): Promise<boolean> =>
+                ctx.runAction(internal.passwords.verify, input),
+            },
+          }
+        : {}),
       onPasswordReset: async ({ user }) => {
         await requireActionCtx(ctx).runMutation(internal.mcpOAuth.revokeUserGrants, {
           userId: user.id,
@@ -591,6 +602,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           beforeAcceptInvitation: async ({ user, invitation }) => {
             await requireActiveOrganization(ctx, invitation.organizationId);
             await requireNoOrganizationMembership(ctx, user.id);
+          },
+          afterAcceptInvitation: async ({ invitation, member }) => {
+            await requireActionCtx(ctx).runMutation(
+              internal.mind.lifecycle.acceptInvitation,
+              { invitationId: invitation.id, userId: member.userId },
+            );
           },
           afterRemoveMember: async ({ member }) => {
             await requireActionCtx(ctx).runMutation(

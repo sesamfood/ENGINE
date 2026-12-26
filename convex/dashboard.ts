@@ -86,7 +86,7 @@ const MAX_DASHBOARDS = 8;
 const MAX_SHARE_NAME = 100;
 const MAX_SHARE_DAYS = 90;
 const CLEANUP_PAGE = 50;
-const MAX_METRIC_BATCH = 3;
+const MAX_METRIC_BATCH = 6;
 
 const dashboardSyncStateValidator = v.union(
   v.literal("queued"),
@@ -485,7 +485,7 @@ export const salesSourceAvailability = query({
       auth.organizationId,
       args.scope,
       { preset: "today" },
-      Date.now(),
+      0,
       auth.locationScope,
     );
     const [onlinePosIntegration, onlinePosConnections, woltIntegration, woltConnections] =
@@ -1036,7 +1036,7 @@ export const requestDataSync = mutation({
       auth.organizationId,
       args.scope,
       { preset: "today" },
-      Date.now(),
+      0,
       auth.locationScope,
     );
     const syncWholeOrganization =
@@ -1632,6 +1632,7 @@ export const getMetrics = query({
               params,
               widget.comparison ?? args.comparison ?? DEFAULT_COMPARISON_PERIOD,
               (comparisonParams) => executeCustomMetric(ctx, spec, comparisonParams),
+              { hasDynamicSeriesKeys: Boolean(spec.dimension) },
             ),
             params.scopeTruncated,
           ),
@@ -1664,6 +1665,15 @@ export const getMetrics = query({
                       customMetrics.get(widget.metric.id)!.spec,
                       comparisonParams,
                     ),
+              {
+                hasDynamicSeriesKeys:
+                  widget.metric.kind === "custom" &&
+                  Boolean(customMetrics.get(widget.metric.id)!.spec.dimension),
+                comparable:
+                  widget.metric.kind !== "builtin" ||
+                  (widget.metric.id !== "headcountToday" &&
+                    widget.metric.id !== "predictedSalesRevenue"),
+              },
             ),
             params.scopeTruncated,
           ),

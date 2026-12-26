@@ -10,7 +10,7 @@ import {
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
-import { getDatabaseAdapter } from "./auth";
+import { components } from "./_generated/api";
 import {
   isMultiLocationFilter,
   isSingleLocationFilter,
@@ -386,12 +386,9 @@ export const listFoodSafetyPlan = query({
     const [versions, performedRole, entries] = await Promise.all([
       loadTemplateVersionsUntil(ctx, auth.organizationId, earliestStartInclusive, latestEndExclusive),
       args.performedBy
-        ? getDatabaseAdapter(ctx).findOne<{ role?: string }>({
-            model: "member",
-            where: [
-              { field: "organizationId", value: auth.organizationId },
-              { field: "userId", value: args.performedBy },
-            ],
+        ? ctx.runQuery(components.betterAuth.lookup.member, {
+            organizationId: auth.organizationId,
+            userId: args.performedBy,
           }).then((member) => member?.role)
         : Promise.resolve(undefined),
       isSingleLocationFilter(filter)

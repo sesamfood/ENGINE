@@ -1,6 +1,11 @@
 import { Suspense } from "react";
 import { DashboardPage } from "@/components/dashboard/dashboard-page";
 
+// Rendered once per id, then served as a static page.
+export function generateStaticParams() {
+  return [];
+}
+
 export default async function DashboardDetailRoute({
   params,
 }: {

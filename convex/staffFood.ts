@@ -30,7 +30,10 @@ import {
   reconcileDashboardSummaryContributions,
   staffFoodSummaryContribution,
 } from "./lib/dashboardSummaries";
-import { getProductCategoryIds } from "./lib/productCategories";
+import {
+  getProductCategoryIds,
+  getProductsCategoryIds,
+} from "./lib/productCategories";
 import { knownRoleNames, requireRoleNames, roleKey } from "./lib/roleNames";
 
 const MAX_TIERS = 10;
@@ -1523,7 +1526,7 @@ export const getSettings = query({
           ),
         };
       })),
-      Promise.all(products.map((product) => getProductCategoryIds(ctx, product))),
+      getProductsCategoryIds(ctx, organizationId, products),
     ]);
     return {
       timeZone,

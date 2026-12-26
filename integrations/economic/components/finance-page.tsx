@@ -169,11 +169,15 @@ function JournalSection({ entries, error, connection, canManage }: { entries: Fi
   );
 }
 
-function FinanceContent({ overview }: { overview: Overview & { connection: Connection } }) {
+// The last answer, shown while a new one is fetched when the page is opened again.
+let lastResult: { identity: string; result: FinanceData } | undefined;
+
+function FinanceContent({ identity, overview }: { identity: string; overview: Overview & { connection: Connection } }) {
   const fetchData = useAction(api.economicFinance.fetchData);
   const canManage = usePermission("integrations.manage");
   const [version, setVersion] = useState(0);
-  const [loaded, setLoaded] = useState<{ version: number; result: FinanceData | Error }>();
+  const [loaded, setLoaded] = useState<{ version: number; result: FinanceData | Error } | undefined>(() =>
+    lastResult?.identity === identity ? { version: -1, result: lastResult.result } : undefined);
   const { connection } = overview;
   const money = useMoney(connection.currency, 0);
   const manual = connection.manualBankBalance;
@@ -185,11 +189,14 @@ function FinanceContent({ overview }: { overview: Overview & { connection: Conne
   useEffect(() => {
     let active = true;
     fetchData({}).then(
-      (result) => { if (active) setLoaded({ version, result }); },
+      (result) => {
+        lastResult = { identity, result };
+        if (active) setLoaded({ version, result });
+      },
       (error: unknown) => { if (active) setLoaded({ version, result: new Error(getUserErrorMessage(error, "Data fra e-conomic kunne ikke hentes. Prøv igen.")) }); },
     );
     return () => { active = false; };
-  }, [fetchData, version]);
+  }, [fetchData, identity, version]);
 
   return (
     <>
@@ -260,8 +267,8 @@ function FinanceAccess() {
   }
   // Remount on any change to what the results describe, so old data never shows under new labels.
   // connectedAt changes whenever the keys may belong to another agreement.
-  const identity = [overview.organizationId, connection.connectedAt, connection.journalNumber, connection.bankAccountNumber];
-  return <FinanceContent key={JSON.stringify(identity)} overview={{ ...overview, connection }} />;
+  const identity = JSON.stringify([overview.organizationId, connection.connectedAt, connection.journalNumber, connection.bankAccountNumber]);
+  return <FinanceContent key={identity} identity={identity} overview={{ ...overview, connection }} />;
 }
 
 export function FinancePage() {

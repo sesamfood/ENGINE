@@ -152,6 +152,7 @@ const productDetailValidator = v.object({
   prepCutoffPercent: v.union(v.number(), v.null()),
   expiry: v.union(expiryValidator, v.null()),
   salesPrice: v.union(v.number(), v.null()),
+  costPrice: v.union(v.number(), v.null()),
   allergens: v.array(allergenValidator),
   // Allergens added by ingredients, excluding the product's own.
   inheritedAllergens: v.array(allergenValidator),
@@ -424,6 +425,12 @@ function requirePositiveNumber(value: number, label: string) {
 function requireSalesPrice(value: number) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new ConvexError("Salgsprisen skal være et beløb på nul eller mere");
+  }
+}
+
+function requireCostPrice(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ConvexError("Kostprisen skal være et beløb på nul eller mere");
   }
 }
 
@@ -1939,6 +1946,7 @@ export const getProduct = query({
       prepCutoffPercent: product.prepCutoffPercent ?? null,
       expiry: product.expiry ?? null,
       salesPrice: product.salesPrice ?? null,
+      costPrice: product.costPrice ?? null,
       allergens: product.allergens ?? [],
       inheritedAllergens,
       category: category ?? null,
@@ -2312,6 +2320,7 @@ export async function createProductWithAuth(
     prepCutoffPercent?: number | null;
     expiry?: Expiry | null;
     salesPrice?: number | null;
+    costPrice?: number | null;
     allergens?: AllergenId[];
     productType?: ProductType;
   },
@@ -2319,6 +2328,7 @@ export async function createProductWithAuth(
   const { organizationId, userIdentifier } = auth;
   if (args.expiry) requireValidExpiry(args.expiry);
   if (typeof args.salesPrice === "number") requireSalesPrice(args.salesPrice);
+  if (typeof args.costPrice === "number") requireCostPrice(args.costPrice);
   const { name, normalizedName } = normalizeName(args.name, "Produktnavnet");
   await assertProductNameAvailable(ctx, organizationId, normalizedName);
   const categoryIds = await resolveCategories(
@@ -2386,6 +2396,9 @@ export async function createProductWithAuth(
     ...(typeof args.salesPrice === "number"
       ? { salesPrice: args.salesPrice }
       : {}),
+    ...(typeof args.costPrice === "number"
+      ? { costPrice: args.costPrice }
+      : {}),
     ...(args.allergens?.length
       ? { allergens: sortAllergens(args.allergens) }
       : {}),
@@ -2444,6 +2457,7 @@ export async function updateProductWithAuth(
     prepCutoffPercent?: number | null;
     expiry?: Expiry | null;
     salesPrice?: number | null;
+    costPrice?: number | null;
     allergens?: AllergenId[];
     productType?: ProductType;
     // How to handle stock when the old default unit was removed. Either value
@@ -2454,6 +2468,7 @@ export async function updateProductWithAuth(
   const { organizationId } = auth;
   if (args.expiry) requireValidExpiry(args.expiry);
   if (typeof args.salesPrice === "number") requireSalesPrice(args.salesPrice);
+  if (typeof args.costPrice === "number") requireCostPrice(args.costPrice);
   const product = await ctx.db.get("products", args.productId);
   if (!product || product.organizationId !== organizationId) {
     throw new ConvexError("Produktet blev ikke fundet");
@@ -2628,6 +2643,9 @@ export async function updateProductWithAuth(
     ...(args.salesPrice !== undefined
       ? { salesPrice: args.salesPrice ?? undefined }
       : {}),
+    ...(args.costPrice !== undefined
+      ? { costPrice: args.costPrice ?? undefined }
+      : {}),
     ...(args.allergens !== undefined
       ? {
           allergens: args.allergens.length
@@ -2756,6 +2774,7 @@ export const createProduct = mutation({
     prepCutoffPercent: v.optional(v.union(v.number(), v.null())),
     expiry: v.optional(v.union(expiryValidator, v.null())),
     salesPrice: v.optional(v.union(v.number(), v.null())),
+    costPrice: v.optional(v.union(v.number(), v.null())),
     allergens: v.optional(v.array(allergenValidator)),
     productType: v.optional(productTypeValidator),
   },
@@ -3254,6 +3273,7 @@ export const updateProduct = mutation({
     prepCutoffPercent: v.optional(v.union(v.number(), v.null())),
     expiry: v.optional(v.union(expiryValidator, v.null())),
     salesPrice: v.optional(v.union(v.number(), v.null())),
+    costPrice: v.optional(v.union(v.number(), v.null())),
     allergens: v.optional(v.array(allergenValidator)),
     productType: v.optional(productTypeValidator),
     unconvertedStock: v.optional(v.union(v.literal("keep"), v.literal("reset"))),

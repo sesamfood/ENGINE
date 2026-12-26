@@ -180,6 +180,27 @@ export const permissionCatalog = [
     ],
   },
   {
+    group: "SESAM MIND",
+    permissions: [
+      { id: "mind.use", label: "Bruge SESAM MIND" },
+      { id: "mind.announce", label: "Skrive nyheder" },
+      { id: "mind.content", label: "Redigere onboardingplan og moduler" },
+      { id: "mind.people", label: "Invitere medarbejdere og følge deres onboarding" },
+      {
+        id: "mind.contactData",
+        label: "Se telefon, nærmeste pårørende og værge",
+      },
+      {
+        id: "mind.payrollData",
+        label: "Se CPR-nummer, adresse, skattekort og bankkonto",
+      },
+      {
+        id: "mind.settings",
+        label: "Administrere databeskyttelse og slette medarbejderdata",
+      },
+    ],
+  },
+  {
     group: "Administration",
     permissions: [
       { id: "catalog.manage", label: "Administrere katalog" },
@@ -224,6 +245,8 @@ export const defaultRolePermissions: Record<
     (id) =>
       !id.endsWith(".settings") &&
       !id.startsWith("finance.") &&
+      id !== "mind.content" &&
+      id !== "mind.payrollData" &&
       id !== "integrations.manage" &&
       id !== "apiKeys.manage" &&
       id !== "locations.manage" &&
@@ -248,6 +271,7 @@ export const defaultRolePermissions: Record<
     "staffFood.register",
     "employees.schedule",
     "employees.directory",
+    "mind.use",
   ],
 };
 
@@ -259,6 +283,12 @@ export function permissionsForRole(
   return (
     configured?.filter(isPermissionId) ?? defaultRolePermissions[role as SystemOrganizationRole] ?? []
   );
+}
+
+/** Staff with access to SESAM MIND and nothing else. They must never reach ENGINE. */
+export function isMindOnly(permissions: Iterable<string>) {
+  const ids = [...permissions];
+  return ids.length > 0 && ids.every((id) => id.startsWith("mind."));
 }
 
 export function isPermissionId(value: string): value is PermissionId {

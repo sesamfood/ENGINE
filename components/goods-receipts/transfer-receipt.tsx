@@ -16,6 +16,7 @@ import { parseQuantity } from "@/lib/quantity-input";
 
 import { parseTemperature } from "@/lib/temperature";
 
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 
 import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
@@ -157,6 +158,16 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const uploadPhoto = useEarlyUpload(async (file) => {
+    const compressed = await compressImage(file, evidencePhotoOptions);
+    if (compressed.size > MAX_PHOTO_SIZE) {
+      throw new Error("Det komprimerede billede er stadig større end 10 MB");
+    }
+    return uploadToStorage({
+      uploadUrl: await generatePhotoUploadUrl({}),
+      file: compressed,
+    });
+  });
 
   const received = transfer.items.map((item) => ({
     item,
@@ -491,18 +502,9 @@ function TransferReceiptForm({ receipt }: { receipt: PendingReceipt }) {
   }
 
   function review() {
-    if (validate()) setConfirming(true);
-  }
-
-  async function uploadPhoto(file: File) {
-    const compressed = await compressImage(file, evidencePhotoOptions);
-    if (compressed.size > MAX_PHOTO_SIZE) {
-      throw new Error("Det komprimerede billede er stadig større end 10 MB");
-    }
-    return uploadToStorage({
-      uploadUrl: await generatePhotoUploadUrl({}),
-      file: compressed,
-    });
+    if (!validate()) return;
+    if (photo) void uploadPhoto(photo);
+    setConfirming(true);
   }
 
   async function submit() {

@@ -1,7 +1,9 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
-import { isAuthenticated } from "@/lib/auth-server";
+import { getToken, isAuthenticated } from "@/lib/auth-server";
+import { BOOT_TOKEN_PATH } from "@/lib/boot-script";
+import { isPublicPath } from "@/lib/public-paths";
 import { apiV1RouteMethods } from "@/lib/api/v1/route-methods";
 import {
   ApiProblem,
@@ -9,18 +11,6 @@ import {
   problemResponse,
 } from "@/lib/api/v1/problems";
 import { logApiRequest } from "@/lib/api/v1/rest-request-logging";
-
-const publicPaths = [
-  "/login",
-  "/signup",
-  "/forgot-password",
-  "/reset-password",
-  "/verify-email",
-  "/invitation",
-  "/share",
-  "/screen",
-  "/help",
-];
 
 const methodOrder = ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"];
 
@@ -143,10 +133,19 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const publicPath = publicPaths.some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`),
-  );
+  const publicPath = isPublicPath(pathname);
   const hasSessionCookie = Boolean(getSessionCookie(request));
+
+  // Pages are static, so the browser asks for its Convex token here instead.
+  if (pathname === BOOT_TOKEN_PATH) {
+    const token = hasSessionCookie
+      ? await getToken().catch(() => null)
+      : null;
+    return NextResponse.json(
+      { token: token ?? null },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
 
   if (!hasSessionCookie && !publicPath) {
     const loginUrl = new URL("/login", request.url);

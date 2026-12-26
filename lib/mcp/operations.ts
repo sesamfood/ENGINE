@@ -334,6 +334,13 @@ const productWriteFields = {
     .nullable()
     .optional()
     .describe("Salgspris i mindste valutaenhed (fx øre: 4900 = 49,00 kr.), eller null."),
+  costPrice: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullable()
+    .optional()
+    .describe("Kostpris pr. standardenhed ekskl. moms i mindste valutaenhed (fx øre: 2500 = 25,00 kr.), eller null."),
   allergens: z
     .array(z.enum(allergenIds))
     .optional()
@@ -2496,6 +2503,19 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     effect: "read",
     ref: api.screens.overview,
     convexRefName: "api.screens.overview",
+    inputSchema: emptySchema,
+    requiredPermissions: ["screens.manage"],
+    requiresAllLocations: true,
+  },
+  {
+    id: "screens.nowPlaying",
+    group: "screens",
+    title: "Hent det, skærmene viser nu",
+    description: "Henter det medie, hver skærm senest har meldt, at den viser. Skærme, der aldrig har afspillet noget, mangler på listen. Svaret kan være op til 1 minut gammelt. Er skærmen offline, er det det sidste, den viste. Brug screens.overview til navne og lastSeenAt.",
+    convexKind: "query",
+    effect: "read",
+    ref: api.screens.nowPlaying,
+    convexRefName: "api.screens.nowPlaying",
     inputSchema: emptySchema,
     requiredPermissions: ["screens.manage"],
     requiresAllLocations: true,
@@ -5025,7 +5045,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver AB Catering-legitimationsoplysninger (sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.createAccount",
+    ref: "api.kiosk.addAccount",
     category: "secrets",
     title: "Opret kioskkonto",
     pagePath: "/administration/kiosk",
@@ -5033,7 +5053,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver adgangskode (hemmeligheder sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.setPassword",
+    ref: "api.kiosk.changePassword",
     category: "secrets",
     title: "Skift adgangskode på kioskkonto",
     pagePath: "/administration/kiosk",
@@ -5041,7 +5061,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Kræver adgangskode (hemmeligheder sendes aldrig via MCP).",
   },
   {
-    ref: "api.kiosk.setLocationPin",
+    ref: "api.kiosk.changeLocationPin",
     category: "secrets",
     title: "Indstil kiosk-PIN for lokation",
     pagePath: "/administration/kiosk",
@@ -5055,6 +5075,14 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     pagePath: "/administration/kiosk",
     instruction: "Skift til kiosktilstand direkte på den relevante tablet i browseren.",
     reason: "Påvirker kun brugerens egen browsersession.",
+  },
+  {
+    ref: "api.screens.watchPlaying",
+    category: "out_of_scope",
+    title: "Følg skærmenes afspilning live",
+    pagePath: "/administration/screens",
+    instruction: "Åbn Administration → Skærme (/administration/screens) for at følge hvert skift. Brug screens.nowPlaying til det senest meldte medie.",
+    reason: "Holdes kun aktiv, mens siden er åben i browseren.",
   },
   {
     ref: "api.economicFinance.getOverview",
@@ -5103,5 +5131,22 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     pagePath: "/wolt-orders",
     instruction: "Hent lokationer med list_reference_options, kind 'locations'.",
     reason: "Dækkes af list_reference_options.",
+  },
+  {
+    ref: "api.mind.people.getDataSettings",
+    category: "out_of_scope",
+    title: "Vis databeskyttelse i SESAM MIND",
+    pagePath: "/mind/settings",
+    instruction: "Åbn Databeskyttelse i SESAM MIND (/mind/settings) i browseren.",
+    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
+  },
+  {
+    ref: "api.mind.people.saveDataSettings",
+    category: "out_of_scope",
+    title: "Ret databeskyttelse i SESAM MIND",
+    pagePath: "/mind/settings",
+    instruction:
+      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM MIND (/mind/settings).",
+    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
   },
 ];

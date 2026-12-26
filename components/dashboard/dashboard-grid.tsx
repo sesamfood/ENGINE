@@ -42,7 +42,7 @@ const EditableDashboardGrid = dynamic(() =>
   import("./editable-dashboard-grid").then((module) => module.EditableDashboardGrid),
 );
 
-const METRIC_BATCH_SIZE = 3;
+const METRIC_BATCH_SIZE = 6;
 const SUMMARY_REBUILD_CHECK_TTL_MS = 10 * 60 * 1_000;
 const checkedSummarySources = new Map<string, number>();
 
@@ -62,7 +62,13 @@ function metricBatchKey(
   if (widget.metric.id === "predictedSalesRevenue") {
     return `${widget.metric.id}:${range}`;
   }
-  return `${range}:${metricRegistry[widget.metric.id].sourceTables[0]}:${widget.options?.salesSource ?? "onlinePos"}`;
+  const sourceTable = metricRegistry[widget.metric.id].sourceTables[0];
+  if (sourceTable === "salesDaily") {
+    const salesSource = widget.options?.salesSource ?? "onlinePos";
+    const providerBucket = salesSource === "wolt" ? "wolt" : salesSource === "combined" ? "combined" : "onlinepos";
+    return `${range}:${sourceTable}:${providerBucket}`;
+  }
+  return `${range}:${sourceTable}`;
 }
 
 function groupMetricBatches(
@@ -136,10 +142,7 @@ function useMetricBatches(
           signature: JSON.stringify(request.args),
           request,
           widgets: requests,
-          canSplit:
-            publicToken === undefined &&
-            widgets.length > 1 &&
-            widgets.every((widget) => widget.metric.kind === "custom"),
+          canSplit: widgets.length > 1,
         };
       }),
     [batches, scope, range, comparison, now, publicToken, publicAccessKey],

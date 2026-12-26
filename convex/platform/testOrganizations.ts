@@ -49,9 +49,16 @@ const skippedTables = new Set<string>([
   "screens",
   "screenDevices",
   "screenHeartbeats",
+  "screenPlaying",
+  "screenWatches",
   // Access is read from the source organization.
   "memberLocationAccess",
   "addressSearchCache",
+  // Staff data stays in the organization it was collected for.
+  "mindEmployees",
+  "mindRecords",
+  "mindSignoffs",
+  "mindAnnouncementReads",
   // Wolt rotates OAuth tokens and routes webhooks by venue, so a copied connection would
   // break the source organization. Imported Wolt history is still copied.
   "woltIntegrations",

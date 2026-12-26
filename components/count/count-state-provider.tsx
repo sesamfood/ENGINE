@@ -43,6 +43,16 @@ function minuteTimestamp() {
   return Math.floor(Date.now() / 60_000) * 60_000;
 }
 
+// The minute last asked for. Opening Count again within the time its answer is
+// kept shows that answer while the current one loads.
+let lastQueryNow = 0;
+const ANSWER_KEPT_MS = 2 * 60_000;
+
+function firstQueryNow() {
+  const now = minuteTimestamp();
+  return now - lastQueryNow < ANSWER_KEPT_MS ? lastQueryNow : now;
+}
+
 export function CountStateProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const organization = useActiveOrganization();
@@ -73,13 +83,17 @@ export function CountStateProvider({ children }: { children: ReactNode }) {
     }
   }, [isLocked, locations, organizationId, storedLocationId]);
 
-  const [queryNow, setQueryNow] = useState(minuteTimestamp);
+  const [queryNow, setQueryNow] = useState(firstQueryNow);
 
   useEffect(() => {
     if (pathname !== "/count") return;
     const timeout = window.setTimeout(() => setQueryNow(minuteTimestamp()), 0);
     return () => window.clearTimeout(timeout);
   }, [locationId, pathname]);
+
+  useEffect(() => {
+    lastQueryNow = queryNow;
+  }, [queryNow]);
 
   const queriedState = useQuery(
     api.count.getCountState,

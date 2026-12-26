@@ -10,6 +10,7 @@ import {
   ClipboardCheckIcon,
   ClipboardListIcon,
   FlaskConicalIcon,
+  GraduationCapIcon,
   CircleHelpIcon,
   CircleOffIcon,
   ListChecksIcon,
@@ -20,7 +21,6 @@ import {
   ReceiptTextIcon,
   WalletIcon,
   LandmarkIcon,
-  RefreshCwIcon,
   SettingsIcon,
   BriefcaseBusinessIcon,
   MonitorIcon,
@@ -124,6 +124,7 @@ import {
   AppPageHeaderProvider,
   AppPageHeaderTarget,
 } from "@/components/app-page-header";
+import { AppShellSkeleton } from "@/components/app-shell-skeleton";
 import { BrowserBranding } from "@/components/browser-branding";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
 import { authClient } from "@/lib/auth-client";
@@ -131,10 +132,12 @@ import type { DataGranularity, PermissionId } from "@/lib/auth-permissions";
 import { useCountLocation } from "@/lib/count-prefs";
 import { clearLocalDrafts } from "@/lib/local-draft";
 import { useLastDefined } from "@/lib/use-last-defined";
+import { forgetPageQueries } from "@/lib/page-queries";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 import { setRegistrationLocation } from "@/lib/waste-prefs";
 import { featureForPath, featureLabels, type FeatureId } from "@/lib/features";
+import { OrganizationBoundary } from "@/components/organization-boundary";
 import { OrganizationTheme } from "@/components/organization/organization-theme";
 import { kioskDestinationMatches, type KioskDestinationId } from "@/lib/kiosk";
 import { isPreview } from "@/lib/page-title";
@@ -154,6 +157,7 @@ import {
   useActiveOrganization,
   useSupportSession,
 } from "@/lib/active-organization";
+import { sidebarStartsOpen } from "@/lib/boot-script";
 import { ShellBootProvider, useShellBoot } from "@/lib/shell-boot";
 
 const KioskPinGate = dynamic(
@@ -190,6 +194,7 @@ const navigationIcons = {
   staffFood: UtensilsIcon,
   count: ClipboardListIcon,
   employees: UsersRoundIcon,
+  mind: GraduationCapIcon,
   organization: SettingsIcon,
 } satisfies Record<SidebarItemId, typeof LayoutDashboardIcon>;
 
@@ -459,12 +464,7 @@ function AccessBoundary({ children }: { children: React.ReactNode }) {
 
   if (isLoading || (organization.data && runtime === undefined)) {
     return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Indlæser adgange"
-      >
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Indlæser adgange" />
     );
   }
 
@@ -736,12 +736,7 @@ function FeatureLockBoundary({ children }: { children: React.ReactNode }) {
 
   if (organizationId && isAuthenticated && !lockReady && !exempt) {
     return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Kontrollerer Count-status"
-      >
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Kontrollerer Count-status" />
     );
   }
 
@@ -881,9 +876,7 @@ function KioskDayBoundary({ children }: { children: React.ReactNode }) {
 
   if (kiosk?.kioskModeEnabled && current === undefined) {
     return (
-      <main className="grid min-h-screen place-items-center" aria-label="Indlæser dagsopgaver">
-        <Spinner className="size-5" />
-      </main>
+      <AppShellSkeleton label="Indlæser dagsopgaver" />
     );
   }
 
@@ -1212,6 +1205,7 @@ function useTestOrganization() {
         current.kind === "test" ? current.sourceOrganizationId : await enter({});
       const { error } = await authClient.organization.setActive({ organizationId });
       if (error) throw new Error(error.message);
+      forgetPageQueries();
       // A full load resets organization-specific state such as theme and selections.
       window.location.assign("/");
     } catch (error) {
@@ -1772,130 +1766,25 @@ function SupportBanner({ className }: { className?: string }) {
   );
 }
 
-function OrganizationBoundary({
-  children,
-  required,
-}: {
-  children: React.ReactNode;
-  required: boolean;
-}) {
-  const boot = useShellBoot();
+/** Staff with access to SESAM MIND alone never see a page in ENGINE. */
+function MindOnlyRedirect({ children }: { children: React.ReactNode }) {
+  const mindOnly = useShellBoot()?.data?.mindOnly;
   const router = useRouter();
-  const { isAuthenticated } = useConvexAuth();
-  const activeOrganization = useActiveOrganization();
-  const standalonePlatformMember = useQuery(
-    api.platform.members.me,
-    !boot && isAuthenticated ? {} : "skip",
+  useEffect(() => {
+    if (mindOnly) router.replace("/mind");
+  }, [mindOnly, router]);
+  if (!mindOnly) return children;
+  return (
+    <main className="grid min-h-screen place-items-center" aria-label="Åbner SESAM MIND">
+      <Spinner className="size-5" />
+    </main>
   );
-  const platformMember = boot
-    ? boot.data && boot.data.platformMember
-    : standalonePlatformMember;
-  const [activationError, setActivationError] = useState(false);
-  // Listing organizations is an HTTP round trip, so it only runs when no
-  // organization is active.
-  const [organizations, setOrganizations] = useState<
-    { firstId: string | null } | "error"
-  >();
-  const activeOrganizationId = activeOrganization.data?.id;
-  const needsOrganization =
-    required && !activeOrganization.isPending && !activeOrganizationId;
-  const firstOrganizationId =
-    organizations && organizations !== "error" ? organizations.firstId : undefined;
-
-  useEffect(() => {
-    if (!needsOrganization) return;
-    let active = true;
-    void authClient.organization
-      .list()
-      .then(({ data, error }) => {
-        if (active) setOrganizations(error ? "error" : { firstId: data?.[0]?.id ?? null });
-      })
-      .catch(() => {
-        if (active) setOrganizations("error");
-      });
-    return () => {
-      active = false;
-    };
-  }, [needsOrganization]);
-
-  useEffect(() => {
-    if (!needsOrganization || firstOrganizationId === undefined) return;
-
-    if (!firstOrganizationId) {
-      // Platform staff usually have no organization of their own.
-      if (platformMember === undefined) return;
-      router.replace(platformMember ? "/platform" : "/onboarding");
-      return;
-    }
-
-    void authClient.organization
-      .setActive({ organizationId: firstOrganizationId })
-      .then(({ error }) => {
-        if (error) {
-          setActivationError(true);
-          return;
-        }
-        setActivationError(false);
-        router.refresh();
-      })
-      .catch(() => setActivationError(true));
-  }, [firstOrganizationId, needsOrganization, platformMember, router]);
-
-  if (!required) return children;
-
-  if (organizations === "error" || activationError) {
-    return (
-      <main className="grid min-h-screen place-items-center p-6">
-        <Alert variant="destructive" className="max-w-md">
-          <AlertTitle>Siden kunne ikke indlæses</AlertTitle>
-          <AlertDescription appearance="spaced" className="flex flex-col items-start">
-            Genindlæs siden, og prøv igen.
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => window.location.reload()}
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              Genindlæs siden
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </main>
-    );
-  }
-
-  if (!activeOrganizationId) {
-    return (
-      <main
-        className="grid min-h-screen place-items-center"
-        aria-label="Indlæser organisation"
-      >
-        <Spinner className="size-5" />
-      </main>
-    );
-  }
-
-  return children;
 }
 
-function TabletSidebarDefault() {
-  const { setOpen } = useSidebar();
-  useEffect(() => {
-    if (document.cookie.includes("sidebar_state=")) return;
-    if (window.innerWidth >= 768 && window.innerWidth < 1024) setOpen(false);
-    // Only on first mount: a stored choice always wins afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return null;
-}
+// Exported here too, so rendering the skeleton loads this chunk.
+export { AppShellSkeleton };
 
-export function AppShell({
-  children,
-  defaultSidebarOpen,
-}: {
-  children: React.ReactNode;
-  defaultSidebarOpen: boolean;
-}) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
@@ -1911,6 +1800,7 @@ export function AppShell({
         if (!result.error) {
           resetAnalytics();
           clearLocalDrafts();
+          forgetPageQueries();
         }
         if (cancelled) return;
         if (result.error) {
@@ -1999,7 +1889,11 @@ export function AppShell({
   return (
     <ShellBootProvider>
       <BrowserBranding />
-      <OrganizationBoundary required={organizationRequired}>
+      <MindOnlyRedirect>
+      <OrganizationBoundary
+        required={organizationRequired}
+        fallback={<AppShellSkeleton label="Indlæser organisation" />}
+      >
         <OrganizationTheme>
           <AccessBoundary>
             <AnalyticsIdentity />
@@ -2008,7 +1902,8 @@ export function AppShell({
               <KioskBehavior>
                 <AppPageHeaderProvider>
                   <SidebarProvider
-                    defaultOpen={defaultSidebarOpen}
+                    // Only rendered in the browser, once the boot state is loaded.
+                    defaultOpen={sidebarStartsOpen()}
                     style={
                       {
                         "--sidebar-width": "15.5rem",
@@ -2016,7 +1911,6 @@ export function AppShell({
                       } as CSSProperties
                     }
                   >
-                    <TabletSidebarDefault />
                     <a
                       href="#main-content"
                       className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
@@ -2104,6 +1998,7 @@ export function AppShell({
           </AccessBoundary>
         </OrganizationTheme>
       </OrganizationBoundary>
+      </MindOnlyRedirect>
     </ShellBootProvider>
   );
 }

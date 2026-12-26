@@ -12,7 +12,7 @@ registerWoltCrons(crons);
 
 // Forecasts hide after 26h without an update; check every 6h so day rollovers
 // and transient failures recover promptly while dispatch/claim skip locations
-// whose 11h weather cache and sales history are still fresh.
+// whose 17h weather cache and sales history are still fresh.
 crons.interval("refresh weather and holiday forecasts", { hours: 6 }, internal.forecasts.dispatch, { cursor: null });
 
 crons.interval(
@@ -54,6 +54,13 @@ crons.cron(
   "41 2 * * 0",
   internal.access.purgeOrphanedMemberLocationAccess,
   { cursor: null },
+);
+
+crons.interval(
+  "delete expired staff data",
+  { hours: 24 },
+  internal.mind.lifecycle.applyRetention,
+  { status: "ended", cursor: null },
 );
 
 export default crons;

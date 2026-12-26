@@ -8,6 +8,7 @@ import type {
   GenericTableInfo,
   OrderedQuery,
 } from "convex/server";
+import { addDays } from "../../lib/date";
 import { dashboardDatasets } from "../../lib/dashboard/datasets";
 import type {
   CustomMetricDimensionFilter,
@@ -22,6 +23,8 @@ import type { QueryCtx } from "../_generated/server";
 import {
   aggregateLocationLabel,
   cached,
+  cachedShared,
+  dashboardSummaryRows,
   dateKey,
   getOnlinePosSyncStatus,
   onlinePosDailyCoverage,
@@ -64,19 +67,28 @@ async function takeRows<Table extends GenericTableInfo>(
   query: OrderedQuery<Table>,
   count: number,
 ): Promise<DocumentByInfo<Table>[]> {
-  const rows: DocumentByInfo<Table>[] = [];
   const iterator = query[Symbol.asyncIterator]();
   try {
-    while (rows.length < count) {
-      if (rows.length % READ_BUDGET_CHECK_INTERVAL === 0) {
-        await readBudget(ctx);
-      }
-      const next = await iterator.next();
-      if (next.done) break;
-      rows.push(next.value);
-    }
+    return await nextRows(ctx, iterator, count);
   } finally {
     await iterator.return?.();
+  }
+}
+
+/** Reads on from where the iterator stopped. */
+async function nextRows<Row>(
+  ctx: QueryCtx,
+  iterator: AsyncIterator<Row>,
+  count: number,
+) {
+  const rows: Row[] = [];
+  while (rows.length < count) {
+    if (rows.length % READ_BUDGET_CHECK_INTERVAL === 0) {
+      await readBudget(ctx);
+    }
+    const next = await iterator.next();
+    if (next.done) break;
+    rows.push(next.value);
   }
   return rows;
 }
@@ -93,7 +105,7 @@ async function getRows<Table extends TableNames>(
     await readBudget(ctx);
     const loaded = await Promise.all(
       batch.map((id) =>
-        cached(params, `custom-document:${params.organizationId}:${id}`, () =>
+        cachedShared(params, `custom-document:${params.organizationId}:${id}`, () =>
           ctx.db.get(id),
         ),
       ),
@@ -216,8 +228,11 @@ async function locationRows<Table extends GenericTableInfo>(
       }
       const batch = params.locations.slice(start, start + LOCATION_BATCH_SIZE);
       const cap = Math.ceil((remaining + 1) / batch.length);
+      const iterators = batch.map((location) =>
+        load(location.id)[Symbol.asyncIterator](),
+      );
       const parts = await Promise.all(
-        batch.map((location) => takeRows(ctx, load(location.id), cap)),
+        iterators.map((iterator) => nextRows(ctx, iterator, cap)),
       );
       if (batch.length === 1) {
         const part = parts[0];
@@ -238,27 +253,33 @@ async function locationRows<Table extends GenericTableInfo>(
         truncated = true;
         break;
       }
-      const saturated: Id<"locations">[] = [];
+      const saturated: number[] = [];
       for (let index = 0; index < batch.length; index += 1) {
         if (parts[index].length >= cap) {
-          saturated.push(batch[index].id);
+          saturated.push(index);
         } else {
           rows.push(...parts[index]);
         }
       }
-      for (const locationId of saturated) {
+      for (const index of saturated) {
         const left = maxRows - rows.length;
         if (left <= 0) {
           truncated = true;
           break;
         }
-        const part = await takeRows(ctx, load(locationId), left + 1);
+        const part = parts[index];
+        if (part.length <= left) {
+          part.push(
+            ...(await nextRows(ctx, iterators[index], left + 1 - part.length)),
+          );
+        }
         rows.push(...part.slice(0, left));
         if (part.length > left) {
           truncated = true;
           break;
         }
       }
+      await Promise.all(iterators.map((iterator) => iterator.return?.()));
       if (truncated) break;
     }
     return { rows, truncated };
@@ -1052,7 +1073,7 @@ async function woltOrderItemRows(
             .lt("occurredAt", params.to),
         ),
   );
-  const mappingRows = await cached(
+  const mappingRows = await cachedShared(
     params,
     `custom-wolt-mappings:${params.organizationId}`,
     () =>
@@ -1239,14 +1260,14 @@ async function salesOrderRows(
   };
 }
 
-// salesProductDaily can replace raw lines when every location's rollup covers the
+// salesProductDaily can replace raw lines at locations whose rollup covers the
 // whole range. It has no line count, so the lines measure always reads raw lines.
-async function productDailyCovers(
+async function productDailyLocations(
   ctx: QueryCtx,
   spec: CustomMetricQuerySpec,
   params: DashboardMetricParams,
 ) {
-  if (spec.measure === "lines") return false;
+  if (spec.measure === "lines") return [];
   await readBudget(ctx);
   const statusCache = params.sharedCache ?? params.cache;
   const statuses = await Promise.all(
@@ -1259,11 +1280,10 @@ async function productDailyCovers(
       ),
     ),
   );
-  return statuses.every(
-    (status) =>
-      status?.productDailyFrom !== undefined &&
-      status.productDailyFrom <= params.previousFrom,
-  );
+  return params.locations.filter((_, index) => {
+    const from = statuses[index]?.productDailyFrom;
+    return from !== undefined && from <= params.previousFrom;
+  });
 }
 
 async function salesProductDailyLines(
@@ -1289,37 +1309,47 @@ async function salesProductDailyLines(
   );
   const names = new Map<string, string>();
   if (needNames) {
-    for (const row of result.rows) {
-      const key = `${row.locationId}:${row.externalProductId}`;
-      const productId = Number(row.externalProductId);
-      if (names.has(key) || !Number.isSafeInteger(productId)) continue;
-      const master = await cached(
-        params,
-        `custom-onlinepos-master:${row.locationId}`,
-        () =>
-          getOnlinePosLocationMaster(ctx, params.organizationId, row.locationId),
-      );
-      if (!master) continue;
-      const sold = await cached(
-        params,
-        `custom-onlinepos-sold:${master._id}:${productId}`,
-        async () => {
-          await readBudget(ctx);
-          return await ctx.db
-            .query("onlinePosSoldProducts")
-            .withIndex(
-              "by_organizationId_and_integrationId_and_onlinePosProductId",
-              (q) =>
-                q
-                  .eq("organizationId", params.organizationId)
-                  .eq("integrationId", master._id)
-                  .eq("onlinePosProductId", productId),
-            )
-            .unique();
-        },
-      );
-      if (sold) names.set(key, sold.name);
-    }
+    const products = new Map(
+      result.rows.map((row) => [
+        `${row.locationId}:${row.externalProductId}`,
+        row,
+      ]),
+    );
+    await readBudget(ctx);
+    await Promise.all(
+      [...products].map(async ([key, row]) => {
+        const productId = Number(row.externalProductId);
+        if (!Number.isSafeInteger(productId)) return;
+        const master = await cachedShared(
+          params,
+          `custom-onlinepos-master:${row.locationId}`,
+          () =>
+            getOnlinePosLocationMaster(
+              ctx,
+              params.organizationId,
+              row.locationId,
+            ),
+        );
+        if (!master) return;
+        const sold = await cachedShared(
+          params,
+          `custom-onlinepos-sold:${master._id}:${productId}`,
+          () =>
+            ctx.db
+              .query("onlinePosSoldProducts")
+              .withIndex(
+                "by_organizationId_and_integrationId_and_onlinePosProductId",
+                (q) =>
+                  q
+                    .eq("organizationId", params.organizationId)
+                    .eq("integrationId", master._id)
+                    .eq("onlinePosProductId", productId),
+              )
+              .unique(),
+        );
+        if (sold) names.set(key, sold.name);
+      }),
+    );
   }
   return {
     truncated: result.truncated,
@@ -1342,13 +1372,21 @@ async function salesLineRows(
   dimensionId: string | undefined,
   params: DashboardMetricParams,
 ): Promise<RowResult> {
-  const result = (await productDailyCovers(ctx, spec, params))
-    ? await salesProductDailyLines(
-        ctx,
-        params,
-        dimensionId === "product" || spec.filters.length > 0,
-      )
-    : await locationRows(ctx, params, "salesLineRows", (locationId) =>
+  const rollupLocations = await productDailyLocations(ctx, spec, params);
+  const lineLocations = params.locations.filter(
+    (location) => !rollupLocations.includes(location),
+  );
+  const [rollup, lines] = await Promise.all([
+    salesProductDailyLines(
+      ctx,
+      { ...params, locations: rollupLocations },
+      dimensionId === "product" || spec.filters.length > 0,
+    ),
+    locationRows(
+      ctx,
+      { ...params, locations: lineLocations },
+      "salesLineRows",
+      (locationId) =>
         ctx.db
           .query("salesLines")
           .withIndex("by_organizationId_and_locationId_and_occurredAt", (q) =>
@@ -1358,7 +1396,12 @@ async function salesLineRows(
               .gte("occurredAt", params.previousFrom)
               .lt("occurredAt", params.to),
           ),
-      );
+    ),
+  ]);
+  const result = {
+    rows: [...rollup.rows, ...lines.rows],
+    truncated: rollup.truncated || lines.truncated,
+  };
   const locationNames = new Map(
     params.locations.map((location) => [location.id, location.name]),
   );
@@ -1371,14 +1414,14 @@ async function salesLineRows(
   if (dimensionId === "product") {
     const loaded = await Promise.all(
       params.locations.map(async (location) => {
-        const master = await cached(
+        const master = await cachedShared(
           params,
           `custom-onlinepos-master:${location.id}`,
           () =>
             getOnlinePosLocationMaster(ctx, params.organizationId, location.id),
         );
         const catalogId = onlinePosCatalogId(master);
-        const mappings = await cached(
+        const mappings = await cachedShared(
           params,
           `custom-onlinepos-mappings:${catalogId ?? "legacy"}`,
           () =>
@@ -1478,6 +1521,94 @@ function sumRows(rows: MetricRow[]) {
   return new Set(rows.map((row) => row.distinctKey)).size;
 }
 
+function isActiveOnlyFilter(filters: CustomMetricQuerySpec["filters"]) {
+  return (
+    filters.length === 1 &&
+    filters[0].field === "status" &&
+    filters[0].op === "in" &&
+    filters[0].values.length === 1 &&
+    filters[0].values[0] === "active"
+  );
+}
+
+async function summaryCustomRows(
+  ctx: QueryCtx,
+  query: CustomMetricQuerySpec,
+  dimensionId: string | undefined,
+  params: DashboardMetricParams,
+): Promise<RowResult | null> {
+  if (
+    filterValueCollectors.has(query.filters) ||
+    (dimensionId !== undefined && dimensionId !== "location")
+  ) {
+    return null;
+  }
+  let source: "waste" | "badDeliveries" | "staffFood" | "transfers" | "scheduledShifts" | null = null;
+  let field: "count" | "value" = "count";
+  if (query.dataset === "waste" && isActiveOnlyFilter(query.filters)) {
+    if (query.measure === "registrations") {
+      source = "waste";
+      field = "count";
+    } else if (query.measure === "quantity") {
+      source = "waste";
+      field = "value";
+    }
+  } else if (
+    query.dataset === "badDelivery" &&
+    isActiveOnlyFilter(query.filters) &&
+    query.measure === "deliveries"
+  ) {
+    source = "badDeliveries";
+    field = "count";
+  } else if (
+    query.dataset === "staffFood" &&
+    isActiveOnlyFilter(query.filters) &&
+    query.measure === "registrations"
+  ) {
+    source = "staffFood";
+    field = "count";
+  } else if (query.dataset === "transfers" && query.filters.length === 0) {
+    if (query.measure === "transfers") {
+      source = "transfers";
+      field = "count";
+    } else if (query.measure === "quantity") {
+      source = "transfers";
+      field = "value";
+    }
+  } else if (
+    query.dataset === "shifts" &&
+    query.filters.length === 0 &&
+    query.measure === "hours"
+  ) {
+    source = "scheduledShifts";
+    field = "value";
+  }
+  if (!source) return null;
+  const summary = await dashboardSummaryRows(ctx, params, source);
+  if (!summary) return null;
+  const locationNames = new Map(
+    params.locations.map((location) => [location.id, location.name]),
+  );
+  return {
+    truncated: summary.truncated,
+    rows: summary.rows.map((row) => {
+      const selected = dimension(dimensionId, {
+        location: {
+          key: row.locationId,
+          label: locationNames.get(row.locationId) ?? "Ukendt lokation",
+        },
+      });
+      return {
+        timestamp: row.timestamp,
+        locationId: row.locationId,
+        value: field === "count" ? row.count : row.value,
+        dimensionKey: selected.key,
+        dimensionLabel: selected.label,
+      };
+    }),
+  };
+}
+
 async function loadRows(
   ctx: QueryCtx,
   query: CustomMetricQuerySpec,
@@ -1493,6 +1624,8 @@ async function loadRows(
       params,
     );
   }
+  const summary = await summaryCustomRows(ctx, query, dimensionId, params);
+  if (summary) return summary;
   switch (query.dataset) {
     case "waste":
       return await wasteRows(ctx, query, dimensionId, params);
@@ -1535,7 +1668,7 @@ async function availableComparison(
   let from = -Infinity;
   let through = Infinity;
   if (query.dataset === "shifts") {
-    const coverage = await cached(
+    const coverage = await cachedShared(
       params,
       `custom-shift-coverage:${params.organizationId}:${params.timeZone}`,
       async () => {
@@ -1598,14 +1731,15 @@ async function singleResult(
       previousFrom: params.from,
       previousTo: params.from,
     });
-    const previous = previousAvailable
-      ? await loadRows(ctx, query, dimensionId, {
-          ...params,
-          from: params.previousFrom,
-          to: params.previousTo,
-          previousTo: params.previousFrom,
-        })
-      : { rows: [], truncated: false };
+    const previous =
+      previousAvailable && params.previousFrom < params.previousTo
+        ? await loadRows(ctx, query, dimensionId, {
+            ...params,
+            from: params.previousFrom,
+            to: params.previousTo,
+            previousTo: params.previousFrom,
+          })
+        : { rows: [], truncated: false };
     loaded = {
       rows: [...previous.rows, ...current.rows],
       truncated: current.truncated || previous.truncated,
@@ -1663,12 +1797,27 @@ async function singleResult(
       return topKeys.has(row.dimensionKey) ? row.dimensionKey : "other";
     return params.compare ? row.locationId : "all";
   };
+  // Time zone lookups are slow, so look each day up once instead of each row.
+  const days: { from: number; to: number; bucket: number }[] = [];
+  const bucketOf = (timestamp: number) => {
+    let day = days.find(({ from, to }) => timestamp >= from && timestamp < to);
+    if (!day) {
+      const key = dateKey(timestamp, params.timeZone);
+      day = {
+        from: zonedStart(key, params.timeZone),
+        to: zonedStart(addDays(key, 1), params.timeZone),
+        bucket: bucketStart(timestamp, bucket, params.timeZone),
+      };
+      days.push(day);
+    }
+    return day.bucket;
+  };
   const series = groupKeys.map((key) => {
     const currentRows = current.filter((row) => groupFor(row) === key);
     const previousRows = previous.filter((row) => groupFor(row) === key);
     const byBucket = new Map<number, MetricRow[]>();
     for (const row of currentRows) {
-      const start = bucketStart(row.timestamp, bucket, params.timeZone);
+      const start = bucketOf(row.timestamp);
       byBucket.set(start, [...(byBucket.get(start) ?? []), row]);
     }
     return {

@@ -4,6 +4,10 @@ import { IntegrationDetail } from "@/components/integrations/integration-detail"
 import { Skeleton } from "@/components/ui/skeleton";
 import { integrationRegistry } from "@/integrations/registry";
 
+export function generateStaticParams() {
+  return integrationRegistry.map(({ id }) => ({ integration: id }));
+}
+
 export default async function IntegrationSettingsPage({
   params,
 }: {

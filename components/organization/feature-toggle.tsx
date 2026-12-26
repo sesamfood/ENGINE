@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "convex/react";
-import { useState } from "react";
+import { startTransition, useOptimistic } from "react";
 import { toast } from "sonner";
 import { useAccess, usePermission } from "@/components/app-shell";
 import { SettingsSwitchField } from "@/components/organization/settings-switch-field";
@@ -27,27 +27,27 @@ function FeatureToggleControl({ feature }: { feature: FeatureId }) {
   const access = useAccess();
   const canManage = usePermission("organization.settings");
   const setEnabled = useMutation(api.features.setEnabled);
-  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useOptimistic<boolean | null>(null);
 
   if (!access) return <FormCardSkeleton fields={1} className="max-w-3xl" />;
 
   const label = featureLabels[feature];
-  const enabled = !access.disabledFeatures.includes(feature);
+  const enabled = pending ?? !access.disabledFeatures.includes(feature);
   const entitled = !access.nonEntitledFeatures.includes(feature);
 
-  async function changeEnabled(nextEnabled: boolean) {
-    if (!canManage || saving) return;
-    setSaving(true);
-    try {
-      await setEnabled({ feature, enabled: nextEnabled });
-      toast.success(`${label} er slået ${nextEnabled ? "til" : "fra"}`);
-    } catch (error) {
-      toast.error(
-        getUserErrorMessage(error, "Indstillingen kunne ikke gemmes. Prøv igen."),
-      );
-    } finally {
-      setSaving(false);
-    }
+  function changeEnabled(nextEnabled: boolean) {
+    if (!canManage || pending !== null) return;
+    startTransition(async () => {
+      setPending(nextEnabled);
+      try {
+        await setEnabled({ feature, enabled: nextEnabled });
+        toast.success(`${label} er slået ${nextEnabled ? "til" : "fra"}`);
+      } catch (error) {
+        toast.error(
+          getUserErrorMessage(error, "Indstillingen kunne ikke gemmes. Prøv igen."),
+        );
+      }
+    });
   }
 
   return (
@@ -60,8 +60,8 @@ function FeatureToggleControl({ feature }: { feature: FeatureId }) {
           <SettingsSwitchField
             label={label}
             checked={enabled}
-            disabled={!canManage || !entitled || saving}
-            onCheckedChange={(checked) => void changeEnabled(checked)}
+            disabled={!canManage || !entitled}
+            onCheckedChange={changeEnabled}
             help={{
               label: `aktivering af ${label}`,
               content:

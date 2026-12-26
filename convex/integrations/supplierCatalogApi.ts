@@ -12,7 +12,7 @@ import {
   requireLocationAccess,
   requirePermission,
 } from "../lib/auth";
-import { getProductCategoryIds } from "../lib/productCategories";
+import { getProductsCategoryIds } from "../lib/productCategories";
 import { createProductWithAuth } from "../catalog";
 import {
   catalogProviders,
@@ -151,12 +151,18 @@ export function catalogLinkFunctions(provider: CatalogProvider) {
         unitNames(ctx, organizationId),
       ]);
       const byProductId = new Map(links.map((link) => [link.productId, link]));
+      const shown = products.slice(0, MAX_PRODUCTS);
+      const categoryIds = await getProductsCategoryIds(
+        ctx,
+        organizationId,
+        shown,
+      );
       return {
         products: await Promise.all(
-          products.slice(0, MAX_PRODUCTS).map(async (product) => ({
+          shown.map(async (product, index) => ({
             id: product._id,
             name: product.name,
-            categoryIds: await getProductCategoryIds(ctx, product),
+            categoryIds: categoryIds[index],
             units: unitOptions(
               await getProductUnitFactors(ctx, product),
               names,

@@ -43,6 +43,8 @@ const DEVICE_KEY_PATTERN = /^[0-9a-f]{64}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A guide left behind by a closed browser tab disappears by itself.
 const ORIENTATION_GUIDE_MS = 2 * 60 * 1000;
+// Two renewals from the screens page.
+const WATCH_MS = 2 * 60 * 1000;
 // A free box not started for this long is forgotten; it gets a new code when it returns.
 const DEVICE_IDLE_MS = 180 * DAY_MS;
 
@@ -223,6 +225,53 @@ export const overview = query({
   },
 });
 
+// Separate from overview, so a slide change does not re-read every screen and media file.
+export const nowPlaying = query({
+  args: {},
+  returns: v.array(v.object({ screenId: v.id("screens"), mediaId: v.id("screenMedia") })),
+  handler: async (ctx) => {
+    const { organizationId } = await requireScreenManager(ctx);
+    const rows = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+      .take(MAX_SCREENS);
+    return rows.map((row) => ({ screenId: row.screenId, mediaId: row.mediaId }));
+  },
+});
+
+function getWatch(ctx: QueryCtx | MutationCtx, organizationId: string) {
+  return ctx.db
+    .query("screenWatches")
+    .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+    .unique();
+}
+
+// The screens page renews this while it is visible, so players report every slide.
+export const watchPlaying = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const { organizationId } = await requireScreenManager(ctx);
+    const expiresAt = Date.now() + WATCH_MS;
+    const watch = await getWatch(ctx, organizationId);
+    if (watch) await ctx.db.patch("screenWatches", watch._id, { expiresAt });
+    else await ctx.db.insert("screenWatches", { organizationId, expiresAt });
+    await ctx.scheduler.runAt(expiresAt, internal.screens.expireWatch, { organizationId });
+    return null;
+  },
+});
+
+export const expireWatch = internalMutation({
+  args: { organizationId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const watch = await getWatch(ctx, args.organizationId);
+    // A later renewal has its own timer.
+    if (watch && watch.expiresAt <= Date.now()) await ctx.db.delete("screenWatches", watch._id);
+    return null;
+  },
+});
+
 const screenInput = {
   name: v.string(),
   locationId: v.id("locations"),
@@ -335,6 +384,11 @@ export const deleteScreen = mutation({
       .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
       .unique();
     if (beat) await ctx.db.delete("screenHeartbeats", beat._id);
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+      .unique();
+    if (playing) await ctx.db.delete("screenPlaying", playing._id);
     await ctx.db.delete("screens", screen._id);
     return null;
   },
@@ -577,6 +631,13 @@ export const deleteMedia = mutation({
         updatedAt: Date.now(),
       });
     }
+    const playing = await ctx.db
+      .query("screenPlaying")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+      .take(MAX_SCREENS);
+    for (const row of playing) {
+      if (row.mediaId === media._id) await ctx.db.delete("screenPlaying", row._id);
+    }
     await ctx.db.delete("screenMedia", media._id);
     await preserveStorageOwnership(ctx, auth.organizationId, media.storageId);
     return null;
@@ -613,6 +674,7 @@ export const getPlayer = query({
       items: v.array(
         v.object({
           key: v.string(),
+          mediaId: v.id("screenMedia"),
           kind: kindValidator,
           url: v.string(),
           seconds: v.number(),
@@ -637,6 +699,7 @@ export const getPlayer = query({
           ? {
               // Stable per stored file, so the player can cache by it.
               key: entry.storageId,
+              mediaId: entry._id,
               kind: entry.kind,
               url,
               seconds: item.seconds ?? entry.seconds,
@@ -655,8 +718,35 @@ export const getPlayer = query({
   },
 });
 
-export const heartbeat = mutation({
+// Public: whether the player should report each slide, or only with its heartbeat.
+export const isWatched = query({
   args: { token: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const screen = await getActiveScreen(ctx, args.token);
+    return screen !== null && (await getWatch(ctx, screen.organizationId)) !== null;
+  },
+});
+
+async function savePlaying(ctx: MutationCtx, screen: Doc<"screens">, mediaId: Id<"screenMedia">) {
+  if (!screen.playlist.some((item) => item.mediaId === mediaId)) return;
+  const playing = await ctx.db
+    .query("screenPlaying")
+    .withIndex("by_screenId", (q) => q.eq("screenId", screen._id))
+    .unique();
+  if (!playing) {
+    await ctx.db.insert("screenPlaying", {
+      organizationId: screen.organizationId,
+      screenId: screen._id,
+      mediaId,
+    });
+  } else if (playing.mediaId !== mediaId) {
+    await ctx.db.patch("screenPlaying", playing._id, { mediaId });
+  }
+}
+
+export const heartbeat = mutation({
+  args: { token: v.string(), mediaId: v.optional(v.id("screenMedia")) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const screen = await getActiveScreen(ctx, args.token);
@@ -674,6 +764,18 @@ export const heartbeat = mutation({
         lastSeenAt: Date.now(),
       });
     }
+    if (args.mediaId) await savePlaying(ctx, screen, args.mediaId);
+    return null;
+  },
+});
+
+// Public: the player reports each slide it starts while someone watches the screens page.
+export const reportPlaying = mutation({
+  args: { token: v.string(), mediaId: v.id("screenMedia") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const screen = await getActiveScreen(ctx, args.token);
+    if (screen) await savePlaying(ctx, screen, args.mediaId);
     return null;
   },
 });

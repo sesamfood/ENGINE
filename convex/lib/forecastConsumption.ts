@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { loadInternallySuppliedProducts } from "./productStock";
 import { normalizeStock, toDefaultUnit } from "./stock";
 
 type Consumption = {
@@ -12,12 +13,87 @@ type Consumption = {
 export function createForecastConsumptionResolver(
   ctx: QueryCtx,
   organizationId: string,
-  { expandRecipes = true } = {},
+  {
+    expandRecipes = true,
+    locationId,
+  }: { expandRecipes?: boolean; locationId?: Id<"locations"> } = {},
 ) {
-  const products = new Map<Id<"products">, Doc<"products"> | null>();
-  const conversions = new Map<string, number | null>();
-  const recipes = new Map<Id<"products">, Doc<"productIngredients">[]>();
+  // Store in-flight promises so concurrent Promise.all warmup deduplicates
+  // shared products, ingredients, unit conversions, and yields.
+  const products = new Map<Id<"products">, Promise<Doc<"products"> | null>>();
+  const conversions = new Map<string, Promise<number | null>>();
+  const recipes = new Map<Id<"products">, Promise<Doc<"productIngredients">[]>>();
+  const yields = new Map<Id<"products">, Promise<number | null>>();
+  let suppliedProducts: Promise<Set<Id<"products">>> | undefined;
   let recipeRows = 0;
+
+  function loadProduct(productId: Id<"products">) {
+    let promise = products.get(productId);
+    if (!promise) {
+      promise = ctx.db.get("products", productId);
+      products.set(productId, promise);
+    }
+    return promise;
+  }
+
+  function loadConversion(productId: Id<"products">, unitId: Id<"units">) {
+    const key = `${productId}:${unitId}`;
+    let promise = conversions.get(key);
+    if (!promise) {
+      promise = ctx.db
+        .query("productUnits")
+        .withIndex("by_organizationId_and_productId_and_unitId", (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("productId", productId)
+            .eq("unitId", unitId),
+        )
+        .unique()
+        .then((unit) => unit?.factorToDefault ?? null);
+      conversions.set(key, promise);
+    }
+    return promise;
+  }
+
+  function loadRecipe(productId: Id<"products">) {
+    let promise = recipes.get(productId);
+    if (!promise) {
+      promise = ctx.db
+        .query("productIngredients")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId).eq("productId", productId),
+        )
+        .take(201)
+        .then((ingredients) => {
+          recipeRows += ingredients.length;
+          if (ingredients.length > 200 || recipeRows > 10_000)
+            throw new ConvexError(
+              "Opskrifterne har for mange ingredienser til prognosen",
+            );
+          return ingredients;
+        });
+      recipes.set(productId, promise);
+    }
+    return promise;
+  }
+
+  function loadYield(product: Doc<"products">) {
+    let promise = yields.get(product._id);
+    if (!promise) {
+      promise = product.recipeYield
+        ? toDefaultUnit(
+            ctx,
+            organizationId,
+            product._id,
+            product.recipeYield.unitId,
+            product.recipeYield.quantity,
+          )
+        : Promise.resolve(1);
+      yields.set(product._id, promise);
+    }
+    return promise;
+  }
+
   async function expand(
     productId: Id<"products">,
     unitId: Id<"units">,
@@ -28,55 +104,26 @@ export function createForecastConsumptionResolver(
       throw new ConvexError(
         "En opskrift er cirkulær eller for dyb til prognosen",
       );
-    if (!products.has(productId))
-      products.set(productId, await ctx.db.get("products", productId));
-    const product = products.get(productId);
+    const product = await loadProduct(productId);
     if (!product || product.organizationId !== organizationId) return null;
-    const conversionKey = `${productId}:${unitId}`;
-    if (unitId !== product.defaultUnitId && !conversions.has(conversionKey)) {
-      const unit = await ctx.db
-        .query("productUnits")
-        .withIndex("by_organizationId_and_productId_and_unitId", (q) =>
-          q
-            .eq("organizationId", organizationId)
-            .eq("productId", productId)
-            .eq("unitId", unitId),
-        )
-        .unique();
-      conversions.set(conversionKey, unit?.factorToDefault ?? null);
-    }
     const factor =
-      unitId === product.defaultUnitId ? 1 : conversions.get(conversionKey);
+      unitId === product.defaultUnitId
+        ? 1
+        : await loadConversion(productId, unitId);
     if (factor == null) return null;
     const amount = normalizeStock(quantity * factor);
     if (!expandRecipes)
       return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
-    let ingredients = recipes.get(productId);
-    if (!ingredients) {
-      ingredients = await ctx.db
-        .query("productIngredients")
-        .withIndex("by_organizationId_and_productId", (q) =>
-          q.eq("organizationId", organizationId).eq("productId", productId),
-        )
-        .take(201);
-      recipeRows += ingredients.length;
-      if (ingredients.length > 200 || recipeRows > 1000)
-        throw new ConvexError(
-          "Opskrifterne har for mange ingredienser til prognosen",
-        );
-      recipes.set(productId, ingredients);
+    if (locationId) {
+      const supplied = await (suppliedProducts ??=
+        loadInternallySuppliedProducts(ctx, organizationId, locationId));
+      if (supplied.has(productId))
+        return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
     }
+    const ingredients = await loadRecipe(productId);
     if (!ingredients.length)
       return [{ productId, unitId: product.defaultUnitId, quantity: amount }];
-    const recipeYield = product.recipeYield
-      ? await toDefaultUnit(
-          ctx,
-          organizationId,
-          productId,
-          product.recipeYield.unitId,
-          product.recipeYield.quantity,
-        )
-      : 1;
+    const recipeYield = await loadYield(product);
     if (!recipeYield) return null;
     const batches = amount / recipeYield;
     const result: Consumption[] = [];

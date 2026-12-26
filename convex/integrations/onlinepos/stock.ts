@@ -146,23 +146,28 @@ export async function queueStockSync(
     }
     return;
   }
-  const stocks = await ctx.db
+  const firstCounted = await ctx.db
     .query("locationStock")
-    .withIndex("by_organizationId_and_locationId_and_productId", (q) =>
-      q.eq("organizationId", organizationId).eq("locationId", locationId),
+    .withIndex("by_organizationId_and_locationId_and_lastCountedAt", (q) =>
+      q
+        .eq("organizationId", organizationId)
+        .eq("locationId", locationId)
+        .gte("lastCountedAt", 0),
     )
-    .take(501);
+    .first();
   const earliestCount = Math.min(
     activationAt,
-    ...stocks.map((row) => row.lastCountedAt ?? activationAt),
+    firstCounted?.lastCountedAt ?? activationAt,
   );
   const historyStart = sales.backfillThroughAt ?? sales.syncedThroughAt ?? now;
   const error =
-    stocks.length > 500
-      ? "Lokationen har for mange lagerprodukter"
-      : settings.stockSyncSinceLastCount && earliestCount < historyStart
-        ? "Salgshistorikken dækker ikke seneste Count for alle produkter. Registrér en ny Count, eller aktivér kun fremtidige salg."
-        : undefined;
+    settings.stockSyncSinceLastCount && earliestCount < historyStart
+      ? "Salgshistorikken dækker ikke seneste Count for alle produkter. Registrér en ny Count, eller aktivér kun fremtidige salg."
+      : undefined;
+  const changedFrom = Math.min(
+    sales.stockChangedFrom ?? Infinity,
+    previous?.changedFrom ?? Infinity,
+  );
   const value = {
     organizationId,
     locationId,
@@ -171,6 +176,7 @@ export async function queueStockSync(
     state: error ? ("error" as const) : ("running" as const),
     updatedAt: now,
     lastError: error,
+    ...(error || changedFrom === Infinity ? {} : { changedFrom }),
     unmappedQuantity: firstRun ? 0 : previous.unmappedQuantity,
     ...(firstRun ? { salesRevision: undefined } : {}),
     ...(previous && previous.activationAt !== activationAt ? { recalculation: undefined } : {}),
@@ -178,6 +184,9 @@ export async function queueStockSync(
   if (previous) await ctx.db.patch(previous._id, value);
   else await ctx.db.insert("onlinePosStockSyncStatus", value);
   if (error) return;
+  // Moved here so finishing the run does not write the sales status, which every sales dashboard reads.
+  if (sales.stockChangedFrom !== undefined)
+    await ctx.db.patch(sales._id, { stockChangedFrom: undefined });
   const earliestApplication = await ctx.db
     .query("salesStockApplications")
     .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
@@ -194,7 +203,7 @@ export async function queueStockSync(
     : Math.min(
         previous.syncedThroughAt! -
           2 * 60 * 60 * 1_000,
-        sales.stockChangedFrom ?? now,
+        changedFrom,
         reconcileFrom ?? now,
         recalculation?.from ?? now,
       );
@@ -584,6 +593,7 @@ export const applyPage = internalMutation({
         ctx,
         args.organizationId,
         connection.masterIntegrationId,
+        args.locationId,
       );
       for (const order of page.page) {
         if (order.occurredAt < args.from) continue;
@@ -731,6 +741,7 @@ export const applyPage = internalMutation({
         mappingRevision: args.mappingRevision,
         connectionId: connection._id,
         connectedAt: connection.connectedAt,
+        changedFrom: undefined,
         ...(unmappedQuantity ? {} : { lastSuccessAt: now }),
       });
       if (recalculation)

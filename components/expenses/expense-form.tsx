@@ -34,13 +34,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
 import { dateKey, DEFAULT_TIME_ZONE, parseDateKey } from "@/lib/date";
 import {
   formatExpenseAmount,
   parseExpenseAmount,
 } from "@/lib/expenses";
 import { selectedLocationId } from "@/lib/location-preference";
+import { useEarlyUpload } from "@/hooks/use-early-upload";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { setRegistrationLocation, useWasteLocation } from "@/lib/waste-prefs";
@@ -65,6 +65,12 @@ export function ExpenseForm({
   const options = useQuery(api.expenses.getFormOptions, {});
   const createExpense = useMutation(api.expenses.create);
   const getUploadUrl = useMutation(api.expenses.getUploadUrl);
+  const uploadAttachment = useEarlyUpload(async (attachment) =>
+    uploadToStorage({
+      uploadUrl: await getUploadUrl({ expectedOrganizationId: organizationId }),
+      file: attachment,
+    }),
+  );
   const storedLocationId = useWasteLocation(organizationId);
   const locations =
     options?.organizationId === organizationId ? options.locations : undefined;
@@ -91,9 +97,6 @@ export function ExpenseForm({
   const savingRef = useRef(false);
   const mounted = useRef(true);
   const requestId = useRef<string | null>(null);
-  const uploaded = useRef<{ file: File; storageId: Id<"_storage"> } | null>(
-    null,
-  );
   const fileInput = useRef<HTMLInputElement>(null);
   const netAmount = parseExpenseAmount(amount);
   const grossAmount =
@@ -143,7 +146,7 @@ export function ExpenseForm({
     setErrors((current) => ({ ...current, attachment: error ?? "" }));
     if (!error) {
       setFile(next);
-      uploaded.current = null;
+      void uploadAttachment(next);
     }
   }
 
@@ -175,24 +178,9 @@ export function ExpenseForm({
     setSaving(true);
     requestId.current ??= crypto.randomUUID();
     try {
-      let attachment:
-        { storageId: Id<"_storage">; fileName: string } | undefined;
-      if (file) {
-        if (uploaded.current?.file !== file) {
-          const storageId = await uploadToStorage({
-            uploadUrl: await getUploadUrl({
-              expectedOrganizationId: organizationId,
-            }),
-            file,
-          });
-          if (!mounted.current) return;
-          uploaded.current = { file, storageId };
-        }
-        attachment = {
-          storageId: uploaded.current.storageId,
-          fileName: file.name,
-        };
-      }
+      const attachment = file
+        ? { storageId: await uploadAttachment(file), fileName: file.name }
+        : undefined;
       if (!mounted.current) return;
       await createExpense({
         requestId: requestId.current,
@@ -214,7 +202,6 @@ export function ExpenseForm({
       setFile(null);
       setErrors({});
       requestId.current = null;
-      uploaded.current = null;
       toast.success("Udgiften er registreret. Se status for e-mail under Udgifter.");
     } catch (error) {
       if (mounted.current)
@@ -512,7 +499,6 @@ export function ExpenseForm({
                       aria-label="Fjern bilag"
                       onClick={() => {
                         setFile(null);
-                        uploaded.current = null;
                         setErrors((current) => ({
                           ...current,
                           attachment: "",

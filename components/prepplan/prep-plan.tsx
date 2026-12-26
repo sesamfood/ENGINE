@@ -37,7 +37,7 @@ import {
   TruckIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { useKiosk, usePermission } from "@/components/app-shell";
@@ -133,11 +133,20 @@ import {
 } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  showChecked,
+  showDeliveryOrder,
+  showDisplayUnit,
+  showPacked,
+  showPrepOrder,
+  showUnitEnabled,
+} from "@/components/prepplan/prep-plan-updates";
 import { api } from "@/convex/_generated/api";
 import { authClient } from "@/lib/auth-client";
 import type { Id } from "@/convex/_generated/dataModel";
 import { addDays, dateTimeFormatter, parseDateKey } from "@/lib/date";
 import { stepWeekday } from "@/lib/prep-days";
+import { withPrepProgress } from "@/lib/prep-progress";
 import { parseQuantity } from "@/lib/quantity-input";
 import { formatTemperature, parseTemperature } from "@/lib/temperature";
 import { useLastDefined } from "@/lib/use-last-defined";
@@ -315,16 +324,34 @@ export function PrepPlan({ view }: { view: View }) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
-  const live = useQuery(api.prepPlans.get, {
+  const planArgs = {
     view,
     ...(locationId ? { locationId } : {}),
     ...(date ? { date } : {}),
     now,
-  });
+  };
+  const livePlan = useQuery(api.prepPlans.getPlan, planArgs);
+  // Read apart from the plan, so a tick doesn't reload it.
+  const progress = useQuery(api.prepPlans.getProgress, planArgs);
+  const live = useMemo(
+    () =>
+      livePlan?.plan && progress
+        ? {
+            ...livePlan,
+            plan: {
+              ...livePlan.plan,
+              items: withPrepProgress(livePlan.plan.items, progress),
+            },
+          }
+        : progress && livePlan,
+    [livePlan, progress],
+  );
   // Keep the plan on screen while a clock refresh loads.
   const data = useLastDefined(live, `${locationId}:${date}`);
-  const setChecked = useMutation(api.prepPlans.setChecked);
-  const [pending, setPending] = useState<Set<string>>(new Set());
+  const { data: session } = authClient.useSession();
+  const setChecked = useMutation(
+    api.prepPlans.setChecked,
+  ).withOptimisticUpdate(showChecked(session?.user.name ?? ""));
   const [creating, setCreating] = useState(false);
   const kiosk = useKiosk();
   const canManageTransfers = usePermission("transfers.manage");
@@ -421,8 +448,6 @@ export function PrepPlan({ view }: { view: View }) {
   }
 
   async function toggle(item: Item, checked: boolean) {
-    const key = itemKey(item);
-    setPending((current) => new Set(current).add(key));
     try {
       await setChecked({
         locationId: plan.locationId,
@@ -432,16 +457,10 @@ export function PrepPlan({ view }: { view: View }) {
         total: item.total,
         checked,
       });
-      return true;
     } catch (error) {
-      toast.error(getUserErrorMessage(error, "Produktet kunne ikke opdateres"));
-      return false;
-    } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
+      toast.error(
+        getUserErrorMessage(error, `${item.productName} kunne ikke opdateres`),
+      );
     }
   }
 
@@ -621,7 +640,6 @@ export function PrepPlan({ view }: { view: View }) {
         <PrepList
           plan={plan}
           locationName={supplier.locationName}
-          pending={pending}
           onToggle={(item, checked) => void toggle(item, checked)}
           onOpen={(index) => {
             setStep(index);
@@ -639,15 +657,14 @@ export function PrepPlan({ view }: { view: View }) {
           locationId={plan.locationId}
           index={currentStep}
           count={items.length}
-          pending={pending.has(itemKey(items[currentStep]))}
           onEdit={
             canEditProducts
               ? (section) => setEditing({ item: items[currentStep], section })
               : undefined
           }
-          onToggle={async (checked) => {
-            const saved = await toggle(items[currentStep], checked);
-            if (saved && checked && currentStep < items.length - 1) {
+          onToggle={(checked) => {
+            void toggle(items[currentStep], checked);
+            if (checked && currentStep < items.length - 1) {
               setStep(currentStep + 1);
             }
           }}
@@ -881,8 +898,12 @@ function UnitItems({
   orderUnits: Item["orderUnits"];
   locationId: Id<"locations">;
 }) {
-  const setDisplayUnit = useMutation(api.prepPlans.setDisplayUnit);
-  const setUnitEnabled = useMutation(api.internalOrders.setProductUnitEnabled);
+  const setDisplayUnit = useMutation(
+    api.prepPlans.setDisplayUnit,
+  ).withOptimisticUpdate(showDisplayUnit);
+  const setUnitEnabled = useMutation(
+    api.internalOrders.setProductUnitEnabled,
+  ).withOptimisticUpdate(showUnitEnabled);
   const onError = (error: unknown) =>
     toast.error(getUserErrorMessage(error, "Enheden kunne ikke gemmes"));
   return (
@@ -980,32 +1001,22 @@ function ItemSummary({
 function PrepList({
   plan,
   locationName,
-  pending,
   onToggle,
   onOpen,
   onEdit,
 }: {
   plan: Plan;
   locationName: string;
-  pending: ReadonlySet<string>;
   onToggle: (item: Item, checked: boolean) => void;
   onOpen: (index: number) => void;
   onEdit?: (item: Item, section: PrepSection) => void;
 }) {
-  const setPrepOrder = useMutation(api.prepPlans.setPrepOrder);
-  // Shown until the saved order arrives from the server.
-  const [localOrder, setLocalOrder] = useState<string[] | null>(null);
-  const rank = new Map(localOrder?.map((id, index) => [id, index]));
-  const items = localOrder
-    ? [...plan.items].sort(
-        (a, b) =>
-          (rank.get(itemKey(a)) ?? Infinity) -
-          (rank.get(itemKey(b)) ?? Infinity),
-      )
-    : plan.items;
+  const setPrepOrder = useMutation(
+    api.prepPlans.setPrepOrder,
+  ).withOptimisticUpdate(showPrepOrder);
+  const items = plan.items;
 
   async function saveOrder(next: Item[]) {
-    setLocalOrder(next.map(itemKey));
     try {
       await setPrepOrder({
         locationId: plan.locationId,
@@ -1013,8 +1024,6 @@ function PrepList({
       });
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Rækkefølgen kunne ikke gemmes"));
-    } finally {
-      setLocalOrder(null);
     }
   }
 
@@ -1085,7 +1094,6 @@ function PrepList({
             <OverviewItem
               item={item}
               locationId={plan.locationId}
-              pending={pending.has(itemKey(item))}
               onToggle={(checked) => onToggle(item, checked)}
               onOpen={() => onOpen(index)}
               onEdit={
@@ -1102,14 +1110,12 @@ function PrepList({
 function OverviewItem({
   item,
   locationId,
-  pending,
   onToggle,
   onOpen,
   onEdit,
 }: {
   item: Item;
   locationId: Id<"locations">;
-  pending: boolean;
   onToggle: (checked: boolean) => void;
   onOpen: () => void;
   onEdit?: (section: PrepSection) => void;
@@ -1119,7 +1125,6 @@ function OverviewItem({
       <Checkbox
         id={`prep-${itemKey(item)}`}
         checked={Boolean(item.checked)}
-        disabled={pending}
         onCheckedChange={(checked) => onToggle(checked)}
         aria-label={`${item.productName} er færdig`}
         className="size-7 [&_svg]:size-5!"
@@ -1145,7 +1150,6 @@ function StepItem({
   locationId,
   index,
   count,
-  pending,
   onToggle,
   onEdit,
 }: {
@@ -1153,8 +1157,7 @@ function StepItem({
   locationId: Id<"locations">;
   index: number;
   count: number;
-  pending: boolean;
-  onToggle: (checked: boolean) => Promise<void>;
+  onToggle: (checked: boolean) => void;
   onEdit?: (section: PrepSection) => void;
 }) {
   return (
@@ -1263,8 +1266,7 @@ function StepItem({
               size="lg"
               variant={item.checked ? "outline" : "default"}
               className="min-h-14"
-              disabled={pending}
-              onClick={() => void onToggle(!item.checked)}
+              onClick={() => onToggle(!item.checked)}
             >
               {item.checked ? (
                 "Markér som ikke færdig"
@@ -1343,9 +1345,9 @@ function SortableRows({
 
 // Ordering locations in the remembered packing order; new ones go last by name.
 function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
-  const setDeliveryOrder = useMutation(api.prepPlans.setDeliveryOrder);
-  // Shown until the saved order arrives from the server.
-  const [localOrder, setLocalOrder] = useState<Id<"locations">[] | null>(null);
+  const setDeliveryOrder = useMutation(
+    api.prepPlans.setDeliveryOrder,
+  ).withOptimisticUpdate(showDeliveryOrder);
   const [open, setOpen] = useState<ReadonlySet<Id<"locations">>>(new Set());
   const setOpenFor = (id: Id<"locations">, next: boolean) =>
     setOpen((current) => {
@@ -1354,7 +1356,7 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
       else copy.delete(id);
       return copy;
     });
-  const saved = localOrder ?? supplier.deliveryLocationOrder;
+  const saved = supplier.deliveryLocationOrder;
   const rank = new Map(saved.map((id, index) => [id, index]));
   const locations = [
     ...new Map(
@@ -1377,7 +1379,6 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
     const full = [...saved, ...ids.filter((id) => !rank.has(id))];
     let index = 0;
     const order = full.map((id) => (visible.has(id) ? next[index++] : id));
-    setLocalOrder(order);
     try {
       await setDeliveryOrder({
         locationId: plan.locationId,
@@ -1385,8 +1386,6 @@ function DeliveryList({ plan, supplier }: { plan: Plan; supplier: Supplier }) {
       });
     } catch (error) {
       toast.error(getUserErrorMessage(error, "Rækkefølgen kunne ikke gemmes"));
-    } finally {
-      setLocalOrder(null);
     }
   }
 
@@ -1539,12 +1538,14 @@ function PackLine({
   store: Store;
   onPacked: (packed: boolean) => void;
 }) {
-  const setPacked = useMutation(api.prepPlans.setPacked);
+  const { data: session } = authClient.useSession();
+  const setPacked = useMutation(api.prepPlans.setPacked).withOptimisticUpdate(
+    showPacked(session?.user.name ?? ""),
+  );
   const saved = store.packed?.temperatureCelsius ?? null;
   const [draft, setDraft] = useState(
     saved === null ? "" : formatTemperature(saved),
   );
-  const [pending, setPending] = useState(false);
   const unit = packUnit(item, store);
   const ordered = toPackUnit(store.quantity, unit);
   // Null follows the saved quantity.
@@ -1576,7 +1577,7 @@ function PackLine({
       toast.error(`Angiv en mængde for ${item.productName}`);
       return;
     }
-    setPending(true);
+    onPacked(packed);
     try {
       await setPacked({
         locationId: plan.locationId,
@@ -1593,12 +1594,11 @@ function PackLine({
         ...(temperatureCelsius !== null ? { temperatureCelsius } : {}),
       });
       if (packed) setQuantityDraft((now) => (now === value ? null : now));
-      onPacked(packed);
     } catch (error) {
       if (store.packed) setQuantityDraft(null);
-      toast.error(getUserErrorMessage(error, "Produktet kunne ikke gemmes"));
-    } finally {
-      setPending(false);
+      toast.error(
+        getUserErrorMessage(error, `${item.productName} kunne ikke gemmes`),
+      );
     }
   }
 
@@ -1631,8 +1631,7 @@ function PackLine({
         id={id}
         checked={Boolean(store.packed)}
         disabled={
-          pending ||
-          (!store.packed && needsTemperature && typeof parsed !== "number")
+          !store.packed && needsTemperature && typeof parsed !== "number"
         }
         onCheckedChange={(checked) =>
           void save(
@@ -1684,7 +1683,6 @@ function PackLine({
             type="text"
             inputMode="decimal"
             value={draft}
-            disabled={pending}
             aria-label={`Temperatur for ${item.productName}`}
             aria-invalid={parsed === undefined || deviation}
             onChange={(event) => setDraft(event.target.value)}

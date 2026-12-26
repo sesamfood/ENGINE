@@ -10,10 +10,14 @@ export type DashboardSummarySource =
 const sourceByMetric: Partial<Record<MetricId, DashboardSummarySource>> = {
   wasteQuantity: "waste",
   wasteRegistrations: "waste",
+  topWastedProducts: "waste",
+  wasteByCategory: "waste",
   badDeliveries: "badDeliveries",
   transfers: "transfers",
   itemsMoved: "transfers",
+  topTransferredProducts: "transfers",
   staffFoodRegistrations: "staffFood",
+  staffFoodPerEmployee: "staffFood",
   scheduledHours: "scheduledShifts",
 };
 

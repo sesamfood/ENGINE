@@ -5,9 +5,9 @@ import type { MutationCtx } from "../_generated/server";
 import { getDatabaseAdapter } from "../auth";
 import { requireLocationAccess, type OrganizationAuth } from "./auth";
 import { recordAudit } from "./audit";
+import { ORGANIZATION_MEMBERSHIP_LIMIT } from "./memberLifecycle";
 
 const MAX_MEMBER_LOCATION_ROWS = 1_000;
-const MAX_KIOSK_MEMBERS = 100;
 const MAX_ACTIVE_FOOD_SAFETY_TEMPLATES = 200;
 const MAX_ACTIVE_API_KEY_POLICIES = 50;
 const MAX_WORKFEED_EMPLOYEE_MAPPINGS = 5_000;
@@ -404,6 +404,12 @@ export async function deleteLocationWithAuth(
           q.eq("organizationId", organizationId).eq("locationId", location._id),
         )
         .first(),
+      ctx.db
+        .query("mindEmployees")
+        .withIndex("by_organizationId_and_locationId", (q) =>
+          q.eq("organizationId", organizationId).eq("locationId", location._id),
+        )
+        .first(),
     ]),
     ctx.db
       .query("foodSafetyEntries")
@@ -421,12 +427,12 @@ export async function deleteLocationWithAuth(
     getDatabaseAdapter(ctx).findMany<KioskMember>({
       model: "member",
       where: [{ field: "organizationId", value: organizationId }],
-      limit: MAX_KIOSK_MEMBERS + 1,
+      limit: ORGANIZATION_MEMBERSHIP_LIMIT + 1,
     }),
   ]);
 
   if (
-    kioskMembers.length > MAX_KIOSK_MEMBERS ||
+    kioskMembers.length > ORGANIZATION_MEMBERSHIP_LIMIT ||
     kioskMembers.some(
       (member) => member.kioskLocationId === String(location._id),
     )

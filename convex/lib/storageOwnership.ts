@@ -58,6 +58,12 @@ export async function getStorageReferences(
     ctx.db.query("screenMedia")
       .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
       .take(2),
+    ctx.db.query("mindImages")
+      .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
+      .take(1),
+    ctx.db.query("mindMedia")
+      .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
+      .take(2),
   ]);
 }
 

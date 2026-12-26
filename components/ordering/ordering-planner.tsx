@@ -99,7 +99,7 @@ import { api } from "@/convex/_generated/api";
 import { addDays } from "@/lib/date";
 import { DatePicker } from "@/components/date-picker";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCompleteCatalog } from "@/hooks/use-complete-catalog";
+import { useCompleteCatalog, useHistoricalCatalog } from "@/hooks/use-complete-catalog";
 import { authClient } from "@/lib/auth-client";
 import { downloadOrderCsv } from "@/lib/ordering-csv";
 import {
@@ -128,6 +128,8 @@ import {
   DEFAULT_BUFFER_PERCENT,
   DEFAULT_COVERAGE_DAYS,
   forecastOrder,
+  orderDate,
+  orderHistoryRange,
   parseOrderQuantity,
   shiftOrderDate,
   type DemandObservation,
@@ -148,6 +150,26 @@ import {
 import { orderUnitRule } from "@/lib/internal-order-units";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { useActiveOrganization } from "@/lib/active-organization";
+
+const HISTORY_PAGE_SIZE = 1000;
+const SALES_SLICE_DAYS = 7;
+const REGISTRATION_SLICE_DAYS = 21;
+
+// History loads in slices at the same time. They start on fixed days, so the
+// answers for past slices can be reused tomorrow.
+function historySlices(
+  { from, to }: { from: number; to: number },
+  days: number,
+) {
+  const length = days * 86_400_000;
+  const slices: { from: number; to: number }[] = [];
+  for (let start = from; start < to; ) {
+    const end = Math.min(to, (Math.floor(start / length) + 1) * length);
+    slices.push({ from: start, to: end });
+    start = end;
+  }
+  return slices;
+}
 
 const numberFormatter = new Intl.NumberFormat("da-DK", {
   maximumFractionDigits: 6,
@@ -598,37 +620,54 @@ function Planner({
     api.ordering.listProducts,
     canPlan && locationId ? { locationId } : "skip",
   );
-  const consumption = useCompleteCatalog(
+  // The days depend on the location's time zone, which is nearly always this
+  // device's. So the history can load along with the context.
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const historyRange = context
+    ? { from: context.historyStartAt, to: context.historyEndAt }
+    : orderHistoryRange(orderDate(asOf, deviceTimeZone), deviceTimeZone);
+  // Staff food rows count towards workDate, so night shifts can register after midnight.
+  const staffFoodRange = {
+    from: historyRange.from,
+    to: historyRange.to + 6 * 3_600_000,
+  };
+  const historyFor =
+    canPlan && locationId && !supermarket
+      ? (days: number, range = historyRange) =>
+          historySlices(range, days).map((slice) => ({
+            locationId,
+            ...slice,
+          }))
+      : null;
+  const historyOptions = {
+    ttlMs: context?.warning ? 0 : undefined,
+    cacheTag: context
+      ? `${context.historyRevision}:${context.warning ? "warn" : "ok"}`
+      : "pending",
+  };
+  const consumption = useHistoricalCatalog(
     api.ordering.listConsumption,
-    canPlan && locationId && context && !supermarket
-      ? {
-          locationId,
-          from: context.historyStartAt,
-          to: context.historyEndAt,
-        }
-      : "skip",
+    historyFor?.(SALES_SLICE_DAYS) ?? "skip",
+    HISTORY_PAGE_SIZE,
+    historyOptions,
   );
-  const staffFood = useCompleteCatalog(
+  const staffFood = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
-    canPlan && locationId && context && !supermarket
-      ? {
-          locationId,
-          from: context.historyStartAt,
-          to: context.historyEndAt,
-          source: "staffFood",
-        }
-      : "skip",
+    historyFor?.(REGISTRATION_SLICE_DAYS, staffFoodRange).map((args) => ({
+      ...args,
+      source: "staffFood" as const,
+    })) ?? "skip",
+    HISTORY_PAGE_SIZE,
+    historyOptions,
   );
-  const waste = useCompleteCatalog(
+  const waste = useHistoricalCatalog(
     api.ordering.listOperationalConsumption,
-    canPlan && locationId && context && !supermarket
-      ? {
-          locationId,
-          from: context.historyStartAt,
-          to: context.historyEndAt,
-          source: "waste",
-        }
-      : "skip",
+    historyFor?.(REGISTRATION_SLICE_DAYS).map((args) => ({
+      ...args,
+      source: "waste" as const,
+    })) ?? "skip",
+    HISTORY_PAGE_SIZE,
+    historyOptions,
   );
   const operationalHistory = useMemo(() => {
     function group(rows: NonNullable<typeof staffFood>) {

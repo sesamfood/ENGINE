@@ -41,6 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/convex/_generated/api";
+import { updateLoadedQueries } from "@/lib/optimistic";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
 type Customer = {
@@ -77,6 +78,15 @@ function ConnectionCard({
   const disconnect = useMutation(api.integrations.abcatering.api.disconnect);
   const setSendOrders = useMutation(
     api.integrations.abcatering.api.setSendOrders,
+  ).withOptimisticUpdate((store, { sendOrders }) =>
+    updateLoadedQueries(
+      store,
+      api.integrations.abcatering.api.getSettings,
+      (current) =>
+        current.connection
+          ? { ...current, connection: { ...current.connection, sendOrders } }
+          : current,
+    ),
   );
   const [editing, setEditing] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -135,7 +145,6 @@ function ConnectionCard({
   }
 
   async function changeSendOrders(sendOrders: boolean) {
-    setSaving(true);
     try {
       await setSendOrders({ sendOrders });
       toast.success(
@@ -150,8 +159,6 @@ function ConnectionCard({
           "Indstillingen kunne ikke gemmes. Prøv igen.",
         ),
       );
-    } finally {
-      setSaving(false);
     }
   }
 

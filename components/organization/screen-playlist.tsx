@@ -156,7 +156,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                   <EmptyTitle>Playlisten er tom</EmptyTitle>
                   <EmptyDescription>
                     {overview.media.length === 0
-                      ? "Upload medier på skærmoversigten først."
+                      ? "Upload medier under fanen Medier først."
                       : "Tilføj de billeder og videoer, skærmen skal vise."}
                   </EmptyDescription>
                 </EmptyHeader>
@@ -331,7 +331,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                     toast.success(`${media.name} er tilføjet`);
                   }}
                 >
-                  <MediaThumbnail media={media} className="aspect-video w-full" />
+                  <MediaThumbnail media={media} fit="contain" className="aspect-square w-full" />
                   <span className="truncate p-2 text-sm font-medium">{media.name}</span>
                 </button>
               </li>

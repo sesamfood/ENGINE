@@ -1,4 +1,5 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
+import { endEmploymentForUser } from "./mind/lifecycle";
 import {
   assertApiKeyRoleWithinCeiling,
   organizationRoleCatalog,
@@ -23,7 +24,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { getDatabaseAdapter } from "./auth";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { deleteKioskAccountRecords } from "./kiosk";
 import { listScopedLocationOptions } from "./locations";
 import {
@@ -332,12 +333,9 @@ export const getMemberPermissionContext = internalQuery({
   args: { organizationId: v.string(), userId: v.string() },
   returns: memberPermissionContextValidator,
   handler: async (ctx, args) => {
-    const member = await getDatabaseAdapter(ctx).findOne<AuthMember>({
-      model: "member",
-      where: [
-        { field: "organizationId", value: args.organizationId },
-        { field: "userId", value: args.userId },
-      ],
+    const member = await ctx.runQuery(components.betterAuth.lookup.member, {
+      organizationId: args.organizationId,
+      userId: args.userId,
     });
     if (!member) throw new ConvexError("Du har ikke adgang");
     const configured = await ctx.db
@@ -494,6 +492,7 @@ export const removeMemberLocationAccess = internalMutation({
   handler: async (ctx, args) => {
     await deleteMemberLocationAccess(ctx, args.organizationId, args.userId);
     await revokeOAuthGrants(ctx, args.userId);
+    await endEmploymentForUser(ctx, args.organizationId, args.userId);
     return null;
   },
 });
@@ -1508,6 +1507,7 @@ export const removeMember = mutation({
       });
       await deleteMemberLocationAccess(ctx, auth.organizationId, member.userId);
       await revokeOAuthGrants(ctx, member.userId);
+      await endEmploymentForUser(ctx, auth.organizationId, member.userId);
     }
     await recordAudit(ctx, auth, {
       action: "members.removed",

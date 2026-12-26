@@ -2,7 +2,7 @@
 
 import { useIntegrations } from "@/integrations/use-integrations";
 
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useOptimistic } from "react";
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import Link from "next/link";
@@ -67,7 +67,10 @@ export function IntegrationOverview() {
   const canManage = usePermission("integrations.manage");
   const state = useIntegrations();
   const setEnabled = useMutation(api.integrations.setEnabled);
-  const [saving, setSaving] = useState<IntegrationId | null>(null);
+  const [pending, setPending] = useOptimistic<{
+    id: IntegrationId;
+    enabled: boolean;
+  } | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const canToggle = access?.locationScope.all === true;
@@ -79,17 +82,17 @@ export function IntegrationOverview() {
     }
   }, [router, searchParams, state?.wolt]);
 
-  async function changeEnabled(entry: (typeof integrationRegistry)[number], enabled: boolean) {
-    if (!state) return;
-    setSaving(entry.id);
-    try {
-      await setEnabled({ integration: entry.id, enabled, expectedOrganizationId: state.organizationId });
-      toast.success(`${entry.name} er ${enabled ? "aktiveret" : "deaktiveret"}`);
-    } catch (error) {
-      toast.error(getUserErrorMessage(error, "Integrationen kunne ikke opdateres. Prøv igen."));
-    } finally {
-      setSaving(null);
-    }
+  function changeEnabled(entry: (typeof integrationRegistry)[number], enabled: boolean) {
+    if (!state || pending) return;
+    startTransition(async () => {
+      setPending({ id: entry.id, enabled });
+      try {
+        await setEnabled({ integration: entry.id, enabled, expectedOrganizationId: state.organizationId });
+        toast.success(`${entry.name} er ${enabled ? "aktiveret" : "deaktiveret"}`);
+      } catch (error) {
+        toast.error(getUserErrorMessage(error, "Integrationen kunne ikke opdateres. Prøv igen."));
+      }
+    });
   }
 
   if (!access || (canManage && !state)) {
@@ -128,11 +131,13 @@ export function IntegrationOverview() {
       ) : null}
       <div className="grid gap-5 md:grid-cols-2">
         {integrationRegistry.map((entry) => {
-          const enabled = state[entry.id];
+          const saving = pending?.id === entry.id;
+          const enabled = saving ? pending.enabled : state[entry.id];
           const unavailable = state.unavailable.includes(entry.id);
           if (unavailable && access?.hideUnavailable) return null;
           const canConfigure = !entry.requiresAllLocations || canToggle;
-          const canOpen = enabled && canConfigure;
+          // The settings page needs the saved state.
+          const canOpen = enabled && canConfigure && !saving;
           return (
             <Card
               key={entry.id}
@@ -160,9 +165,8 @@ export function IntegrationOverview() {
                     <Switch
                       id={`${entry.id}-enabled`}
                       checked={enabled}
-                      disabled={!canToggle || unavailable || saving !== null}
-                      aria-busy={saving === entry.id}
-                      onCheckedChange={(checked) => void changeEnabled(entry, checked)}
+                      disabled={!canToggle || unavailable}
+                      onCheckedChange={(checked) => changeEnabled(entry, checked)}
                     />
                   </Field>
                 </CardAction>
