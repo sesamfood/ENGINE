@@ -1,4 +1,5 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
+import { getUserAvatar } from "./mind/access";
 import { endEmploymentForUser } from "./mind/lifecycle";
 import {
   assertApiKeyRoleWithinCeiling,
@@ -484,6 +485,9 @@ export async function deleteMemberLocationAccess(
     )
     .unique();
   if (access) await ctx.db.delete("memberLocationAccess", access._id);
+  // The person has left the organization, so their avatar goes too.
+  const avatar = await getUserAvatar(ctx, organizationId, userId);
+  if (avatar) await ctx.db.delete("mindAvatars", avatar._id);
 }
 
 export const removeMemberLocationAccess = internalMutation({

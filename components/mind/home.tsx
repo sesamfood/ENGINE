@@ -63,7 +63,7 @@ export function MindHome() {
                 <>
                   <JourneyProgress
                     progress={home.journey.progress}
-                    avatar={mind.employee?.avatar ?? null}
+                    avatar={mind.avatar}
                   />
                   <div className="flex flex-col gap-1">
                     <h3 className="text-sm font-semibold">Dine næste moduler</h3>

@@ -49,9 +49,10 @@ export function MindProfile() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <PixelAvatar config={employee?.avatar ?? null} className="size-24 sm:size-36" />
+        <PixelAvatar config={mind.avatar} className="size-24 sm:size-36" />
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
+      <AvatarPanel avatar={mind.avatar} />
       {employee ? (
         <>
           <OwnInfo
@@ -59,7 +60,6 @@ export function MindProfile() {
             submitted={employee.infoSubmitted}
             onEdit={setEditing}
           />
-          <AvatarPanel avatar={employee.avatar} />
           <MindPanel title="Dine data">
             <p className="max-w-3xl">
               Du kan hente alt, vi har gemt om dig i SESAM MIND, og se, hvem der har set eller
@@ -185,7 +185,7 @@ function AvatarPanel({ avatar }: { avatar: StoredAvatar | null }) {
       {draft ? (
         <>
           <AvatarBuilder value={draft} onChange={setDraft} />
-          <div className="flex flex-wrap gap-2">
+          <div className="sticky bottom-0 z-10 flex flex-wrap gap-2 bg-card py-2">
             <Button
               type="button"
               size="lg"

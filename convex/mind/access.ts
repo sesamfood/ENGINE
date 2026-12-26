@@ -56,6 +56,16 @@ export async function getEmployeeForUser(
   return rows.find((row) => row.status === "active") ?? null;
 }
 
+/** The avatar of a user without an employment. */
+export async function getUserAvatar(ctx: Ctx, organizationId: string, userId: string) {
+  return await ctx.db
+    .query("mindAvatars")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", organizationId).eq("userId", userId),
+    )
+    .unique();
+}
+
 export async function requireOwnEmployee(ctx: Ctx) {
   const auth = await requireMind(ctx);
   const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);

@@ -256,6 +256,13 @@ export const mindTables = {
     "moduleId",
   ]),
 
+  // For users without an employment, such as administrators. Employees have theirs above.
+  mindAvatars: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    avatar: avatarValidator,
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
   mindAnnouncementReads: defineTable({
     organizationId: v.string(),
     announcementId: v.id("mindAnnouncements"),

@@ -18,8 +18,8 @@ import {
   getEmployeeForUser,
   getMembers,
   getSettings,
+  getUserAvatar,
   requireMind,
-  requireOwnEmployee,
   requireTrainee,
   type MindAuth,
 } from "./access";
@@ -80,11 +80,11 @@ export const getContext = query({
           name: v.string(),
           title: v.string(),
           infoSubmitted: v.boolean(),
-          avatar: v.union(avatarValidator, v.null()),
         }),
         v.null(),
       ),
       userName: v.string(),
+      avatar: v.union(avatarValidator, v.null()),
     }),
   ),
   handler: async (ctx) => {
@@ -139,9 +139,10 @@ export const getContext = query({
         name: employee.name,
         title: employee.title,
         infoSubmitted: employee.infoSubmittedAt !== undefined,
-        avatar: employee.avatar ?? null,
       },
       userName: auth.userName,
+      avatar:
+        (employee ?? (await getUserAvatar(ctx, organizationId, auth.userId)))?.avatar ?? null,
     };
   },
 });
@@ -488,9 +489,17 @@ export const saveAvatar = mutation({
   args: { avatar: avatarValidator },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { employee } = await requireOwnEmployee(ctx);
-    if (!isAvatar(args.avatar)) throw new ConvexError("Avataren er ugyldig");
-    await ctx.db.patch("mindEmployees", employee._id, { avatar: args.avatar });
+    const { organizationId, userId } = await requireMind(ctx);
+    const { avatar } = args;
+    if (!isAvatar(avatar)) throw new ConvexError("Avataren er ugyldig");
+    const employee = await getEmployeeForUser(ctx, organizationId, userId);
+    if (employee) {
+      await ctx.db.patch("mindEmployees", employee._id, { avatar });
+      return null;
+    }
+    const current = await getUserAvatar(ctx, organizationId, userId);
+    if (current) await ctx.db.patch("mindAvatars", current._id, { avatar });
+    else await ctx.db.insert("mindAvatars", { organizationId, userId, avatar });
     return null;
   },
 });

@@ -106,46 +106,48 @@ export function AvatarBuilder({
   // Redrawing every option picture is slow, so let the big avatar update first.
   const pictured = useDeferredValue(value);
   return (
-    <div className="grid items-start gap-4 md:grid-cols-(--grid-cols-avatar-builder) md:gap-6">
-      <div className="sticky top-16 z-10 flex items-center gap-4 bg-card py-2 md:top-22 md:flex-col md:py-0">
-        <PixelAvatar config={value} view="full" className="h-45 w-18 md:h-135 md:w-54" />
-        <div className="flex flex-col gap-2 md:w-54">
-          <Button type="button" size="lg" variant="outline" onClick={() => onChange(randomAvatar())}>
-            <DicesIcon data-icon="inline-start" />
-            Overrask mig
-          </Button>
-          <Button type="button" size="lg" variant="ghost" onClick={() => onChange(initial)}>
-            <RotateCcwIcon data-icon="inline-start" />
-            Nulstil
-          </Button>
+    <div className="@container">
+      <div className="grid items-start gap-4 @xl:grid-cols-(--grid-cols-avatar-builder) @xl:gap-6">
+        <div className="sticky top-16 z-10 flex items-center gap-4 bg-card py-2 md:top-18 @xl:flex-col">
+          <PixelAvatar config={value} view="full" className="h-45 w-18 @xl:h-135 @xl:w-54" />
+          <div className="flex flex-col gap-2 @xl:w-54">
+            <Button type="button" size="lg" variant="outline" onClick={() => onChange(randomAvatar())}>
+              <DicesIcon data-icon="inline-start" />
+              Overrask mig
+            </Button>
+            <Button type="button" size="lg" variant="ghost" onClick={() => onChange(initial)}>
+              <RotateCcwIcon data-icon="inline-start" />
+              Nulstil
+            </Button>
+          </div>
         </div>
-      </div>
-      <Tabs defaultValue={groups[0].id} className="min-w-0">
-        <TabsList className="w-full" appearance="scrollFade">
-          {groups.map(({ id, label }) => (
-            <TabsTrigger key={id} value={id}>
-              {label}
-            </TabsTrigger>
+        <Tabs defaultValue={groups[0].id} className="min-w-0">
+          <TabsList className="w-full" appearance="scrollFade">
+            {groups.map(({ id, label }) => (
+              <TabsTrigger key={id} value={id}>
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {groups.map(({ id, parts }) => (
+            <TabsContent key={id} value={id} appearance="standard">
+              <div className="flex flex-col gap-6">
+                {parts
+                  .filter(({ shown }) => !shown || shown(value))
+                  .map((part) => (
+                    <PartField
+                      key={part.key}
+                      part={part}
+                      value={value}
+                      pictured={pictured}
+                      onChange={onChange}
+                    />
+                  ))}
+              </div>
+            </TabsContent>
           ))}
-        </TabsList>
-        {groups.map(({ id, parts }) => (
-          <TabsContent key={id} value={id} appearance="standard">
-            <div className="flex flex-col gap-6">
-              {parts
-                .filter(({ shown }) => !shown || shown(value))
-                .map((part) => (
-                  <PartField
-                    key={part.key}
-                    part={part}
-                    value={value}
-                    pictured={pictured}
-                    onChange={onChange}
-                  />
-                ))}
-            </div>
-          </TabsContent>
-        ))}
-      </Tabs>
+        </Tabs>
+      </div>
     </div>
   );
 }

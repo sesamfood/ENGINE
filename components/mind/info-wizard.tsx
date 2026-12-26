@@ -121,7 +121,7 @@ export function InfoWizard({
   const { pending, run } = useSave();
   const [values, setValues] = useState(initial);
   const [noticeRead, setNoticeRead] = useState(false);
-  const [avatar, setAvatar] = useState<AvatarConfig>(avatarFrom(mind.employee?.avatar ?? null));
+  const [avatar, setAvatar] = useState<AvatarConfig>(avatarFrom(mind.avatar));
   const [index, setIndex] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
