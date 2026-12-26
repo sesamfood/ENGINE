@@ -15,6 +15,7 @@ import {
   polygon,
   ramp,
   within,
+  without,
   type Canvas,
   type Point,
   type Rgb,
@@ -198,22 +199,38 @@ export function drawHands(
   sleeve: Rgb[] | null,
   stretch: (y: number) => number,
 ) {
-  const { paint, set } = canvas;
+  const { paint, set, pixels } = canvas;
   const pose = poseOf(config);
   // The left arm in the picture has the watch, and side is -1 there.
   const arm = (side: 1 | -1) => {
-    const elbow: Point = [middle + side * 21.4 * stretch(86), 89];
-    const palm: Point = pose === "raise" ? [64.4, 80] : [middle + side * palmAt(config.hand), config.hand in bowls ? 101.5 : 99];
-    const along = (t: number): Point => [elbow[0] + (palm[0] - elbow[0]) * t, elbow[1] + (palm[1] - elbow[1]) * t];
-    paint(limb(elbow, 4.7 * stretch(86), palm, 3.4), skin, { shadow: 1, light: 0.6 });
-    drawForearmTattoo(canvas, config, side, limb(elbow, 4.4, palm, 3), skin, along(0.5));
+    const size = stretch(88);
+    const elbow: Point = [middle + side * 20.6 * size, 88.6];
+    const palm: Point =
+      pose === "raise" ? [64.4, 80] : [middle + side * palmAt(config.hand), config.hand in bowls ? 101.5 : 99];
+    const direction: Point = [palm[0] - elbow[0], palm[1] - elbow[1]];
+    const along = (t: number): Point => [elbow[0] + direction[0] * t, elbow[1] + direction[1] * t];
+    const progress = (x: number, y: number) =>
+      ((x - elbow[0]) * direction[0] + (y - elbow[1]) * direction[1]) / Math.hypot(...direction) ** 2;
+    // The forearm grows out of the upper arm, which is already drawn down to the elbow. It starts
+    // with the same light: the arm to the right is in the shade.
+    const upper: Shape = (x, y) => {
+      const h = ((x - middle) * side) / stretch(y);
+      return y > 76 && y < 89 && (sleeve ? h > 16.8 && h < 27 : h > 15.4 && h < 25.8);
+    };
+    const shade: Tone = (x, y) => (side === 1 ? -1.1 : 0.3) * (1 - Math.max(0, Math.min(1, progress(x, y))));
+    const lower = (from: number, to: number): Shape =>
+      without(limb(elbow, from * size, palm, to), (x, y) => y < 86 && upper(x, y));
+    paint(lower(5, 3.4), skin, { shadow: 1, light: 0, tone: shade, joins: upper });
+    drawForearmTattoo(canvas, config, side, lower(4.6, 3), skin, along(0.5));
     if (sleeve) {
-      paint(limb(elbow, 5.3 * stretch(86), along(0.66), 4.6), sleeve, {
+      paint(within(lower(5.8, 4.4), (x, y) => progress(x, y) < 0.72), sleeve, {
         shadow: 1,
-        tone: (x, y) => (noise(x / 3, y / 3) - 0.5) * 1.6,
+        light: 0,
+        joins: upper,
+        tone: (x, y) => shade(x, y, 0) + (noise(x / 3, y / 3) - 0.5) * 1.2 - (Math.abs(progress(x, y) - 0.56) < 0.05 ? 0.8 : 0),
       });
     }
-    return { cuff: along(sleeve ? 0.76 : 0.6), direction: [palm[0] - elbow[0], palm[1] - elbow[1]] as Point };
+    return { cuff: along(sleeve ? 0.76 : 0.6), direction };
   };
 
   if (pose === "both") {
@@ -228,11 +245,12 @@ export function drawHands(
     if (config.bag !== "tote") drawWrist(canvas, config, [middle - 20.6 * stretch(row), row], (_, y) => y - row, 4.4 * stretch(row));
   }
 
+  const before = pixels.slice();
   const kind = config.hand;
   if (kind in bowls) drawBowl(canvas, kind);
   else if (kind in sandwiches) drawSandwich(canvas, kind);
   else if (kind in coldDrinks) drawColdDrink(canvas, kind);
-  else if (kind === "coffee" || kind === "tea") drawPaperCup(canvas, 59, 60, kind);
+  else if (kind === "coffee" || kind === "tea") drawPaperCup(canvas, 59, 62, kind);
   else if (kind === "twoCoffees") {
     drawPaperCup(canvas, 24.5, 83, "lid");
     drawPaperCup(canvas, 39.5, 83, "lid");
@@ -266,11 +284,14 @@ export function drawHands(
   }
   if (pose === "raise") finger(67, 76, 1, 6);
   if (pose === "hang") {
-    const x = middle + 21 * stretch(112);
-    paint(any(ellipse(x, 112.6, 4.2, 4), limb([x, 106], 3.6 * stretch(106), [x, 112], 3.8)), skin, {
-      tone: (px, py) => (py > 112 && Math.floor(px) % 2 ? -1.2 : 0.2),
-    });
-    if (sleeve) paint(limb([x, 102], 4.8 * stretch(104), [x, 106], 4.6 * stretch(104)), sleeve, { edge: 0.8 });
+    // The hanging hand is already drawn, so put it back in front of the thing.
+    const hand = polygon([[16.4, 96], [27.4, 96], [27.4, 108], [24.8, 109], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.4, 108]]);
+    for (let y = 96; y < 120; y++) {
+      for (let x = middle; x < 72; x++) {
+        const i = (y * 72 + x) * 4;
+        if (before[i + 3] && hand((x + 0.5 - middle) / stretch(y + 0.5), y + 0.5)) pixels.set(before.subarray(i, i + 4), i);
+      }
+    }
   }
 }
 

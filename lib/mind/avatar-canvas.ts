@@ -149,7 +149,7 @@ export function createCanvas(firstRow: number, lastRow: number) {
     paint(
       shape: Shape,
       tones: Rgb[],
-      { tone, edge = 1.3, light = 1, grain = 0.5, alpha = 1, shadow = 0 }: {
+      { tone, edge = 1.3, light = 1, grain = 0.5, alpha = 1, shadow = 0, joins }: {
         tone?: Tone;
         edge?: number;
         light?: number;
@@ -157,6 +157,8 @@ export function createCanvas(firstRow: number, lastRow: number) {
         alpha?: number;
         /** Rows of shadow the shape casts on what is below it. */
         shadow?: number;
+        /** What the shape grows out of. It gets no outline there. */
+        joins?: Shape;
       } = {},
     ) {
       const mask = new Uint8Array(width * height);
@@ -168,7 +170,9 @@ export function createCanvas(firstRow: number, lastRow: number) {
         }
       }
       const filled = (x: number, y: number) =>
-        x >= 0 && x < width && (y < from || y >= to || mask[y * width + x] === 1);
+        x >= 0 &&
+        x < width &&
+        (y < from || y >= to || mask[y * width + x] === 1 || joins?.(x + 0.5, y + 0.5) === true);
       if (shadow) {
         for (let y = from; y < to; y++) {
           for (let x = 0; x < width; x++) {
