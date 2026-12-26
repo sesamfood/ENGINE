@@ -488,9 +488,19 @@ test("getViewState and listProductViewStatePage skip zero-count rows and preserv
   });
   expect(omitted).toEqual({
     settings: { popularityPeriod: "30Days", historyScope: "location" },
+    catalogRevision: 0,
     rankings: [],
     configs: [],
   });
+
+  await asUser.mutation(api.catalog.createUnit, {
+    name: "kasse",
+  });
+  const afterUnitCreate = await asUser.query(api.waste.getViewState, {
+    locationId,
+    omitProducts: true,
+  });
+  expect(afterUnitCreate.catalogRevision).toBe(1);
 
   const page = await asUser.query(api.waste.listProductViewStatePage, {
     locationId,

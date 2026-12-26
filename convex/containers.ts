@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireCatalogManager, type OrganizationAuth } from "./lib/auth";
 import { recordAudit } from "./lib/audit";
+import { bumpCatalogRevision } from "./lib/catalogRevision";
 import {
   claimStorageForOrganization,
   preserveStorageOwnership,
@@ -161,6 +162,7 @@ export const create = mutation({
       createdBy: auth.userIdentifier,
       updatedAt: Date.now(),
     });
+    await bumpCatalogRevision(ctx, auth.organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.containerCreated",
       entityTable: "containers",
@@ -191,6 +193,7 @@ export const update = mutation({
       capacityMilliliters: args.capacityMilliliters ?? undefined,
       updatedAt: Date.now(),
     });
+    await bumpCatalogRevision(ctx, auth.organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.containerUpdated",
       entityTable: "containers",
@@ -212,6 +215,7 @@ export const setStatus = mutation({
       status: args.status,
       updatedAt: Date.now(),
     });
+    await bumpCatalogRevision(ctx, auth.organizationId);
     await recordAudit(ctx, auth, {
       action:
         args.status === "archived"

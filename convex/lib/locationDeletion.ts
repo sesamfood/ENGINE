@@ -509,6 +509,15 @@ export async function deleteLocationWithAuth(
   const targetDashboard = await ctx.db.query("locationTargetDashboards").withIndex("by_organizationId_and_locationId", (q) =>
     q.eq("organizationId", organizationId).eq("locationId", location._id)).unique();
   if (targetDashboard) await ctx.db.delete("locationTargetDashboards", targetDashboard._id);
+  const dashboardHealth = await ctx.db
+    .query("onlinePosDashboardHealth")
+    .withIndex("by_organizationId_and_locationId", (q) =>
+      q.eq("organizationId", organizationId).eq("locationId", location._id),
+    )
+    .unique();
+  if (dashboardHealth) {
+    await ctx.db.delete("onlinePosDashboardHealth", dashboardHealth._id);
+  }
   await ctx.db.delete("locations", location._id);
   return { kind: "deleted", locationId: location._id };
 }

@@ -80,10 +80,11 @@ function save() {
   } catch {}
 }
 
-// One-shot historical/ranking queries that should never be recorded for 10s reactive prewarming.
+// One-shot historical/ranking/catalog queries that should never be recorded for 10s reactive prewarming.
 const NEVER_RECORD = new Set([
   "ordering:listConsumption",
   "ordering:listOperationalConsumption",
+  "waste:listCatalogPage",
   "waste:listProductRankingsPage",
 ]);
 

@@ -6,6 +6,7 @@ import {
   type FunctionReturnType,
 } from "convex/server";
 import { internal } from "./_generated/api";
+import { syncOnlinePosDashboardHealth } from "./integrations/onlinepos/lib/dashboardHealth";
 import {
   env,
   internalAction,
@@ -622,6 +623,10 @@ export const beginProductDailySeed = internalMutation({
       productDailyFrom: undefined,
       productDailyGeneration: (status.productDailyGeneration ?? 0) + 1,
     });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...status,
+      productDailyFrom: undefined,
+    });
     const rows = await ctx.db
       .query("salesProductDaily")
       .withIndex("by_organizationId_and_locationId_and_dayStart", (q) =>
@@ -699,8 +704,13 @@ export const finishProductDailySeed = internalMutation({
   handler: async (ctx, args) => {
     const status = await seedStatus(ctx, args);
     if (!status) return false;
+    const productDailyFrom = zonedStart(args.from, args.timeZone);
     await ctx.db.patch("onlinePosSyncStatus", status._id, {
-      productDailyFrom: zonedStart(args.from, args.timeZone),
+      productDailyFrom,
+    });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...status,
+      productDailyFrom,
     });
     return true;
   },

@@ -128,6 +128,7 @@ export async function listActiveProductPage(
   organizationId: string,
   paginationOpts: PaginationOptions,
   locationId?: Id<"locations">,
+  options?: { includeContainers?: boolean },
 ) {
   const [completeUnits, access] = await Promise.all([
     ctx.db
@@ -161,6 +162,7 @@ export async function listActiveProductPage(
       organizationId,
       result.page,
       completeUnits.length <= MAX_COMPLETE_UNITS ? completeUnits : undefined,
+      options,
     ),
   };
 }
@@ -292,6 +294,7 @@ async function hydrateActiveProductCatalog(
   organizationId: string,
   products: Doc<"products">[],
   knownUnits?: Doc<"units">[],
+  options?: { includeContainers?: boolean },
 ): Promise<ActiveProductCatalogItem[]> {
   if (products.length === 0) return [];
   const [categories, productUnits, productCategoryIds] = await Promise.all([
@@ -315,13 +318,16 @@ async function hydrateActiveProductCatalog(
   const unitIds = [
     ...new Set(productUnits.flatMap((rows) => rows.map((row) => row.unitId))),
   ];
-  const containerIds = [
-    ...new Set(
-      productUnits.flatMap((rows) =>
-        rows.flatMap((row) => (row.containerId ? [row.containerId] : [])),
-      ),
-    ),
-  ];
+  const includeContainers = options?.includeContainers ?? true;
+  const containerIds = includeContainers
+    ? [
+        ...new Set(
+          productUnits.flatMap((rows) =>
+            rows.flatMap((row) => (row.containerId ? [row.containerId] : [])),
+          ),
+        ),
+      ]
+    : [];
   const [units, imageUrls, containers] = await Promise.all([
     knownUnits ?? Promise.all(unitIds.map((unitId) => ctx.db.get("units", unitId))),
     Promise.all(
@@ -331,9 +337,11 @@ async function hydrateActiveProductCatalog(
           : null,
       ),
     ),
-    Promise.all(
-      containerIds.map((containerId) => ctx.db.get("containers", containerId)),
-    ),
+    containerIds.length
+      ? Promise.all(
+          containerIds.map((containerId) => ctx.db.get("containers", containerId)),
+        )
+      : [],
   ]);
   const containersById = new Map(
     containers.flatMap((container) =>

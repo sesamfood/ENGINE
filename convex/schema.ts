@@ -73,6 +73,12 @@ export default defineSchema({
     key: v.string(),
   }).index("by_organizationId", ["organizationId"]),
 
+  catalogRevisions: defineTable({
+    organizationId: v.string(),
+    revision: v.number(),
+    updatedAt: v.number(),
+  }).index("by_organizationId", ["organizationId"]),
+
   expenseSettings: defineTable({
     organizationId: v.string(),
     categories: v.optional(v.array(expenseCategoryOptionValidator)),

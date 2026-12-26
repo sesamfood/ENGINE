@@ -1,6 +1,7 @@
 import { requireOrganizationLocation } from "./locations";
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
+import { syncOnlinePosDashboardHealth } from "../integrations/onlinepos/lib/dashboardHealth";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
@@ -46,6 +47,13 @@ export async function scheduleLocationDayStartReroll(
       dayStartRerollError: undefined,
       updatedAt: Date.now(),
     });
+    await syncOnlinePosDashboardHealth(ctx, {
+      ...syncStatus,
+      ...(rerollFailed ? { lastError: undefined } : {}),
+      state: "idle",
+      dailyHistoryFrom,
+      dayStartRerollToken: token,
+    });
   } else {
     await ctx.db.insert("onlinePosSyncStatus", {
       organizationId,
@@ -55,6 +63,13 @@ export async function scheduleLocationDayStartReroll(
       dayStartRerollToken: token,
       dayStartRerollTimeZone: timeZone,
       updatedAt: Date.now(),
+    });
+    await syncOnlinePosDashboardHealth(ctx, {
+      organizationId,
+      locationId,
+      state: "idle",
+      dailyHistoryFrom,
+      dayStartRerollToken: token,
     });
   }
   await ctx.scheduler.runAfter(

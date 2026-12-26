@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getCurrentCount } from "./countWindow";
+import { bumpCatalogRevision } from "./catalogRevision";
 
 const MAX_PRODUCTS = 500;
 const MAX_INGREDIENTS_PER_PRODUCT = 500;
@@ -291,5 +292,6 @@ export async function setLocationProducts(
       }
     }
   }
+  await bumpCatalogRevision(ctx, organizationId);
   return true;
 }

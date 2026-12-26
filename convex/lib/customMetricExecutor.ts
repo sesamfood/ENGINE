@@ -26,7 +26,7 @@ import {
   cachedShared,
   dashboardSummaryRows,
   dateKey,
-  getOnlinePosSyncStatus,
+  getOnlinePosDashboardHealth,
   onlinePosDailyCoverage,
   workfeedMetricCoverage,
   zonedStart,
@@ -1272,7 +1272,7 @@ async function productDailyLocations(
   const statusCache = params.sharedCache ?? params.cache;
   const statuses = await Promise.all(
     params.locations.map((location) =>
-      getOnlinePosSyncStatus(
+      getOnlinePosDashboardHealth(
         ctx,
         params.organizationId,
         location.id,

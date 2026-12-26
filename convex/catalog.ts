@@ -19,6 +19,7 @@ import {
 } from "./integrations/supplierCatalog";
 import type { Expiry } from "../lib/expiry";
 import { expiryValidator, requireValidExpiry } from "./lib/expiry";
+import { bumpCatalogRevision } from "./lib/catalogRevision";
 import { allergenValidator, createAllergenResolver } from "./lib/allergens";
 import { sortAllergens, type AllergenId } from "../lib/allergens";
 import {
@@ -2429,6 +2430,7 @@ export async function createProductWithAuth(
       args.prepSteps,
     );
   }
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.productCreated",
     entityTable: "products",
@@ -2676,6 +2678,7 @@ export async function updateProductWithAuth(
     categoryIds,
   );
   if (args.prepSteps) await replacePrepSteps(ctx, product, args.prepSteps);
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.productUpdated",
     entityTable: "products",
@@ -2701,6 +2704,7 @@ export async function archiveProductWithAuth(
     updatedAt,
   });
   await scrubProductFromCountOrder(ctx, organizationId, product._id);
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.productArchived",
     entityTable: "products",
@@ -2726,6 +2730,7 @@ export async function restoreProductWithAuth(
     archivedAt: undefined,
     updatedAt,
   });
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.productRestored",
     entityTable: "products",
@@ -2749,6 +2754,7 @@ export async function deleteProductWithAuth(
     throw new ConvexError("Produktet skal arkiveres, før det kan slettes");
   }
   await permanentlyDeleteProduct(ctx, product);
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.productDeleted",
     entityTable: "products",
@@ -3115,6 +3121,7 @@ export const importProduct = mutation({
         { ...existing, categoryId },
         categoryIds,
       );
+      await bumpCatalogRevision(ctx, organizationId);
       await recordAudit(ctx, auth, {
         action: "catalog.productImported",
         entityTable: "products",
@@ -3143,6 +3150,7 @@ export const importProduct = mutation({
       { _id: productId, organizationId, categoryId },
       categoryIds,
     );
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productImported",
       entityTable: "products",
@@ -3246,6 +3254,7 @@ export const importProductIngredients = mutation({
         additions,
       );
     }
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productIngredientsChanged",
       entityTable: "products",
@@ -3364,6 +3373,7 @@ export const updateProductPrep = mutation({
       recipeYield,
       updatedAt: Math.max(Date.now(), product.updatedAt + 1),
     });
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productUpdated",
       entityTable: "products",
@@ -3418,6 +3428,7 @@ export const bulkUpdateProductCategory = mutation({
         [category._id],
       );
     }
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productsCategoryChanged",
       entityTable: "products",
@@ -3519,6 +3530,7 @@ export async function createCategoryWithAuth(
       parentCategoryId: categoryId,
     });
   }
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.categoryCreated",
     entityTable: "categories",
@@ -3572,6 +3584,7 @@ export async function updateCategoryWithAuth(
     normalizedName,
     parentCategoryId: args.parentCategoryId ?? undefined,
   });
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.categoryUpdated",
     entityTable: "categories",
@@ -3627,6 +3640,7 @@ export async function deleteCategoryWithAuth(
     throw new ConvexError("Kategorien bruges stadig i Staff food");
   }
   await ctx.db.delete("categories", category._id);
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.categoryDeleted",
     entityTable: "categories",
@@ -3664,6 +3678,7 @@ export async function createUnitWithAuth(
     normalizedName,
     pluralName: pluralUnitName(pluralNameInput),
   });
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.unitCreated",
     entityTable: "units",
@@ -3717,6 +3732,7 @@ export async function renameUnitWithAuth(
       pluralName: pluralUnitName(args.pluralName),
     }),
   });
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.unitRenamed",
     entityTable: "units",
@@ -3951,6 +3967,7 @@ export async function mergeUnitsWithAuth(
   if (sourceProductUnits.length > 0) {
     await invalidateSalesStockMappings(ctx, organizationId);
   }
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.unitMerged",
     entityTable: "units",
@@ -3989,6 +4006,7 @@ export async function deleteUnitWithAuth(
     MAX_CHILD_ROWS,
   );
   await ctx.db.delete("units", unit._id);
+  await bumpCatalogRevision(ctx, organizationId);
   await recordAudit(ctx, auth, {
     action: "catalog.unitDeleted",
     entityTable: "units",
@@ -4106,6 +4124,7 @@ export const addProductUnit = mutation({
       updatedAt: Math.max(Date.now(), product.updatedAt + 1),
     });
     await invalidateSalesStockMappings(ctx, organizationId);
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productUnitAdded",
       entityTable: "products",
@@ -4330,6 +4349,7 @@ export const migrateProductUnit = mutation({
         : {}),
       updatedAt: Math.max(Date.now(), product.updatedAt + 1),
     });
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productUnitMigrated",
       entityTable: "products",
@@ -4389,6 +4409,7 @@ export const setProductImage = mutation({
       imageStorageId: args.storageId,
       updatedAt: Date.now(),
     });
+    await bumpCatalogRevision(ctx, organizationId);
     await recordAudit(ctx, auth, {
       action: "catalog.productImageChanged",
       entityTable: "products",
@@ -4415,6 +4436,7 @@ export const removeProductImage = mutation({
         imageStorageId: undefined,
         updatedAt: Date.now(),
       });
+      await bumpCatalogRevision(ctx, organizationId);
       await recordAudit(ctx, auth, {
         action: "catalog.productImageRemoved",
         entityTable: "products",

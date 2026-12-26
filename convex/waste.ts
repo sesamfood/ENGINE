@@ -47,6 +47,7 @@ import {
   reconcileDashboardSummary,
 } from "./lib/dashboardSummaries";
 import { rowsByProduct } from "./lib/rowsByProduct";
+import { getCatalogRevision } from "./lib/catalogRevision";
 
 const MAX_PRODUCTS = 500;
 const TOP_AMOUNT_CANDIDATES = 10;
@@ -1231,6 +1232,7 @@ export const listCatalogPage = query({
       auth.organizationId,
       args.paginationOpts,
       args.locationId,
+      { includeContainers: false },
     );
   },
 });
@@ -1478,6 +1480,7 @@ export const getViewState = query({
   args: { locationId: v.id("locations"), omitProducts: v.optional(v.boolean()) },
   returns: v.object({
     settings: viewSettingsValidator,
+    catalogRevision: v.number(),
     rankings: v.array(productRankingValidator),
     configs: v.array(productViewConfigValidator),
   }),
@@ -1485,9 +1488,10 @@ export const getViewState = query({
     const auth = await requireWasteRegistrar(ctx, "waste.register");
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
-    const [, settings, configs] = await Promise.all([
+    const [, settings, catalogRevision, configs] = await Promise.all([
       requireLocation(ctx, organizationId, args.locationId),
       settingsFor(ctx, organizationId),
+      getCatalogRevision(ctx, organizationId),
       args.omitProducts
         ? Promise.resolve(null)
         : ctx.db
@@ -1505,6 +1509,7 @@ export const getViewState = query({
           popularityPeriod: settings.popularityPeriod,
           historyScope: settings.historyScope,
         },
+        catalogRevision,
         rankings: [],
         configs: [],
       };
@@ -1600,6 +1605,7 @@ export const getViewState = query({
         popularityPeriod: settings.popularityPeriod,
         historyScope: settings.historyScope,
       },
+      catalogRevision,
       rankings: stats
         .filter((row) =>
           settings.popularityPeriod === "30Days"

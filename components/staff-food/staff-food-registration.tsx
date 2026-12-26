@@ -108,10 +108,10 @@ type SearchResults = NonNullable<
   ReturnType<typeof useQuery<typeof api.staffFood.searchEmployees>>
 >;
 type SearchEmployee = SearchResults[number];
-type SessionState = NonNullable<
-  ReturnType<typeof useQuery<typeof api.staffFood.getSessionState>>
+type TierMenu = NonNullable<
+  ReturnType<typeof useQuery<typeof api.staffFood.getTierMenu>>
 >;
-type Product = SessionState["products"][number];
+type Product = TierMenu["products"][number];
 type Choices = { removals: Id<"products">[]; additions: Id<"products">[] };
 
 const noChoices: Choices = { removals: [], additions: [] };
@@ -390,11 +390,71 @@ export function StaffFoodRegistration() {
       ? `${locationId}:${searchValue}`
       : null,
   );
-  const queriedState = useQuery(
-    api.staffFood.getSessionState,
+  const queriedSummary = useQuery(
+    api.staffFood.getSessionSummary,
     canRegister && sessionId ? { sessionId, now: queryNow } : "skip",
   );
-  const state = useLastDefined(queriedState, sessionId);
+  const summary = useLastDefined(queriedSummary, sessionId);
+  const queriedTierMenu = useQuery(
+    api.staffFood.getTierMenu,
+    canRegister && locationId && summary?.tierId
+      ? { locationId, tierId: summary.tierId }
+      : "skip",
+  );
+  const tierMenu = useLastDefined(
+    queriedTierMenu,
+    locationId && summary?.tierId ? `${locationId}:${summary.tierId}` : null,
+  );
+  const state = useMemo(() => {
+    if (!summary) return undefined;
+    if (!summary.tierId || summary.tierMinimumShiftMinutes === null) {
+      return {
+        session: summary.session,
+        tierMinimumShiftMinutes: null,
+        allowances: [],
+        products: [],
+        registrations: summary.registrations,
+        limitReached: summary.limitReached,
+      };
+    }
+    if (!tierMenu) return undefined;
+    const allowanceByProductId = new Map(
+      tierMenu.products.map(
+        (product) => [product.id, product.allowanceCategoryId] as const,
+      ),
+    );
+    const used = new Map<Id<"categories">, number>();
+    for (const row of summary.registrations) {
+      const allowanceCategoryId =
+        allowanceByProductId.get(row.productId) ??
+        tierMenu.allowances.find((item) =>
+          item.expandedCategoryIds.includes(row.categoryId),
+        )?.categoryId;
+      if (allowanceCategoryId) {
+        used.set(
+          allowanceCategoryId,
+          (used.get(allowanceCategoryId) ?? 0) + row.quantity,
+        );
+      }
+    }
+    const rules = swapRules(tierMenu.allowances);
+    return {
+      session: summary.session,
+      tierMinimumShiftMinutes: summary.tierMinimumShiftMinutes,
+      allowances: tierMenu.allowances.map((allowance) => ({
+        categoryId: allowance.categoryId,
+        categoryIds: allowance.categoryIds,
+        categoryName: allowance.categoryName,
+        amount: allowance.amount,
+        swapCategoryIds: allowance.swapCategoryIds,
+        used: used.get(allowance.categoryId) ?? 0,
+        remaining: swapRemaining(rules, used, allowance.categoryId),
+      })),
+      products: tierMenu.products,
+      registrations: summary.registrations,
+      limitReached: summary.limitReached,
+    };
+  }, [summary, tierMenu]);
 
   // An idle kiosk refreshes rarely; a tap or wake-up catches up to the current bucket first.
   useEffect(() => {

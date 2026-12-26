@@ -4,6 +4,11 @@ import { expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import { dayStartOf } from "./lib/salesRollup";
+import {
+  DASHBOARD_HEALTH_SUCCESS_STEP_MS,
+  syncOnlinePosDashboardHealth,
+} from "./integrations/onlinepos/lib/dashboardHealth";
+import { getOnlinePosDashboardHealth } from "./lib/dashboardMetrics";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -241,4 +246,93 @@ test("reconcile af én dag markerer kun lagerændring fra den dag", async () => 
   expect(status?.stockChangedFrom).toBe(dayStart);
   expect(status?.stockFullSyncRevision).toBeUndefined();
   expect(status?.stockRemovedRevision).toBe(status?.stockRevision);
+});
+
+test("onlinePosDashboardHealth coarsens lastSuccessAt, skips no-op writes, and falls back when missing", async () => {
+  const t = convexTest(schema, modules);
+  const { organizationId, locationId, statusId } = await seedLiveLocation(t);
+  const t0 = Date.UTC(2026, 6, 15, 8, 0, 0);
+
+  // Fallback reads from onlinePosSyncStatus when onlinePosDashboardHealth is missing.
+  await t.run((ctx) =>
+    ctx.db.patch("onlinePosSyncStatus", statusId, {
+      lastSuccessAt: t0,
+      dailyHistoryFrom: t0 - 86_400_000,
+    }),
+  );
+  const fallback = await t.run((ctx) =>
+    getOnlinePosDashboardHealth(ctx, organizationId, locationId),
+  );
+  expect(fallback).toEqual({
+    hasError: false,
+    lastSuccessAt: t0,
+    dailyHistoryFrom: t0 - 86_400_000,
+    rerollInProgress: false,
+    productDailyFrom: undefined,
+  });
+
+  // Backfill creates the companion health row.
+  const backfilled = await t.mutation(
+    internal.onlinePosSync.backfillOnlinePosDashboardHealth,
+    {},
+  );
+  expect(backfilled).toEqual({ processed: 1, written: 1, isDone: true });
+
+  // Routine sync success within the coarsening window does not rewrite the health row.
+  const withinWindowWrite = await t.run((ctx) =>
+    syncOnlinePosDashboardHealth(ctx, {
+      organizationId,
+      locationId,
+      state: "idle",
+      lastSuccessAt: t0 + DASHBOARD_HEALTH_SUCCESS_STEP_MS - 60_000,
+      dailyHistoryFrom: t0 - 86_400_000,
+    }),
+  );
+  expect(withinWindowWrite).toBe(false);
+
+  // A success past the coarsening window updates lastSuccessAt.
+  const afterWindowWrite = await t.run((ctx) =>
+    syncOnlinePosDashboardHealth(ctx, {
+      organizationId,
+      locationId,
+      state: "idle",
+      lastSuccessAt: t0 + DASHBOARD_HEALTH_SUCCESS_STEP_MS,
+      dailyHistoryFrom: t0 - 86_400_000,
+    }),
+  );
+  expect(afterWindowWrite).toBe(true);
+
+  // Error transitions and recovery update immediately.
+  const errorWrite = await t.run((ctx) =>
+    syncOnlinePosDashboardHealth(ctx, {
+      organizationId,
+      locationId,
+      state: "error",
+      lastError: "Timeout",
+      lastSuccessAt: t0 + DASHBOARD_HEALTH_SUCCESS_STEP_MS,
+      dailyHistoryFrom: t0 - 86_400_000,
+    }),
+  );
+  expect(errorWrite).toBe(true);
+  const healthOnError = await t.run((ctx) =>
+    getOnlinePosDashboardHealth(ctx, organizationId, locationId),
+  );
+  expect(healthOnError?.hasError).toBe(true);
+
+  const recoveryAt = t0 + DASHBOARD_HEALTH_SUCCESS_STEP_MS + 60_000;
+  const recoveryWrite = await t.run((ctx) =>
+    syncOnlinePosDashboardHealth(ctx, {
+      organizationId,
+      locationId,
+      state: "idle",
+      lastSuccessAt: recoveryAt,
+      dailyHistoryFrom: t0 - 86_400_000,
+    }),
+  );
+  expect(recoveryWrite).toBe(true);
+  const healthAfterRecovery = await t.run((ctx) =>
+    getOnlinePosDashboardHealth(ctx, organizationId, locationId),
+  );
+  expect(healthAfterRecovery?.hasError).toBe(false);
+  expect(healthAfterRecovery?.lastSuccessAt).toBe(recoveryAt);
 });
