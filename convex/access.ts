@@ -1,5 +1,6 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
-import { getUserAvatar } from "./mind/access";
+import { getUserAvatar, isSignedInPerson } from "./mind/access";
+import { avatarValidator } from "./mind/schema";
 import { endEmploymentForUser } from "./mind/lifecycle";
 import {
   assertApiKeyRoleWithinCeiling,
@@ -739,6 +740,35 @@ export const saveRolePermissions = mutation({
       reason,
     });
     return null;
+  },
+});
+
+/** The avatars users have made, for the list of users. */
+export const listMemberAvatars = query({
+  args: {},
+  returns: v.array(v.object({ userId: v.string(), avatar: avatarValidator })),
+  handler: async (ctx) => {
+    const auth = await requireMemberManager(ctx);
+    if (!isSignedInPerson(auth)) return [];
+    const [own, employees] = await Promise.all([
+      ctx.db
+        .query("mindAvatars")
+        .withIndex("by_organizationId_and_userId", (q) =>
+          q.eq("organizationId", auth.organizationId),
+        )
+        .take(1000),
+      ctx.db
+        .query("mindEmployees")
+        .withIndex("by_organizationId", (q) =>
+          q.eq("organizationId", auth.organizationId),
+        )
+        .take(1000),
+    ]);
+    const avatars = new Map(own.map(({ userId, avatar }) => [userId, avatar]));
+    for (const { userId, status, avatar } of employees) {
+      if (userId && avatar && status === "active") avatars.set(userId, avatar);
+    }
+    return [...avatars].map(([userId, avatar]) => ({ userId, avatar }));
   },
 });
 

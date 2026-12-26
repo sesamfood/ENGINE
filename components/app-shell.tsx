@@ -77,7 +77,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -138,6 +137,7 @@ import { cn } from "@/lib/utils";
 import { setRegistrationLocation } from "@/lib/waste-prefs";
 import { featureForPath, featureLabels, type FeatureId } from "@/lib/features";
 import { OrganizationBoundary } from "@/components/organization-boundary";
+import { UserAvatar } from "@/components/user-avatar";
 import { OrganizationTheme } from "@/components/organization/organization-theme";
 import { kioskDestinationMatches, type KioskDestinationId } from "@/lib/kiosk";
 import { isPreview } from "@/lib/page-title";
@@ -1165,27 +1165,6 @@ function NavigationList() {
   );
 }
 
-function AccountAvatar({
-  imageUrl,
-  name,
-  initials,
-  large = false,
-  className,
-}: {
-  imageUrl?: string;
-  name: string;
-  initials: string;
-  large?: boolean;
-  className?: string;
-}) {
-  return (
-    <Avatar size={large ? "lg" : "default"} className={className}>
-      {imageUrl ? <AvatarImage src={imageUrl} alt={name} /> : null}
-      <AvatarFallback>{initials}</AvatarFallback>
-    </Avatar>
-  );
-}
-
 function useTestOrganization() {
   const boot = useShellBoot();
   const { isAuthenticated } = useConvexAuth();
@@ -1286,13 +1265,7 @@ function ProfileMenu({
       (user as typeof user & { username?: string | null })?.username ??
       "Kioskkonto")
     : user?.email || "Konto";
-  const initials =
-    displayName
-      .split(/\s+/)
-      .map((value) => value[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "P";
+  const avatar = boot?.data?.organization?.avatar;
   const accountPageActive = pathname === "/profile";
   function goTo(href: string) {
     setOpenMobile(false);
@@ -1321,10 +1294,10 @@ function ProfileMenu({
           )
         }
       >
-        <AccountAvatar
-          imageUrl={user?.image ?? undefined}
+        <UserAvatar
+          avatar={avatar}
+          imageUrl={user?.image}
           name={displayName}
-          initials={initials}
           className="group-data-[collapsible=icon]:size-10"
         />
         {!compact ? (
@@ -1349,10 +1322,10 @@ function ProfileMenu({
         <DropdownMenuGroup>
           <DropdownMenuLabel appearance="inset">
             <div className="flex items-center gap-3">
-              <AccountAvatar
-                imageUrl={user?.image ?? undefined}
+              <UserAvatar
+                avatar={avatar}
+                imageUrl={user?.image}
                 name={displayName}
-                initials={initials}
                 large
               />
               <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">

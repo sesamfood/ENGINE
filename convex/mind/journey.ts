@@ -3,6 +3,7 @@ import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { loadBranding, organizationBrandingValidator } from "../organization";
+import { getOrganizationFromDatabase } from "../lib/auth";
 import { getTestOrganization } from "../lib/testOrganizations";
 import { resolveTimeZone } from "../lib/timeZone";
 import { isMindOnly } from "../../lib/auth-permissions";
@@ -18,9 +19,11 @@ import {
   getEmployeeForUser,
   getMembers,
   getSettings,
-  getUserAvatar,
+  isSignedInPerson,
+  loadAvatar,
   requireMind,
   requireTrainee,
+  setUserAvatar,
   type MindAuth,
 } from "./access";
 import { visibleAnnouncements } from "./announcements";
@@ -141,8 +144,7 @@ export const getContext = query({
         infoSubmitted: employee.infoSubmittedAt !== undefined,
       },
       userName: auth.userName,
-      avatar:
-        (employee ?? (await getUserAvatar(ctx, organizationId, auth.userId)))?.avatar ?? null,
+      avatar: await loadAvatar(ctx, organizationId, auth.userId, employee),
     };
   },
 });
@@ -485,21 +487,19 @@ export const home = query({
   },
 });
 
+/** The avatar is also used in ENGINE, so it needs no access to SESAM MIND. */
 export const saveAvatar = mutation({
   args: { avatar: avatarValidator },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { organizationId, userId } = await requireMind(ctx);
+    const auth = await getOrganizationFromDatabase(ctx);
+    if (!isSignedInPerson(auth)) throw new ConvexError("Du har ikke adgang");
+    const { organizationId, userId } = auth;
     const { avatar } = args;
     if (!isAvatar(avatar)) throw new ConvexError("Avataren er ugyldig");
     const employee = await getEmployeeForUser(ctx, organizationId, userId);
-    if (employee) {
-      await ctx.db.patch("mindEmployees", employee._id, { avatar });
-      return null;
-    }
-    const current = await getUserAvatar(ctx, organizationId, userId);
-    if (current) await ctx.db.patch("mindAvatars", current._id, { avatar });
-    else await ctx.db.insert("mindAvatars", { organizationId, userId, avatar });
+    if (employee) await ctx.db.patch("mindEmployees", employee._id, { avatar });
+    else await setUserAvatar(ctx, organizationId, userId, avatar);
     return null;
   },
 });

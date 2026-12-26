@@ -5,24 +5,16 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { DownloadIcon, EyeIcon, EyeOffIcon, LogOutIcon, PencilIcon } from "lucide-react";
 import { useState } from "react";
-import { AvatarBuilder } from "@/components/mind/avatar-builder";
-import { PixelAvatar } from "@/components/mind/avatar";
 import { MindPanel, MindTitle } from "@/components/mind/brand";
 import { downloadJson } from "@/components/mind/download-json";
 import { ContactFacts, infoValues, InfoWizard, PayrollFacts } from "@/components/mind/info-wizard";
 import { useMind } from "@/components/mind/mind-shell";
+import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
 import { PrivacyNotice } from "@/components/mind/privacy-notice";
 import { useSave } from "@/components/mind/use-save";
 import { PasswordForm } from "@/components/profile/password-form";
 import { LinkButton } from "@/components/mind/link-button";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -57,41 +49,10 @@ export function MindProfile() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <div className="group relative flex shrink-0 flex-col items-center gap-2">
-          <PixelAvatar config={mind.avatar} className="size-24 sm:size-36" />
-          {draft ? null : (
-            <div className="absolute inset-x-0 bottom-1 flex flex-col items-center justify-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100 sm:flex-row pointer-coarse:static pointer-coarse:flex-row pointer-coarse:opacity-100">
-              <Dialog>
-                <DialogTrigger
-                  render={<Button type="button" size="xs" variant="secondary" />}
-                  aria-label="Vis avatar"
-                >
-                  <EyeIcon data-icon="inline-start" />
-                  Vis
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Din avatar</DialogTitle>
-                  </DialogHeader>
-                  <PixelAvatar
-                    config={mind.avatar}
-                    view="full"
-                    className="h-90 w-36 justify-self-center sm:h-135 sm:w-54"
-                  />
-                </DialogContent>
-              </Dialog>
-              <Button
-                type="button"
-                size="xs"
-                aria-label="Redigér avatar"
-                onClick={() => setDraft(avatarFrom(mind.avatar))}
-              >
-                <PencilIcon data-icon="inline-start" />
-                Redigér
-              </Button>
-            </div>
-          )}
-        </div>
+        <ProfileAvatar
+          avatar={mind.avatar}
+          onEdit={draft ? undefined : () => setDraft(avatarFrom(mind.avatar))}
+        />
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
       {draft ? <AvatarPanel draft={draft} onDraft={setDraft} /> : null}
@@ -214,48 +175,6 @@ function OwnInfo({
           </LinkButton>
         </>
       )}
-    </MindPanel>
-  );
-}
-
-function AvatarPanel({
-  draft,
-  onDraft,
-}: {
-  draft: AvatarConfig;
-  onDraft: (draft: AvatarConfig | undefined) => void;
-}) {
-  const save = useMutation(api.mind.journey.saveAvatar);
-  const { pending, run } = useSave();
-  return (
-    <MindPanel title="Avatar" className="overflow-clip">
-      <AvatarBuilder value={draft} onChange={onDraft} />
-      <div className="sticky bottom-0 z-10 flex flex-wrap gap-2 bg-card py-2">
-        <Button
-          type="button"
-          size="lg"
-          disabled={pending}
-          onClick={async () => {
-            const done = await run(() => save({ avatar: draft }), {
-              success: "Din avatar er gemt",
-              failure: "Din avatar kunne ikke gemmes. Prøv igen.",
-            });
-            if (done) onDraft(undefined);
-          }}
-        >
-          {pending ? <Spinner data-icon="inline-start" /> : null}
-          Gem avatar
-        </Button>
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          disabled={pending}
-          onClick={() => onDraft(undefined)}
-        >
-          Annullér
-        </Button>
-      </div>
     </MindPanel>
   );
 }

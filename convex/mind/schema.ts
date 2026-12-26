@@ -256,7 +256,7 @@ export const mindTables = {
     "moduleId",
   ]),
 
-  // For users without an employment, such as administrators. Employees have theirs above.
+  // For users without an employment, in both SESAM MIND and ENGINE. Employees have theirs above.
   mindAvatars: defineTable({
     organizationId: v.string(),
     userId: v.string(),

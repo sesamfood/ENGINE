@@ -16,28 +16,31 @@ type Ctx = QueryCtx | MutationCtx;
 type MindPermission = Extract<PermissionId, `mind.${string}`>;
 export type MindAuth = OrganizationAuth & { userId: string };
 
+/** Leaves out API keys, AI assistants, shared kiosk accounts and platform support. */
+export function isSignedInPerson(auth: OrganizationAuth): auth is MindAuth {
+  return (
+    auth.principalKind === "user" &&
+    Boolean(auth.userId && auth.sessionId) &&
+    !auth.sessionId?.startsWith("oauth:") &&
+    !auth.isKioskAccount &&
+    !auth.kioskModeEnabled
+  );
+}
+
 // SESAM MIND holds staff data, so it only answers a person signed in to the app.
-// API keys, AI assistants, shared kiosk accounts and platform support are kept out.
 export async function requireMind(
   ctx: Ctx,
   permission: MindPermission = "mind.use",
 ): Promise<MindAuth> {
   const auth = await getOrganizationFromDatabase(ctx);
-  if (
-    auth.principalKind !== "user" ||
-    !auth.userId ||
-    !auth.sessionId ||
-    auth.sessionId.startsWith("oauth:") ||
-    auth.isKioskAccount ||
-    auth.kioskModeEnabled
-  ) {
+  if (!isSignedInPerson(auth)) {
     throw new ConvexError("Du har ikke adgang til SESAM MIND");
   }
   requireFeatureEnabled(auth, "mind");
   if (!auth.permissions.has("mind.use") || !auth.permissions.has(permission)) {
     throw new ConvexError("Du har ikke adgang");
   }
-  return { ...auth, userId: auth.userId };
+  return auth;
 }
 
 export async function getEmployeeForUser(
@@ -64,6 +67,28 @@ export async function getUserAvatar(ctx: Ctx, organizationId: string, userId: st
       q.eq("organizationId", organizationId).eq("userId", userId),
     )
     .unique();
+}
+
+/** The user's avatar in both SESAM MIND and ENGINE. */
+export async function loadAvatar(
+  ctx: Ctx,
+  organizationId: string,
+  userId: string,
+  employee: Doc<"mindEmployees"> | null,
+) {
+  if (employee?.avatar) return employee.avatar;
+  return (await getUserAvatar(ctx, organizationId, userId))?.avatar ?? null;
+}
+
+export async function setUserAvatar(
+  ctx: MutationCtx,
+  organizationId: string,
+  userId: string,
+  avatar: Doc<"mindAvatars">["avatar"],
+) {
+  const current = await getUserAvatar(ctx, organizationId, userId);
+  if (current) await ctx.db.patch("mindAvatars", current._id, { avatar });
+  else await ctx.db.insert("mindAvatars", { organizationId, userId, avatar });
 }
 
 export async function requireOwnEmployee(ctx: Ctx) {

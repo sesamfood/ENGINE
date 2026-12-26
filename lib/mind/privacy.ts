@@ -4,7 +4,7 @@ export const defaultRetention = {
 };
 
 // Change this when the text below changes, so it is clear which version a person has read.
-export const PRIVACY_NOTICE_VERSION = "2026-12-25";
+export const PRIVACY_NOTICE_VERSION = "2026-12-26";
 
 export function addMonths(timestamp: number, months: number) {
   const date = new Date(timestamp);
@@ -39,7 +39,7 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvem kan se det?",
-      body: "Fødselsdato, CPR-nummer, adresse, statsborgerskab, skattekort og bankkonto kan kun ses af brugere, der har fået adgang til løn. Rollen Administrator har den adgang fra start. Din leder kan se telefon, pårørende og værge. Din onboarder kan kun se din oplæring. CPR, løn og kontaktoplysninger er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne.",
+      body: "Fødselsdato, CPR-nummer, adresse, statsborgerskab, skattekort og bankkonto kan kun ses af brugere, der har fået adgang til løn. Rollen Administrator har den adgang fra start. Din leder kan se telefon, pårørende og værge. Din onboarder kan kun se din oplæring. Din avatar vises både i SESAM MIND og i ENGINE. CPR, løn og kontaktoplysninger er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne.",
     },
     {
       title: "Hvor længe gemmer vi det?",

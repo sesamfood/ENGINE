@@ -40,6 +40,7 @@ import {
   requireText,
   requireTrainee,
   type MindAuth,
+  setUserAvatar,
 } from "./access";
 import { hasDataKey } from "./crypto";
 import { loadProgram } from "./journey";
@@ -668,6 +669,10 @@ export const end = mutation({
     const accountRemoved = employee.userId
       ? await removeStaffMembership(ctx, auth.organizationId, employee.userId)
       : false;
+    // Someone who still uses ENGINE keeps their avatar there.
+    if (employee.userId && employee.avatar && !accountRemoved) {
+      await setUserAvatar(ctx, auth.organizationId, employee.userId, employee.avatar);
+    }
     await auditEmployee(ctx, auth, employee._id, "ended", "Ansættelsen blev afsluttet");
     return { accountRemoved };
   },
