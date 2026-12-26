@@ -288,6 +288,19 @@ export function parseShifts(payload: unknown): WorkfeedShift[] {
   });
 }
 
+/** Pay for released shifts. Unlike `parseShifts` it keeps shifts nobody is assigned to. */
+export function parseShiftPay(payload: unknown) {
+  if (!Array.isArray(payload)) return [];
+  return payload.flatMap((value) => {
+    const shift = object(value);
+    const start = Date.parse(string(shift?.start));
+    if (!shift || shift.released === false || !Number.isFinite(start)) return [];
+    const open = !string(shift.employeeID);
+    const pay = typeof shift.grossPay === "number" && Number.isFinite(shift.grossPay) ? Math.round(shift.grossPay * 100) : 0;
+    return [{ departmentId: string(shift.departmentID), start, open, payMinor: open ? 0 : pay }];
+  });
+}
+
 export function parseDepartmentStats(
   payload: unknown,
   { from, through }: { from: string; through: string },

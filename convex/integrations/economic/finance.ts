@@ -1,5 +1,5 @@
 import { ConvexError, v, type Infer } from "convex/values";
-import { hasPermission } from "../../../lib/auth-permissions";
+import { hasPermission, type PermissionId } from "../../../lib/auth-permissions";
 import { dateKey, inclusiveDateRangeDays } from "../../../lib/date";
 import { internal } from "../../_generated/api";
 import { action, internalMutation, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "../../_generated/server";
@@ -13,7 +13,9 @@ import { getEconomicFinanceData, listEconomicBookedEntries, listEconomicJournalE
 
 // Økonomi shows organization-wide bank data, so it needs access to every location.
 // API keys may read entries; the Økonomi page itself needs a user.
-async function requireFinanceReader(ctx: QueryCtx | MutationCtx | ActionCtx, permission: "finance.view" | "finance.editBankBalance" = "finance.view") {
+type FinancePermission = Extract<PermissionId, `finance.${string}`>;
+
+export async function requireFinanceReader(ctx: QueryCtx | MutationCtx | ActionCtx, permission: FinancePermission = "finance.view") {
   const auth = await requirePermission(ctx, permission);
   if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
   requireAllLocationAccess(auth);
@@ -22,7 +24,7 @@ async function requireFinanceReader(ctx: QueryCtx | MutationCtx | ActionCtx, per
   return auth;
 }
 
-async function requireFinance(ctx: QueryCtx | MutationCtx | ActionCtx, permission: "finance.view" | "finance.editBankBalance" = "finance.view") {
+export async function requireFinance(ctx: QueryCtx | MutationCtx | ActionCtx, permission: FinancePermission = "finance.view") {
   return requireHumanPrincipal(await requireFinanceReader(ctx, permission));
 }
 
@@ -43,19 +45,24 @@ export const getOverview = query({
     connection: v.union(v.null(), v.object({
       agreementNumber: v.union(v.number(), v.null()), companyName: v.string(), currency: v.string(), connectedAt: v.number(),
       journalNumber: v.union(v.number(), v.null()), bankAccountNumber: v.number(),
-      manualBankBalance: v.union(v.null(), v.object({ amount: v.number(), enteredAt: v.number(), enteredByName: v.string() })),
+      manualBankBalance: v.union(v.null(), v.object({
+        amount: v.number(), enteredAt: v.number(), enteredByName: v.string(),
+        // The day it was entered in the organization's time zone.
+        enteredOn: v.string(),
+      })),
     })),
     canEditBankBalance: v.boolean(),
   }),
   handler: async (ctx) => {
     const auth = await requireFinance(ctx);
     const settings = await economicSettingsFor(ctx, auth.organizationId);
+    const manual = settings?.manualBankBalance;
     return {
       organizationId: auth.organizationId,
       connection: settings && {
         agreementNumber: settings.agreementNumber, companyName: settings.companyName, currency: settings.currency, connectedAt: settings.connectedAt,
         journalNumber: settings.journalNumber, bankAccountNumber: settings.bankAccountNumber,
-        manualBankBalance: settings.manualBankBalance ?? null,
+        manualBankBalance: manual ? { ...manual, enteredOn: dateKey(manual.enteredAt, await resolveTimeZone(ctx, auth.organizationId)) } : null,
       },
       canEditBankBalance: hasPermission(auth.role, auth.permissions, "finance.editBankBalance"),
     };

@@ -189,6 +189,7 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   // Økonomi follows the e-conomic integration switch instead of a feature switch.
   "finance.view": null,
   "finance.editBankBalance": null,
+  "finance.settings": null,
   "employees.schedule": "employees",
   "employees.directory": "employees",
   "mind.use": "mind",

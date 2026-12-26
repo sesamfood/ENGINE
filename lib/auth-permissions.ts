@@ -169,6 +169,7 @@ export const permissionCatalog = [
     permissions: [
       { id: "finance.view", label: "Se Økonomi" },
       { id: "finance.editBankBalance", label: "Redigere banksaldo" },
+      { id: "finance.settings", label: "Administrere likviditetsindstillinger" },
     ],
   },
   {

@@ -51,6 +51,7 @@ import {
   widgetValidator,
 } from "./lib/dashboardValidators";
 import { countSalesSourceValidator } from "./lib/salesSources";
+import { cashForecastSettingsValidator, cashForecastSnapshotFields } from "./lib/cashForecastValidators";
 import { paymentTypeTotalsValidator } from "./lib/salesRollup";
 
 const integrationIdValidator = v.union(
@@ -70,6 +71,16 @@ export default defineSchema({
   ...gssupplyTables,
   ...abcateringTables,
   ...mindTables,
+
+  cashForecastSettings: defineTable(cashForecastSettingsValidator.extend({
+    organizationId: v.string(),
+    updatedAt: v.number(),
+  })).index("by_organizationId", ["organizationId"]),
+
+  // One forecast per day, kept for comparison with what happened.
+  cashForecastSnapshots: defineTable(cashForecastSnapshotFields)
+    .index("by_organizationId_and_date", ["organizationId", "date"]),
+
   integrationSecrets: defineTable({
     organizationId: v.string(),
     key: v.string(),

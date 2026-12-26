@@ -22,6 +22,9 @@ crons.interval(
   {},
 );
 
+// After the nightly Workfeed synchronization.
+crons.cron("store daily cash forecasts", "30 4 * * *", internal.cashForecast.dispatchDaily, { cursor: null });
+
 // Audit history follows the existing 400-day sales retention window.
 crons.interval("prune audit log", { hours: 24 }, internal.audit.prune, {});
 

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 const tableAppearance = cva("", {
   variants: {
     appearance: {
+      phoneDense: "max-sm:[&_th]:px-1 max-sm:[&_td]:px-1",
       widget:
         "@max-[12rem]:text-xs @max-[12rem]:[&_th]:px-1 @max-[12rem]:[&_td]:px-1",
       compactWidget:
