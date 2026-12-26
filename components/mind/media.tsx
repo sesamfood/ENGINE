@@ -4,15 +4,13 @@ import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { ImageIcon, ImagePlusIcon, LinkIcon, PencilIcon, SearchIcon } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
-import { MindPanel, MindTitle } from "@/components/mind/brand";
+import { MindTitle } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { ImageField } from "@/components/mind/image-field";
-import { PageSpinner, useMind } from "@/components/mind/mind-shell";
+import { PageSpinner } from "@/components/mind/mind-shell";
 import { OptionSelect } from "@/components/mind/option-select";
 import { useSave } from "@/components/mind/use-save";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,8 +37,9 @@ const filters = [
 ];
 
 export function MindMedia() {
-  const mind = useMind();
   const data = useQuery(api.mind.media.list);
+  const createFromTemplate = useMutation(api.mind.content.createFromTemplate);
+  const { pending, run } = useSave();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState<Editing>();
@@ -49,16 +48,11 @@ export function MindMedia() {
   const all = data.groups.flatMap((group) => group.modules);
   const filled = all.filter((training) => training.media.length).length;
   const term = search.trim().toLocaleLowerCase("da");
-  const groups = data.groups
-    .map((group) => ({
-      ...group,
-      modules: group.modules.filter(
-        (training) =>
-          (filter === "all" || (filter === "filled") === training.media.length > 0) &&
-          training.title.toLocaleLowerCase("da").includes(term),
-      ),
-    }))
-    .filter((group) => group.modules.length);
+  const modules = all.filter(
+    (training) =>
+      (filter === "all" || (filter === "filled") === training.media.length > 0) &&
+      training.title.toLocaleLowerCase("da").includes(term),
+  );
 
   return (
     <>
@@ -70,15 +64,6 @@ export function MindMedia() {
             ? ` ${filled} af ${all.length} ${all.length === 1 ? "modul" : "moduler"} har medier.`
             : null}
         </p>
-        {mind.permissions.announce ? (
-          <p className="text-sm text-muted-foreground">
-            Billeder i nyheder retter du under{" "}
-            <Link href="/mind/announcements" className="font-semibold text-primary underline">
-              Nyheder
-            </Link>
-            .
-          </p>
-        ) : null}
         {data.canEdit ? null : (
           <p>Kun brugere med adgang til alle lokationer kan ændre modulerne.</p>
         )}
@@ -107,34 +92,44 @@ export function MindMedia() {
           </div>
         </div>
       ) : (
-        <p className="rounded-4xl bg-card p-6">
-          Der er ingen moduler endnu. Opret dem under{" "}
-          <Link href="/mind/program" className="font-semibold text-primary underline">
-            Onboardingplan
-          </Link>
-          .
-        </p>
+        <section className="flex flex-col items-start gap-4 rounded-4xl bg-card p-6">
+          <p>Der er ingen moduler endnu.</p>
+          {data.canEdit ? (
+            <Button
+              type="button"
+              size="lg"
+              disabled={pending}
+              onClick={() =>
+                void run(() => createFromTemplate({}), {
+                  success: "Modulerne er oprettet",
+                  failure: "Modulerne kunne ikke oprettes. Prøv igen.",
+                })
+              }
+            >
+              {pending ? <Spinner data-icon="inline-start" /> : null}
+              Opret moduler fra skabelon
+            </Button>
+          ) : null}
+        </section>
       )}
-      {all.length && !groups.length ? (
+      {all.length && !modules.length ? (
         <p className="rounded-4xl bg-card p-6">
           Ingen moduler passer til søgningen eller filteret.
         </p>
       ) : null}
 
-      {groups.map((group) => (
-        <MindPanel key={group.id} title={group.title ?? "Ikke i planen"}>
-          <ul className="flex flex-col divide-y">
-            {group.modules.map((training) => (
-              <ModuleMedia
-                key={training.id}
-                training={training}
-                canEdit={data.canEdit}
-                onEdit={(type, media) => setEditing({ training, type, media })}
-              />
-            ))}
-          </ul>
-        </MindPanel>
-      ))}
+      {modules.length ? (
+        <ul className="flex flex-col divide-y rounded-4xl bg-card p-4 sm:p-6">
+          {modules.map((training) => (
+            <ModuleMedia
+              key={training.id}
+              training={training}
+              canEdit={data.canEdit}
+              onEdit={(type, media) => setEditing({ training, type, media })}
+            />
+          ))}
+        </ul>
+      ) : null}
 
       {editing ? <MediaDialog {...editing} onClose={() => setEditing(undefined)} /> : null}
     </>
@@ -156,15 +151,7 @@ function ModuleMedia({
     <li className="flex flex-col gap-4 py-5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-48 flex-1 flex-col">
-          <h3 className="flex flex-wrap items-center gap-2 font-bold wrap-break-word">
-            <Link
-              href={`/mind/modules/${training.id}`}
-              className="flex min-h-11 items-center rounded-lg text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
-            >
-              {training.title}
-            </Link>
-            {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
-          </h3>
+          <h2 className="font-bold wrap-break-word">{training.title}</h2>
           {training.summary ? (
             <p className="max-w-2xl text-sm text-muted-foreground">{training.summary}</p>
           ) : null}
@@ -309,10 +296,7 @@ function MediaDialog({ training, type, media, onClose }: Editing & { onClose: ()
         <DialogHeader>
           <DialogTitle>{media ? `Redigér ${name}` : `Tilføj ${name}`}</DialogTitle>
           <DialogDescription>
-            <span className="block font-semibold">Modul: {training.title}</span>
-            {training.status === "published"
-              ? "Medarbejderne ser ændringen, så snart du gemmer."
-              : "Modulet er en kladde. Medarbejderne ser ændringen, når det bliver udgivet."}
+            Modul: {training.title}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -378,8 +362,7 @@ function MediaDialog({ training, type, media, onClose }: Editing & { onClose: ()
           )}
           {media ? null : (
             <p className="text-sm text-muted-foreground">
-              {type === "image" ? "Billedet" : "Linket"} bliver sat ind nederst i modulet. Du kan
-              flytte det under Onboardingplan.
+              {type === "image" ? "Billedet" : "Linket"} bliver sat ind nederst i modulet.
             </p>
           )}
           <DialogFooter>

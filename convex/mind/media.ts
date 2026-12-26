@@ -158,7 +158,7 @@ export const remove = mutation({
     if (next.length === row.blocks.length) return null;
     if (row.status === "published" && !next.length) {
       throw new ConvexError(
-        "Modulet er udgivet og har ikke andet indhold. Gør det til kladde under Onboardingplan først",
+        "Modulet har ikke andet indhold. Tilføj et andet billede eller link, før du sletter dette",
       );
     }
     await writeBlocks(ctx, auth, row, next);
