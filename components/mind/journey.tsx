@@ -51,7 +51,7 @@ export function MindJourney() {
         </p>
       ) : (
         <section className="grid items-center gap-6 rounded-xl bg-card p-4 ring-1 ring-foreground/10 md:grid-cols-2">
-          <JourneyProgress progress={journey.progress} avatar={mind.employee?.avatar ?? null} />
+          <JourneyProgress progress={journey.progress} avatar={mind.avatar} />
           <div className="flex flex-col gap-1">
             <p className="text-lg font-semibold">
               {remaining.length

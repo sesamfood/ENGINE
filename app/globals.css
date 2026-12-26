@@ -96,7 +96,7 @@
   --spacing-schedule: 980px;
   --text-2xs: 10px;
   --grid-cols-mind-home: minmax(0,1.7fr) minmax(0,1fr);
-  --grid-cols-avatar-builder: 16rem minmax(0,1fr);
+  --grid-cols-avatar-builder: 13.5rem minmax(0,1fr);
   --spacing-viewport-inset: calc(100vh - 2rem);
   --spacing-dynamic-viewport-inset: calc(100dvh - 2rem);
   --spacing-small-viewport-inset: calc(100svh - 2rem);
@@ -140,6 +140,10 @@
   transform-origin: top left;
   translate: 0 100vh;
   rotate: -90deg;
+}
+
+@utility pixelated {
+  image-rendering: pixelated;
 }
 
 @utility scroll-fade-x {

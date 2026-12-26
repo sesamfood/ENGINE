@@ -5,12 +5,11 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { DownloadIcon, EyeIcon, EyeOffIcon, LogOutIcon, PencilIcon } from "lucide-react";
 import { useState } from "react";
-import { AvatarBuilder } from "@/components/mind/avatar-builder";
-import { PixelAvatar } from "@/components/mind/avatar";
 import { MindPanel, MindTitle } from "@/components/mind/brand";
 import { downloadJson } from "@/components/mind/download-json";
 import { ContactFacts, infoValues, InfoWizard, PayrollFacts } from "@/components/mind/info-wizard";
 import { useMind } from "@/components/mind/mind-shell";
+import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
 import { PrivacyNotice } from "@/components/mind/privacy-notice";
 import { useSave } from "@/components/mind/use-save";
 import { PasswordForm } from "@/components/profile/password-form";
@@ -19,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { defaultAvatar, type AvatarConfig } from "@/lib/mind/avatar";
+import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
 import { timestampText } from "@/lib/mind/format";
 
 type View = FunctionReturnType<typeof api.mind.records.view>;
@@ -28,6 +27,7 @@ type Info = { payroll: NonNullable<View["payroll"]>; contact: NonNullable<View["
 export function MindProfile() {
   const mind = useMind();
   const [editing, setEditing] = useState<Info>();
+  const [draft, setDraft] = useState<AvatarConfig>();
   const { employee } = mind;
 
   if (editing) {
@@ -49,9 +49,13 @@ export function MindProfile() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <PixelAvatar config={employee?.avatar ?? null} className="size-20 bg-card sm:size-28" />
+        <ProfileAvatar
+          avatar={mind.avatar}
+          onEdit={draft ? undefined : () => setDraft(avatarFrom(mind.avatar))}
+        />
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
+      {draft ? <AvatarPanel draft={draft} onDraft={setDraft} /> : null}
       {employee ? (
         <>
           <OwnInfo
@@ -59,7 +63,6 @@ export function MindProfile() {
             submitted={employee.infoSubmitted}
             onEdit={setEditing}
           />
-          <AvatarPanel avatar={employee.avatar} />
           <MindPanel title="Dine data">
             <p className="max-w-3xl">
               Du kan hente alt, vi har gemt om dig i SESAM MIND, og se, hvem der har set eller
@@ -171,59 +174,6 @@ function OwnInfo({
             Udfyld oplysninger
           </LinkButton>
         </>
-      )}
-    </MindPanel>
-  );
-}
-
-function AvatarPanel({ avatar }: { avatar: AvatarConfig | null }) {
-  const save = useMutation(api.mind.journey.saveAvatar);
-  const { pending, run } = useSave();
-  const [draft, setDraft] = useState<AvatarConfig>();
-  const saved = avatar ?? defaultAvatar;
-  return (
-    <MindPanel title="Avatar">
-      {draft ? (
-        <>
-          <AvatarBuilder value={draft} onChange={setDraft} />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="lg"
-              disabled={pending}
-              onClick={async () => {
-                const done = await run(() => save({ avatar: draft }), {
-                  success: "Din avatar er gemt",
-                  failure: "Din avatar kunne ikke gemmes. Prøv igen.",
-                });
-                if (done) setDraft(undefined);
-              }}
-            >
-              {pending ? <Spinner data-icon="inline-start" /> : null}
-              Gem avatar
-            </Button>
-            <Button
-              type="button"
-              size="lg"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setDraft(undefined)}
-            >
-              Annullér
-            </Button>
-          </div>
-        </>
-      ) : (
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          className="self-start"
-          onClick={() => setDraft(saved)}
-        >
-          <PencilIcon data-icon="inline-start" />
-          Redigér avatar
-        </Button>
       )}
     </MindPanel>
   );

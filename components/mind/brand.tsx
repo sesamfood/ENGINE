@@ -4,7 +4,7 @@ import { PixelAvatar } from "@/components/mind/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import type { AvatarConfig } from "@/lib/mind/avatar";
+import type { StoredAvatar } from "@/lib/mind/avatar";
 import { minutesText } from "@/lib/mind/format";
 import { cn } from "@/lib/utils";
 
@@ -89,7 +89,7 @@ export function JourneyProgress({
   avatar,
 }: {
   progress: { done: number; total: number; percent: number };
-  avatar: AvatarConfig | null;
+  avatar: StoredAvatar | null;
 }) {
   const steps = [...Array(20).keys()];
   const position = Math.min(19, Math.floor(progress.percent / 5));

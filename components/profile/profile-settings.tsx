@@ -27,11 +27,14 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
 import { PasswordForm } from "@/components/profile/password-form";
 import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { useKiosk } from "@/components/app-shell";
 import { authClient } from "@/lib/auth-client";
+import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
+import { useShellBoot } from "@/lib/shell-boot";
 
 function deletionError(error?: { message?: string }) {
   const message = error?.message;
@@ -56,6 +59,9 @@ export function ProfileSettings() {
   const [namePending, setNamePending] = useState(false);
   const [nameError, setNameError] = useState<string>();
 
+  const [avatarDraft, setAvatarDraft] = useState<AvatarConfig>();
+
+  const organization = useShellBoot()?.data?.organization;
   const isKioskAccount = Boolean(useKiosk()?.isKioskAccount);
   const sessionUser = session.data?.user;
   const sessionUserId = sessionUser?.id;
@@ -125,6 +131,7 @@ export function ProfileSettings() {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
+      {avatarDraft ? <AvatarPanel draft={avatarDraft} onDraft={setAvatarDraft} /> : null}
       <Card>
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>Profiloplysninger</CardTitle>
@@ -150,8 +157,15 @@ export function ProfileSettings() {
               </div>
             </>
           ) : (
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:gap-6">
+          {organization?.canEditAvatar && !avatarDraft ? (
+            <ProfileAvatar
+              avatar={organization.avatar}
+              onEdit={() => setAvatarDraft(avatarFrom(organization.avatar))}
+            />
+          ) : null}
           <form
-            className="flex flex-col gap-4"
+            className="flex w-full min-w-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               void saveName();
@@ -198,6 +212,7 @@ export function ProfileSettings() {
             ) : null}
           </div>
           </form>
+          </div>
           )}
         </CardContent>
       </Card>

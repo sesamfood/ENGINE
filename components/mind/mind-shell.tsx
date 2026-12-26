@@ -406,7 +406,7 @@ function Navigation({ children }: { children: ReactNode }) {
           >
             <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
             <span className="sr-only sm:hidden">Profil</span>
-            <PixelAvatar config={mind.employee?.avatar ?? null} className="size-10" />
+            <PixelAvatar config={mind.avatar} className="size-12" />
           </Link>
         </header>
         {mind.isTestOrganization ? (

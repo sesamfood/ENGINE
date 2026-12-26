@@ -59,6 +59,7 @@ const skippedTables = new Set<string>([
   "mindRecords",
   "mindSignoffs",
   "mindAnnouncementReads",
+  "mindAvatars",
   // Wolt rotates OAuth tokens and routes webhooks by venue, so a copied connection would
   // break the source organization. Imported Wolt history is still copied.
   "woltIntegrations",

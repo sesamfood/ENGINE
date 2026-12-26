@@ -22,7 +22,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -78,6 +77,7 @@ import { authClient } from "@/lib/auth-client";
 import { api } from "@/convex/_generated/api";
 import { usePermission } from "@/components/app-shell";
 import { LocationField } from "@/components/location-field";
+import { UserAvatar } from "@/components/user-avatar";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useActiveOrganization, useSupportSession } from "@/lib/active-organization";
 import { useShellBoot } from "@/lib/shell-boot";
@@ -285,17 +285,6 @@ function MemberLocationPicker({
   );
 }
 
-function initials(name: string) {
-  return (
-    name
-      .split(/\s+/)
-      .map((part) => part[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "?"
-  );
-}
-
 function MembersSkeleton() {
   return (
     <div className="flex flex-col gap-6">
@@ -336,6 +325,7 @@ function MemberManagementContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const kioskAccounts = useQuery(api.kiosk.listAccounts, allowed ? {} : "skip");
   const deleteKioskAccount = useMutation(api.kiosk.deleteAccount);
+  const avatars = useQuery(api.access.listMemberAvatars, allowed ? {} : "skip");
   const memberLocationAccess = useQuery(
     api.access.listMemberLocationAccess,
     allowed ? {} : "skip",
@@ -710,17 +700,11 @@ function MemberManagementContent() {
                     <TableRow key={member.id}>
                       <TableCell>
                         <div className="flex items-center gap-3">
-                          <Avatar>
-                            {member.user.image ? (
-                              <AvatarImage
-                                src={member.user.image}
-                                alt={member.user.name}
-                              />
-                            ) : null}
-                            <AvatarFallback>
-                              {initials(member.user.name)}
-                            </AvatarFallback>
-                          </Avatar>
+                          <UserAvatar
+                            avatar={avatars?.find((row) => row.userId === member.userId)?.avatar}
+                            imageUrl={member.user.image}
+                            name={member.user.name}
+                          />
                           <div className="grid min-w-0">
                             <span className="truncate font-medium">
                               {member.user.name}

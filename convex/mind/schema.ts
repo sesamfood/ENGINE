@@ -90,14 +90,9 @@ export const stageValidator = v.object({
   moduleIds: v.array(v.id("mindModules")),
 });
 
-export const avatarValidator = v.object({
-  skin: v.string(),
-  hair: v.string(),
-  hairColor: v.string(),
-  face: v.string(),
-  outfit: v.string(),
-  accessory: v.string(),
-});
+// The chosen option for each part. saveAvatar checks them against lib/mind/avatar.ts, so new
+// parts and options need no migration.
+export const avatarValidator = v.record(v.string(), v.string());
 
 export const announcementCategoryValidator = v.union(
   v.literal("important"),
@@ -260,6 +255,13 @@ export const mindTables = {
     "employeeId",
     "moduleId",
   ]),
+
+  // For users without an employment, in both SESAM MIND and ENGINE. Employees have theirs above.
+  mindAvatars: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    avatar: avatarValidator,
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
   mindAnnouncementReads: defineTable({
     organizationId: v.string(),

@@ -44,7 +44,7 @@ export function MindEmployee({ employeeId }: { employeeId: string }) {
           Medarbejdere
         </LinkButton>
         <div className="flex items-center gap-4">
-          <PixelAvatar config={employee.avatar} className="size-20 bg-card sm:size-28" />
+          <PixelAvatar config={employee.avatar} className="size-24 sm:size-36" />
           <div className="flex min-w-0 flex-col items-start gap-2">
             <MindTitle sub={employee.title}>{employee.name}</MindTitle>
             <StatusBadges

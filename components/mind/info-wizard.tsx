@@ -25,7 +25,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { dateKey } from "@/lib/date";
-import { defaultAvatar, type AvatarConfig } from "@/lib/mind/avatar";
+import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
 import { longDayText } from "@/lib/mind/format";
 import {
   ageOn,
@@ -121,7 +121,7 @@ export function InfoWizard({
   const { pending, run } = useSave();
   const [values, setValues] = useState(initial);
   const [noticeRead, setNoticeRead] = useState(false);
-  const [avatar, setAvatar] = useState<AvatarConfig>(mind.employee?.avatar ?? defaultAvatar);
+  const [avatar, setAvatar] = useState<AvatarConfig>(avatarFrom(mind.avatar));
   const [index, setIndex] = useState(0);
   const [attempted, setAttempted] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);

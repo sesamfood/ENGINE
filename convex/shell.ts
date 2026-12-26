@@ -14,6 +14,8 @@ import {
   isApiKeyIdentity,
 } from "./lib/auth";
 import { getCountConfiguration } from "./lib/countWindow";
+import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
+import { avatarValidator } from "./mind/schema";
 import { isMindOnly } from "../lib/auth-permissions";
 import { normalizeSidebarOrder } from "../lib/sidebar-navigation";
 import {
@@ -58,6 +60,8 @@ const organizationShellValidator = v.object({
   feedbackEnabled: v.boolean(),
   countLockEnabled: v.boolean(),
   timeZone: v.string(),
+  avatar: v.union(avatarValidator, v.null()),
+  canEditAvatar: v.boolean(),
 });
 
 // Everything AppShell needs before it can render, in one subscription. It mirrors
@@ -175,6 +179,7 @@ export const getBootContext = query({
       return { ...base, mindOnly: true, organization: null };
     }
     const { organizationId } = auth;
+    const isPerson = isSignedInPerson(auth);
     const countDisabled = auth.disabledFeatures.has("count");
     const [
       branding,
@@ -185,6 +190,7 @@ export const getBootContext = query({
       feedbackSettings,
       countSettings,
       timeZone,
+      avatar,
     ] = await Promise.all([
       loadBranding(ctx, organizationId),
       getRuntimeContextFor(ctx, auth),
@@ -204,6 +210,11 @@ export const getBootContext = query({
         .unique(),
       countDisabled ? null : getCountConfiguration(ctx, organizationId),
       resolveTimeZone(ctx, organizationId),
+      isPerson
+        ? getEmployeeForUser(ctx, organizationId, userId).then((employee) =>
+            loadAvatar(ctx, organizationId, userId, employee),
+          )
+        : null,
     ]);
 
     return {
@@ -216,6 +227,8 @@ export const getBootContext = query({
         feedbackEnabled: feedbackSettings?.enabled ?? false,
         countLockEnabled: countSettings?.lockOtherFeaturesDuringCount ?? false,
         timeZone,
+        avatar,
+        canEditAvatar: isPerson,
       },
     };
   },

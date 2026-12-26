@@ -5133,6 +5133,14 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Dækkes af list_reference_options.",
   },
   {
+    ref: "api.access.listMemberAvatars",
+    category: "out_of_scope",
+    title: "Vis brugernes avatarer",
+    pagePath: "/administration/users",
+    instruction: "Åbn Brugere i Administration (/administration/users) for at se avatarerne.",
+    reason: "Avatarer er kun billeder til skærmen.",
+  },
+  {
     ref: "api.mind.people.getDataSettings",
     category: "out_of_scope",
     title: "Vis databeskyttelse i SESAM MIND",

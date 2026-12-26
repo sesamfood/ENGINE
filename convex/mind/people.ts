@@ -32,6 +32,7 @@ import {
   canTrain,
   getMembers,
   getSettings,
+  getUserAvatar,
   personValidator,
   requireDate,
   requireManagedEmployee,
@@ -39,6 +40,7 @@ import {
   requireText,
   requireTrainee,
   type MindAuth,
+  setUserAvatar,
 } from "./access";
 import { hasDataKey } from "./crypto";
 import { loadProgram } from "./journey";
@@ -475,14 +477,16 @@ export const invite = mutation({
       throw new ConvexError("Der findes allerede en medarbejder med denne e-mail");
     }
     if (member) await requireMemberInScope(ctx, auth, member.userId);
-    // Someone who already uses the app keeps their login and role.
+    // Someone who already uses the app keeps their login, role and avatar.
+    const own = member && (await getUserAvatar(ctx, auth.organizationId, member.userId));
+    if (own) await ctx.db.delete("mindAvatars", own._id);
     const invitationId = member ? undefined : await createInvitation(ctx, auth, email);
     const employeeId = await ctx.db.insert("mindEmployees", {
       organizationId: auth.organizationId,
       status: member ? "active" : "invited",
       email,
       ...employment,
-      ...(member ? { userId: member.userId } : { invitationId }),
+      ...(member ? { userId: member.userId, avatar: own?.avatar } : { invitationId }),
       scheduleEmployeeId: await findScheduleEmployee(
         ctx,
         auth.organizationId,
@@ -665,6 +669,10 @@ export const end = mutation({
     const accountRemoved = employee.userId
       ? await removeStaffMembership(ctx, auth.organizationId, employee.userId)
       : false;
+    // Someone who still uses ENGINE keeps their avatar there.
+    if (employee.userId && employee.avatar && !accountRemoved) {
+      await setUserAvatar(ctx, auth.organizationId, employee.userId, employee.avatar);
+    }
     await auditEmployee(ctx, auth, employee._id, "ended", "Ansættelsen blev afsluttet");
     return { accountRemoved };
   },
