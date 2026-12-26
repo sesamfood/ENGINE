@@ -151,7 +151,7 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
             : defaultRetention),
         }).map((section) => (
           <section key={section.title} className="flex flex-col gap-1">
-            <h3 className="font-bold">{section.title}</h3>
+            <h3 className="font-semibold">{section.title}</h3>
             <p className="leading-relaxed wrap-break-word">{section.body}</p>
           </section>
         ))}

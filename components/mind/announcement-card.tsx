@@ -54,7 +54,7 @@ export function AnnouncementCard({
   }
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-4xl bg-card">
+    <article className="flex flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
       {slide.imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
         <img
@@ -63,7 +63,7 @@ export function AnnouncementCard({
           className="aspect-video w-full bg-muted object-cover"
         />
       ) : null}
-      <div className="flex flex-col gap-3 p-5 sm:p-6">
+      <div className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Badge variant={announcement.category === "important" ? "default" : "secondary"}>
             {categoryLabels[announcement.category] ?? announcement.category}
@@ -72,7 +72,7 @@ export function AnnouncementCard({
             {timestampDayText(announcement.publishAt, timeZone)} · {announcement.authorName}
           </span>
         </div>
-        <h3 className="text-xl leading-tight font-extrabold tracking-tight wrap-break-word text-primary sm:text-2xl">
+        <h3 className="text-lg leading-tight font-semibold wrap-break-word">
           {announcement.title}
         </h3>
         {slide.text ? (

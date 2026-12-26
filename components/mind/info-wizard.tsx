@@ -214,11 +214,11 @@ export function InfoWizard({
         size="lg"
         aria-label={`Trin ${index + 1} af ${steps.length}`}
       />
-      <section className="flex flex-col gap-6 rounded-4xl bg-card p-5 sm:p-8">
+      <section className="flex flex-col gap-6 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
         <h2
           ref={heading}
           tabIndex={-1}
-          className="text-2xl font-extrabold tracking-tight outline-none"
+          className="text-xl font-semibold outline-none"
         >
           {stepTitles[step]}
         </h2>
@@ -420,7 +420,7 @@ export function InfoWizard({
             {isMinor ? (
               <FieldGroup>
                 <div className="flex flex-col gap-1 border-t pt-6">
-                  <h3 className="text-lg font-bold">Din værge</h3>
+                  <h3 className="text-lg font-semibold">Din værge</h3>
                   <p className="text-sm text-muted-foreground">
                     Du er under 18 år, så en forælder eller værge skal være med. De skal også skrive
                     under på det sidste trin.

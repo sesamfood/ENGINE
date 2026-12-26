@@ -1,18 +1,15 @@
 import { Clock3Icon } from "lucide-react";
 import type { ReactNode } from "react";
 import { PixelAvatar } from "@/components/mind/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import type { AvatarConfig } from "@/lib/mind/avatar";
 import { minutesText } from "@/lib/mind/format";
 import { cn } from "@/lib/utils";
 
 export function MindLogo() {
-  return (
-    <span className="flex items-center gap-2 text-xl leading-none font-extrabold tracking-tight">
-      SESAM
-      <span className="font-pixel text-sm font-normal text-primary">MIND</span>
-    </span>
-  );
+  return <span className="text-lg leading-none font-semibold tracking-tight">SESAM MIND</span>;
 }
 
 /** The page's name in the brand style, with an optional line in the pixel font. */
@@ -40,21 +37,6 @@ export function MindTitle({
   );
 }
 
-/** Full-width band between black edges, as on the printed timeline. */
-export function MindBanner({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={cn(
-        "border-y-4 border-foreground bg-primary px-5 py-3 text-center text-xl font-extrabold tracking-tight text-primary-foreground uppercase",
-        className,
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** White card with the title on a blue tab. */
 export function MindPanel({
   title,
   action,
@@ -67,31 +49,23 @@ export function MindPanel({
   className?: string;
 }) {
   return (
-    <section className={cn("flex min-w-0 flex-col", className)}>
-      <div className="z-10 flex items-center justify-between gap-3">
-        <h2 className="rounded-r-full bg-primary py-2 pr-6 pl-4 text-sm font-bold text-primary-foreground uppercase">
+    <Card className={cn("min-w-0", className)}>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
           {title}
-        </h2>
-        {action}
-      </div>
-      <div className="-mt-3 flex flex-1 flex-col gap-4 rounded-4xl rounded-tl-none bg-card p-4 pt-8 sm:p-6 sm:pt-9">
-        {children}
-      </div>
-    </section>
+        </CardTitle>
+        {action ? <CardAction>{action}</CardAction> : null}
+      </CardHeader>
+      <CardContent appearance="stacked">{children}</CardContent>
+    </Card>
   );
 }
 
-/** Black tag in the pixel font: SHIFT 1, DAG 30. */
 export function StageTag({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <span
-      className={cn(
-        "inline-flex w-fit shrink-0 items-center rounded-l-full bg-foreground py-2 pr-3 pl-4 font-pixel text-2xs text-background uppercase",
-        className,
-      )}
-    >
+    <Badge variant="secondary" className={className}>
       {children}
-    </span>
+    </Badge>
   );
 }
 
@@ -99,13 +73,11 @@ export function Duration({ minutes, className }: { minutes: number; className?: 
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 text-sm font-bold whitespace-nowrap text-primary",
+        "inline-flex shrink-0 items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground",
         className,
       )}
     >
-      <span className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground">
-        <Clock3Icon className="size-4" aria-hidden="true" />
-      </span>
+      <Clock3Icon className="size-4" aria-hidden="true" />
       {minutesText(minutes)}
     </span>
   );
@@ -137,11 +109,11 @@ export function JourneyProgress({
         ))}
       </div>
       <Progress value={progress.percent} size="lg" aria-label="Fremgang i onboarding" />
-      <p className="flex justify-between gap-3 text-sm">
+      <p className="flex justify-between gap-3 text-sm text-muted-foreground">
         <span>
           {progress.done} af {progress.total} moduler godkendt
         </span>
-        <span className="font-pixel text-2xs">{progress.percent}%</span>
+        <span className="tabular-nums">{progress.percent}%</span>
       </p>
     </div>
   );

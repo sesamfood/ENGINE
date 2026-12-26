@@ -40,12 +40,12 @@ export function MindHome() {
       <MindTitle>Great to have you here, {firstName}.</MindTitle>
 
       {needsInfo ? (
-        <section className="flex flex-col items-start gap-4 rounded-4xl bg-primary p-5 text-primary-foreground sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-1">
-            <h2 className="text-xl font-extrabold tracking-tight">Vi mangler dine oplysninger</h2>
-            <p>Udfyld dem, så du kan få løn. Det tager cirka 10 minutter.</p>
+            <h2 className="text-lg font-semibold">Vi mangler dine oplysninger</h2>
+            <p className="text-muted-foreground">Udfyld dem, så du kan få løn. Det tager cirka 10 minutter.</p>
           </div>
-          <LinkButton href="/mind/welcome" variant="secondary" size="lg">
+          <LinkButton href="/mind/welcome" size="lg">
             Udfyld oplysninger
             <ArrowRightIcon data-icon="inline-end" />
           </LinkButton>
@@ -103,12 +103,12 @@ export function MindHome() {
         </div>
 
         <section className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
-          <h2 className="text-2xl font-extrabold tracking-tight uppercase">What matters</h2>
+          <h2 className="text-xl font-semibold">What matters</h2>
           {announcements.map((item) => (
             <AnnouncementCard key={item.id} announcement={item} />
           ))}
           {announcements.length ? null : (
-            <p className="rounded-4xl bg-card p-6">
+            <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
               Der er ingen nyheder lige nu. Beskeder fra din leder kommer her.
             </p>
           )}
@@ -153,7 +153,7 @@ function NextShift({ shift, linked, now }: { shift: Shift | null; linked: boolea
   return (
     <MindPanel title="Næste vagt">
       <div className="flex flex-col gap-1">
-        <p className="font-pixel text-xs uppercase">
+        <p className="text-sm font-medium text-muted-foreground">
           {shift.startsAt <= now
             ? "Nu"
             : days <= 0
@@ -162,18 +162,18 @@ function NextShift({ shift, linked, now }: { shift: Shift | null; linked: boolea
                 ? "I morgen"
                 : `Om ${days} dage`}
         </p>
-        <p className="text-2xl font-extrabold tracking-tight text-primary first-letter:uppercase">
+        <p className="text-2xl font-semibold first-letter:uppercase">
           {day}
         </p>
       </div>
       <ul className="flex flex-col gap-2">
         <li className="flex items-center gap-2">
-          <CalendarClockIcon className="size-5 text-primary" aria-hidden="true" />
+          <CalendarClockIcon className="size-5 text-muted-foreground" aria-hidden="true" />
           kl. {time.format(shift.startsAt)} til {time.format(shift.endsAt)}
         </li>
         {shift.locationName || shift.roleName ? (
           <li className="flex items-center gap-2">
-            <MapPinIcon className="size-5 text-primary" aria-hidden="true" />
+            <MapPinIcon className="size-5 text-muted-foreground" aria-hidden="true" />
             {[shift.locationName, shift.roleName].filter(Boolean).join(", ")}
           </li>
         ) : null}

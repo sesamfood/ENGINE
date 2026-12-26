@@ -170,15 +170,15 @@ export function MindProgram() {
         <p>Planen gælder alle lokationer. Kun brugere med adgang til dem alle kan ændre den.</p>
       )}
       {drafts ? (
-        <p className="rounded-4xl bg-card p-5">
+        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {drafts === 1 ? "1 modul er en kladde" : `${drafts} moduler er kladder`}. Medarbejderne
           ser først et modul, når du udgiver det.
         </p>
       ) : null}
 
       {!stages.length && !modules.length ? (
-        <section className="flex flex-col items-start gap-4 rounded-4xl bg-card p-5 sm:p-8">
-          <h2 className="text-xl font-extrabold tracking-tight">Kom i gang</h2>
+        <section className="flex flex-col items-start gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
+          <h2 className="text-xl font-semibold">Kom i gang</h2>
           <p className="max-w-2xl">
             Start med skabelonen: Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage.
             Moduler om Food safety, maskiner og opskrifter er kladder, så du kan rette dem til jeres
@@ -365,7 +365,7 @@ function ModuleLine({ training, children }: { training: Training; children: Reac
         href={`/mind/program/modules/${training.id}`}
         className="flex min-h-11 min-w-48 flex-1 flex-col justify-center rounded-lg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
       >
-        <span className="font-bold wrap-break-word text-primary">{training.title}</span>
+        <span className="font-medium wrap-break-word">{training.title}</span>
         <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           {minutesText(training.minutes)}
           {training.items

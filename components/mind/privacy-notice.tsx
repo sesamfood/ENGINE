@@ -13,7 +13,7 @@ export function PrivacyNotice() {
     <div className="flex max-w-3xl flex-col gap-5">
       {privacyNotice(facts).map((section) => (
         <section key={section.title} className="flex flex-col gap-1">
-          <h3 className="font-bold">{section.title}</h3>
+          <h3 className="font-semibold">{section.title}</h3>
           <p className="leading-relaxed wrap-break-word">{section.body}</p>
         </section>
       ))}

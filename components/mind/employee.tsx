@@ -94,7 +94,7 @@ function Invited({
   const { pending, run } = useSave();
   if (!employee.employment) return null;
   return (
-    <section className="flex flex-col items-start gap-4 rounded-4xl bg-card p-5 sm:p-6">
+    <section className="flex flex-col items-start gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
       <p>
         Invitationen er sendt til <strong>{employee.employment.email}</strong>. Medarbejderen har
         ikke oprettet sin konto endnu.
@@ -174,11 +174,11 @@ function Plan({ employee }: { employee: Employee }) {
   const { run } = useSave();
   if (!journey) return <PageSpinner />;
   if (!journey.stages.length) {
-    return <p className="rounded-4xl bg-card p-6">Der er ikke lavet en onboardingplan endnu.</p>;
+    return <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">Der er ikke lavet en onboardingplan endnu.</p>;
   }
   return (
     <div className="flex flex-col gap-8">
-      <section className="grid items-center gap-6 rounded-4xl bg-card p-5 sm:p-6 md:grid-cols-2">
+      <section className="grid items-center gap-6 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6 md:grid-cols-2">
         <JourneyProgress progress={journey.progress} avatar={employee.avatar} />
         <Facts
           rows={[
@@ -335,7 +335,7 @@ type View = FunctionReturnType<typeof api.mind.records.view>;
 function PersonalData({ employee }: { employee: Employee }) {
   if (!employee.infoSubmittedAt) {
     return (
-      <p className="rounded-4xl bg-card p-6">
+      <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
         Medarbejderen har ikke udfyldt sine oplysninger endnu.
       </p>
     );

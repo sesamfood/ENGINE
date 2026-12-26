@@ -77,7 +77,7 @@ export function MindTeam() {
         Medarbejdere
       </MindTitle>
       {data.employees.length ? (
-        <div className="grid gap-3 rounded-4xl bg-card p-4 sm:grid-cols-2">
+        <div className="grid gap-3 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:grid-cols-2">
           <div className="relative">
             <SearchIcon
               className="pointer-events-none absolute top-3.5 left-3 size-4 text-muted-foreground"
@@ -109,12 +109,12 @@ export function MindTeam() {
             <li key={employee.id}>
               <Link
                 href={`/mind/team/${employee.id}`}
-                className="flex h-full items-center gap-4 rounded-4xl bg-card p-4 outline-none hover:ring-2 hover:ring-primary/40 focus-visible:ring-3 focus-visible:ring-ring"
+                className="flex h-full items-center gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring"
               >
                 <PixelAvatar config={employee.avatar} className="size-16" />
                 <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-lg leading-tight font-extrabold tracking-tight wrap-break-word">
+                    <span className="text-lg leading-tight font-semibold wrap-break-word">
                       {employee.name}
                     </span>
                     <StatusBadges employee={employee} />
@@ -142,7 +142,7 @@ export function MindTeam() {
           ))}
         </ul>
       ) : (
-        <p className="rounded-4xl bg-card p-6">
+        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {data.employees.length
             ? "Ingen medarbejdere passer til søgningen."
             : data.canInvite
@@ -184,7 +184,7 @@ export function MindInvite() {
         <MindTitle>Ny medarbejder</MindTitle>
       </div>
       {options.ready ? (
-        <section className="flex max-w-3xl flex-col gap-6 rounded-4xl bg-card p-5 sm:p-8">
+        <section className="flex max-w-3xl flex-col gap-6 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
           <p className="max-w-2xl">
             Medarbejderen får en e-mail med et link. Her opretter de deres konto og udfylder selv
             CPR-nummer, adresse og bankkonto.

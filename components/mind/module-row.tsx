@@ -32,21 +32,21 @@ export function ModuleRow({
   return (
     <Link
       href={href}
-      className="group flex min-h-14 items-center gap-3 rounded-xl px-2 py-2 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+      className="group flex min-h-14 items-center gap-3 rounded-lg px-2 py-2 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
     >
       <span
         className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-md border-2",
-          approved ? "border-success bg-success text-success-foreground" : "border-primary",
+          "flex size-6 shrink-0 items-center justify-center rounded-md border",
+          approved ? "border-success bg-success text-success-foreground" : "border-input",
         )}
       >
-        {approved ? <CheckIcon className="size-5" aria-hidden="true" /> : null}
+        {approved ? <CheckIcon className="size-4" aria-hidden="true" /> : null}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span
           className={cn(
-            "font-bold wrap-break-word hyphens-auto",
-            approved ? "text-muted-foreground" : "text-primary",
+            "font-medium wrap-break-word hyphens-auto",
+            approved && "text-muted-foreground",
           )}
         >
           {module.title}

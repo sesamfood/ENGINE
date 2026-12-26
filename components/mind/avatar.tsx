@@ -12,7 +12,7 @@ export function PixelAvatar({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-end overflow-hidden rounded-xl bg-canvas text-primary",
+        "inline-flex shrink-0 items-end overflow-hidden rounded-xl bg-muted text-primary",
         className,
       )}
       aria-hidden="true"

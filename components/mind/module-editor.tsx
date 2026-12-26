@@ -163,7 +163,7 @@ function Editor({ training }: { training: Training }) {
           void submit(training.status, "Modulet er gemt");
         }}
       >
-        <section className="rounded-4xl bg-card p-5 sm:p-8">
+        <section className="rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="module-title">Titel</FieldLabel>
@@ -214,10 +214,10 @@ function Editor({ training }: { training: Training }) {
           const info = blockTypes.find((item) => item.type === block.type);
           const label = info?.label ?? "";
           return (
-            <section key={block.id} className="flex flex-col gap-4 rounded-4xl bg-card p-5 sm:p-8">
+            <section key={block.id} className="flex flex-col gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-extrabold tracking-tight text-primary uppercase">
+                  <h2 className="text-lg font-semibold">
                     {label}
                   </h2>
                   <p className="text-sm text-muted-foreground">{info?.help}</p>
@@ -262,8 +262,8 @@ function Editor({ training }: { training: Training }) {
           );
         })}
 
-        <section className="flex flex-col gap-3 rounded-4xl border-2 border-dashed border-foreground/20 p-5 sm:p-6">
-          <h2 className="font-bold">Tilføj indhold</h2>
+        <section className="flex flex-col gap-3 rounded-xl border border-dashed p-4 sm:p-6">
+          <h2 className="font-semibold">Tilføj indhold</h2>
           <div className="flex flex-wrap gap-2">
             {blockTypes.map((item) => (
               <Button
@@ -498,7 +498,7 @@ function ItemList<T extends { id: string }>({
       <ol className="flex w-full flex-col gap-3">
         {items.map((item, index) => (
           <li key={item.id} className="flex items-start gap-2">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-foreground text-sm font-bold text-background">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
               {index + 1}
             </span>
             {children(item, index)}

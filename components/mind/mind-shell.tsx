@@ -5,12 +5,12 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
+  FlaskConicalIcon,
   HouseIcon,
   ImagesIcon,
   LogOutIcon,
   MapIcon,
   MegaphoneIcon,
-  MenuIcon,
   NotebookPenIcon,
   ShieldCheckIcon,
   UserRoundIcon,
@@ -32,6 +32,7 @@ import { MindLogo } from "@/components/mind/brand";
 import { OrganizationBoundary } from "@/components/organization-boundary";
 import { useBrandingTheme } from "@/components/organization/organization-theme";
 import { LinkButton } from "@/components/mind/link-button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -63,7 +64,6 @@ import { authClient } from "@/lib/auth-client";
 import { sidebarStartsOpen } from "@/lib/boot-script";
 import { clearLocalDrafts } from "@/lib/local-draft";
 import { forgetPageQueries } from "@/lib/page-queries";
-import { cn } from "@/lib/utils";
 
 type Context = FunctionReturnType<typeof api.mind.journey.getContext>;
 type Mind = Extract<Context, { status: "ready" }> & { signOut: () => void };
@@ -92,7 +92,7 @@ export function Redirect({ to }: { to: string }) {
 }
 
 function FullPage({ children }: { children: ReactNode }) {
-  return <main className="grid min-h-svh place-items-center bg-canvas p-4">{children}</main>;
+  return <main className="grid min-h-svh place-items-center bg-background p-4">{children}</main>;
 }
 
 export function MindShell({ children }: { children: ReactNode }) {
@@ -168,7 +168,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
       {pathname === "/mind/welcome" ? (
-        <main className="min-h-svh bg-canvas">{children}</main>
+        <main className="min-h-svh bg-background">{children}</main>
       ) : isMedia ? (
         <MediaFrame>{children}</MediaFrame>
       ) : (
@@ -335,7 +335,7 @@ function Navigation({ children }: { children: ReactNode }) {
             <span className="group-data-[collapsible=icon]:hidden">
               <MindLogo />
             </span>
-            <span className="hidden font-pixel text-primary group-data-[collapsible=icon]:block">
+            <span className="hidden text-lg font-semibold group-data-[collapsible=icon]:block">
               M
             </span>
           </Link>
@@ -385,74 +385,43 @@ function Navigation({ children }: { children: ReactNode }) {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset id="main-content" tabIndex={-1} className="min-w-0">
-        <div className="flex flex-1 flex-col bg-canvas">
-          <header className="flex h-14 shrink-0 items-center justify-between gap-3 bg-card px-4 md:h-16 md:bg-canvas">
-            <SidebarTrigger size="icon-lg" className="hidden md:inline-flex" />
+        <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center gap-3 border-b bg-background px-4 md:h-auto md:min-h-18 md:border-b-0 md:py-2">
+          <SidebarTrigger size="icon-lg">
+            <span aria-hidden="true" className="text-sm font-medium md:hidden">
+              Menu
+            </span>
+          </SidebarTrigger>
+          <div className="flex flex-1 justify-center md:hidden">
             <Link
               href="/mind"
               aria-label="SESAM MIND, hjem"
-              className="flex min-h-11 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring md:hidden"
+              className="flex min-h-11 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               <MindLogo />
             </Link>
-            <Link
-              href="/mind/profile"
-              className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
-            >
-              <span className="hidden truncate sm:block">
-                {mind.employee?.name ?? mind.userName}
-              </span>
-              <span className="sr-only sm:hidden">Profil</span>
-              <PixelAvatar config={mind.employee?.avatar ?? null} className="size-10 bg-card" />
-            </Link>
-          </header>
-          <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 pt-6 pb-mind-page sm:px-6 md:pt-2 md:pb-12">
-            {mind.isTestOrganization ? (
-              <p className="rounded-lg bg-paused px-4 py-2 text-sm font-medium text-paused-foreground">
-                Testorganisation. Du kan ikke invitere medarbejdere her.
-              </p>
-            ) : null}
-            {isAllowed(pathname, mind) ? children : <Redirect to="/mind" />}
           </div>
-          <PhoneNavigation />
+          <Link
+            href="/mind/profile"
+            className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
+          >
+            <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
+            <span className="sr-only sm:hidden">Profil</span>
+            <PixelAvatar config={mind.employee?.avatar ?? null} className="size-10" />
+          </Link>
+        </header>
+        {mind.isTestOrganization ? (
+          <div className="px-4 pt-4">
+            <Alert>
+              <FlaskConicalIcon />
+              <AlertTitle>Testorganisation</AlertTitle>
+              <AlertDescription>Du kan ikke invitere medarbejdere her.</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
+        <div className="flex w-full max-w-6xl flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
+          {isAllowed(pathname, mind) ? children : <Redirect to="/mind" />}
         </div>
       </SidebarInset>
     </SidebarProvider>
-  );
-}
-
-function PhoneNavigation() {
-  const { main, manage } = useNavigation();
-  const { setOpenMobile } = useSidebar();
-  const items = manage.length ? [main[0], main[1], manage[0]] : main;
-  const style =
-    "flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-xs font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring";
-  return (
-    <nav
-      aria-label="Genveje"
-      className="fixed inset-x-0 bottom-0 z-30 flex h-mind-nav items-start gap-1 border-t bg-card px-2 pt-1 md:hidden"
-    >
-      {items.map((item) => (
-        <Link
-          key={item.href}
-          href={item.href}
-          aria-current={item.active ? "page" : undefined}
-          className={cn(style, item.active ? "text-primary" : "text-muted-foreground")}
-        >
-          <item.icon className="size-6" aria-hidden="true" />
-          {item.label}
-        </Link>
-      ))}
-      {manage.length ? (
-        <button
-          type="button"
-          onClick={() => setOpenMobile(true)}
-          className={cn(style, "text-muted-foreground")}
-        >
-          <MenuIcon className="size-6" aria-hidden="true" />
-          Menu
-        </button>
-      ) : null}
-    </nav>
   );
 }
