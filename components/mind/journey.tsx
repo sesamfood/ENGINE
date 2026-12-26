@@ -21,7 +21,7 @@ export function MindJourney() {
   if (!journey || !journey.stages.length) {
     return (
       <>
-        <MindTitle>Mind Camp</MindTitle>
+        <MindTitle sub="Timeline">Mind Camp</MindTitle>
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {journey?.preview
             ? "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplan."
@@ -44,7 +44,7 @@ export function MindJourney() {
 
   return (
     <>
-      <MindTitle>Mind Camp</MindTitle>
+      <MindTitle sub="Timeline">Mind Camp</MindTitle>
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke.

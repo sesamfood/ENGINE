@@ -62,7 +62,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
               {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
               {training.required ? null : <Badge variant="outline">Valgfrit</Badge>}
             </div>
-            <h1 className="max-w-3xl text-3xl font-semibold tracking-tight wrap-break-word sm:text-4xl">
+            <h1 className="max-w-3xl text-3xl leading-none font-extrabold tracking-tight wrap-break-word text-primary uppercase sm:text-5xl">
               {training.title}
             </h1>
             {training.summary ? <p className="max-w-2xl text-lg">{training.summary}</p> : null}

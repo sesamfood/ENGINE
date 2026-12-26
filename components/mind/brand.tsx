@@ -1,6 +1,5 @@
 import { Clock3Icon } from "lucide-react";
 import type { ReactNode } from "react";
-import { PageTitle } from "@/components/app-page-header";
 import { PixelAvatar } from "@/components/mind/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,7 +12,7 @@ export function MindLogo() {
   return <span className="text-lg leading-none font-semibold tracking-tight">SESAM MIND</span>;
 }
 
-/** The page's name, with an optional line below it. */
+/** The page's name in the brand style, with an optional line in the pixel font. */
 export function MindTitle({
   children,
   sub,
@@ -25,9 +24,13 @@ export function MindTitle({
 }) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <PageTitle>{children}</PageTitle>
-        {sub ? <p className="text-muted-foreground">{sub}</p> : null}
+      <div className="flex min-w-0 flex-col gap-2">
+        <h1 className="text-3xl leading-none font-extrabold tracking-tight wrap-break-word text-primary uppercase sm:text-5xl">
+          {children}
+        </h1>
+        {sub ? (
+          <p className="font-pixel text-xs leading-relaxed uppercase sm:text-sm">{sub}</p>
+        ) : null}
       </div>
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </header>
