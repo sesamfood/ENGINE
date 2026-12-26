@@ -10,7 +10,7 @@ export const avatarViews = {
   ears: { x: 8, y: 20, width: 48, height: 48 },
   bottom: { x: 0, y: 106, width: 72, height: 72 },
   shoes: { x: 8, y: 138, width: 48, height: 40 },
-  hand: { x: 0, y: 48, width: 72, height: 72 },
+  hand: { x: 0, y: 45, width: 72, height: 72 },
   arms: { x: 0, y: 46, width: 72, height: 72 },
 };
 

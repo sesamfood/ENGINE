@@ -241,11 +241,12 @@ function drawTorso(
   // Below the elbow, bent arms are drawn with what they hold.
   const pose = poseOf(config);
   const forearms = body([[16.9, 89], [40, 89], [40, 120], [16.9, 120]]);
-  const bent: Shape = (x, y) => (pose === "both" || (pose === "raise" && x > middle)) && forearms(x, y);
+  const bends = (x: number) => pose === "both" || (pose === "raise" && x > middle);
+  const bent: Shape = (x, y) => bends(x) && forearms(x, y);
   // A woman's waist is narrow enough to see through between it and the arms.
   const gap = body([[17.2, 84], [17.4, 104], [15.8, 104.4], [14, 96], [14.4, 90]]);
   const open: Shape = (x, y) => bent(x, y) || (woman && gap(x, y));
-  const arms = without(body([[6, 52.4], [13.6, 55], [18.6, 57.6], [21.6, 62], [23.4, 72], [25.2, 80], [25.6, 90], [24.8, 99], [24.8, 106], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.6, 108], [16.6, 100], [15.6, 86], [13, 70], [0, 70], [0, 54]]), open);
+  const arms = without(body([[6, 52.4], [13.6, 55], [18.6, 57.6], [21.6, 62], [23.4, 72], [25.2, 80], [25.6, 90], [24.8, 99], [24.8, 106], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.6, 108], [16.6, 100], [15.6, 86], [13, 70], [0, 70], [0, 54]]), open, (x, y) => bends(x) && y > 95);
   paint(any(arms, neckline), skin, {
     shadow: 2,
     tone: (x, y) => {

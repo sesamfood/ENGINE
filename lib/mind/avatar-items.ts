@@ -15,7 +15,6 @@ import {
   polygon,
   ramp,
   within,
-  without,
   type Canvas,
   type Point,
   type Rgb,
@@ -204,7 +203,7 @@ export function drawHands(
   // The left arm in the picture has the watch, and side is -1 there.
   const arm = (side: 1 | -1) => {
     const elbow: Point = [middle + side * 21.4 * stretch(86), 89];
-    const palm: Point = pose === "raise" ? [63, 76] : [middle + side * palmAt(config.hand), config.hand in bowls ? 101.5 : 99];
+    const palm: Point = pose === "raise" ? [64.4, 80] : [middle + side * palmAt(config.hand), config.hand in bowls ? 101.5 : 99];
     const along = (t: number): Point => [elbow[0] + (palm[0] - elbow[0]) * t, elbow[1] + (palm[1] - elbow[1]) * t];
     paint(limb(elbow, 4.7 * stretch(86), palm, 3.4), skin, { shadow: 1, light: 0.6 });
     drawForearmTattoo(canvas, config, side, limb(elbow, 4.4, palm, 3), skin, along(0.5));
@@ -265,7 +264,7 @@ export function drawHands(
     finger(Math.round(middle - h - 2), top, -1, 5);
     finger(Math.round(middle + h + 1), top, 1, 5);
   }
-  if (pose === "raise") finger(67, 72, 1, 6);
+  if (pose === "raise") finger(67, 76, 1, 6);
   if (pose === "hang") {
     const x = middle + 21 * stretch(112);
     paint(any(ellipse(x, 112.6, 4.2, 4), limb([x, 106], 3.6 * stretch(106), [x, 112], 3.8)), skin, {
@@ -494,17 +493,19 @@ function drawPaperCup({ paint, sprite, set }: Canvas, cx: number, top: number, k
 
 /** Folk kombucha: a brown bottle with a blue label and a blue strip over the cap. */
 function drawKombucha({ paint, sprite }: Canvas) {
-  const glass = ramp([92, 52, 24], [18, 8, 6], [230, 170, 110]);
-  paint(polygon([[57.4, 54], [61.6, 54], [61.8, 58], [65.4, 62], [65.8, 84], [64.6, 85.4], [54.4, 85.4], [53.2, 84], [53.6, 62], [57.2, 58]]), glass, {
-    shadow: 1,
-    tone: (x, y) => (x > 54.6 && x < 56 && y > 62 ? 1.6 : 0),
+  const glass = ramp([104, 60, 28], [18, 8, 6], [240, 180, 120]);
+  const blue = ramp(sesamBlue, [6, 22, 84], [120, 190, 255]);
+  paint(
+    polygon([[56.4, 50], [61.6, 50], [61.6, 55], [64, 57.4], [65.8, 60.6], [66, 82], [64.4, 84.4], [53.6, 84.4], [52, 82], [52.2, 60.6], [54, 57.4], [56.4, 55]]),
+    glass,
+    { shadow: 1, tone: (x, y) => (x > 53.4 && x < 55 && y > 59 ? 1.8 : 0) },
+  );
+  paint(polygon([[55.2, 46], [62.8, 46], [62.8, 51], [55.2, 51]]), ramp([150, 154, 164]), {
+    tone: (x, y) => (y < 47 ? 1 : Math.floor(x) % 2 ? -0.7 : 0.8),
   });
-  paint(polygon([[56.6, 51], [62.4, 51], [62.4, 54.6], [56.6, 54.6]]), ramp([164, 168, 178]), {
-    tone: (x) => (Math.floor(x) % 2 ? -0.7 : 0.6),
-  });
-  paint(polygon([[58.4, 51], [60.6, 51], [60.6, 60], [58.4, 60]]), ramp(sesamBlue), { edge: 0.3 });
-  paint(polygon([[53.4, 65], [65.6, 65], [65.6, 82], [53.4, 82]]), ramp(sesamBlue, [6, 22, 84], [120, 190, 255]), { edge: 0.4 });
-  sprite(["ww....w.w.", "w..ww.w.ww", "ww.ww.w.w.", "w..ww.w.ww"], 55, 66, { w: white });
+  paint(polygon([[58, 46], [60, 46], [60, 58], [58, 58]]), blue, { edge: 0.2 });
+  paint(polygon([[52, 65], [66, 65], [66, 78], [52, 78]]), blue, { edge: 0.3 });
+  sprite(["www....w.w..", "w...w..w.w.w", "ww.w.w.w.ww.", "w..w.w.w.ww.", "w...w..w.w.w"], 53, 68, { w: white });
 }
 
 /** The silver bag of SESAM. coffee beans. */
@@ -535,13 +536,29 @@ function drawToGoBag({ paint, sprite }: Canvas) {
   sprite(mascot.rows, 50, 121, mascot.colors);
 }
 
-/** A SESAM. board carried along the leg. */
+/** A SESAM. board standing on its tail, with the trucks and wheels facing out. */
 function drawSkateboard({ paint, sprite }: Canvas) {
-  const wheel = ramp(white);
-  for (const y of [100, 139]) {
-    paint(without(polygon([[51.6, y], [65.4, y], [65.4, y + 5], [51.6, y + 5]]), polygon([[54, y], [63, y], [63, y + 5], [54, y + 5]])), wheel, { edge: 0.8 });
+  const wood = ramp([206, 156, 96]);
+  const metal = ramp([158, 162, 172]);
+  const deck = (inset: number): Shape =>
+    any(
+      ellipse(55, 118, 6.4 - inset, 7.4 - inset),
+      ellipse(55, 169.6, 6.4 - inset, 7.4 - inset),
+      polygon([[48.6 + inset, 118], [61.4 - inset, 118], [61.4 - inset, 169.6], [48.6 + inset, 169.6]]),
+    );
+  paint(deck(0), wood, { shadow: 1 });
+  paint(deck(1), ramp(sesamBlue, [6, 22, 84], [120, 190, 255]), {
+    edge: 0.3,
+    // The nose and the tail bend towards the viewer.
+    tone: (_, y) => (y < 119 || y > 170 ? 0.9 : Math.abs(y - 120) < 1 || Math.abs(y - 169) < 1 ? -0.8 : 0),
+  });
+  for (const y of [126, 163]) {
+    paint(polygon([[52, y - 3], [58, y - 3], [58, y + 3], [52, y + 3]]), metal, { shadow: 1 });
+    paint(polygon([[47, y - 1], [63, y - 1], [63, y + 1], [47, y + 1]]), metal, { edge: 0.6 });
+    for (const x of [48, 62]) {
+      paint(polygon([[x - 2, y - 3], [x + 2, y - 3], [x + 2, y + 3], [x - 2, y + 3]]), ramp([240, 236, 224]), { shadow: 1 });
+    }
   }
-  paint(limb([58.5, 96], 5.4, [58.5, 149], 5.4), ramp(sesamBlue, [6, 22, 84], [120, 190, 255]), { shadow: 1 });
-  const letters = ["www", "w..", "www", "..w", "www", "...", "www", "w..", "ww.", "w..", "www", "...", "www", "w..", "www", "..w", "www", "...", ".w.", "w.w", "www", "w.w", "w.w", "...", "w.w", "www", "w.w", "w.w", "w.w"];
-  sprite(letters, 57, 118, { w: white });
+  const letters = ["www", "w..", "www", "..w", "www", "...", "www", "w..", "ww.", "w..", "www", "...", "www", "w..", "www", "..w", "www", "...", ".w.", "w.w", "www", "w.w", "w.w", "...", "w.w", "www", "www", "w.w", "w.w"];
+  sprite(letters, 54, 130, { w: white });
 }
