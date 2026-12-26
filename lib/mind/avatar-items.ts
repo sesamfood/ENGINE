@@ -14,6 +14,7 @@ import {
   noise,
   polygon,
   ramp,
+  width,
   within,
   without,
   type Canvas,
@@ -152,7 +153,7 @@ type Pose = "both" | "raise" | "hang";
 /** How the arms carry the thing. The arm to the right in the picture is the one in use. */
 export function poseOf({ hand }: AvatarConfig): Pose | null {
   if (hand === "none") return null;
-  if (hand in bowls || hand in sandwiches || hand === "coffeeBag" || hand === "twoCoffees") return "both";
+  if (hand in bowls || hand in sandwiches || ["coffeeBag", "twoCoffees", "laptop", "slimLaptop"].includes(hand)) return "both";
   return hand === "bag" || hand === "skateboard" ? "hang" : "raise";
 }
 
@@ -184,8 +185,8 @@ const mascot = {
   } satisfies Record<string, Rgb>,
 };
 
-/** The figure's head as a sticker or a pin. */
-export const mascotHead = {
+/** The figure's head as a sticker. */
+const mascotHead = {
   rows: [".wwwwww.", "wwkkkkww", "wkggggkw", "wkkkkkkw", "wwssssww", ".wksskw.", ".wwrrww."],
   colors: { ...mascot.colors, w: white },
 };
@@ -199,7 +200,7 @@ export function drawHands(
   sleeve: Rgb[] | null,
   stretch: (y: number) => number,
 ) {
-  const { paint, set, pixels } = canvas;
+  const { paint, set } = canvas;
   const pose = poseOf(config);
   // The left arm in the picture has the watch, and side is -1 there.
   const arm = (side: 1 | -1) => {
@@ -241,28 +242,12 @@ export function drawHands(
   } else {
     if (pose === "raise") arm(1);
     const row = sleeve ? 108.5 : 102.5;
-    // The tote bag hangs in front of the wrist.
-    if (config.bag !== "tote") drawWrist(canvas, config, [middle - 20.6 * stretch(row), row], (_, y) => y - row, 4.4 * stretch(row));
+    drawWrist(canvas, config, [middle - 20.6 * stretch(row), row], (_, y) => y - row, 4.4 * stretch(row));
   }
 
-  const before = pixels.slice();
   const kind = config.hand;
-  if (kind in bowls) drawBowl(canvas, kind);
-  else if (kind in sandwiches) drawSandwich(canvas, kind);
-  else if (kind in coldDrinks) drawColdDrink(canvas, kind);
-  else if (kind === "coffee" || kind === "tea") drawPaperCup(canvas, 59, 62, kind);
-  else if (kind === "twoCoffees") {
-    drawPaperCup(canvas, 24.5, 83, "lid");
-    drawPaperCup(canvas, 39.5, 83, "lid");
-    paint(polygon([[15, 98], [49, 98], [47, 107], [43, 108], [36, 106], [28, 106], [21, 108], [17, 107]]), ramp([176, 176, 174]), {
-      tone: (x, y) => (y < 99.4 ? 1 : 0) + (Math.abs(x - middle) < 1 ? -1 : 0),
-      shadow: 1,
-    });
-  } else if (kind === "kombucha") drawKombucha(canvas);
-  else if (kind === "coffeeBag") drawCoffeeBag(canvas);
-  else if (kind === "phone") drawPhone(canvas);
-  else if (kind === "bag") drawToGoBag(canvas);
-  else if (kind === "skateboard") drawSkateboard(canvas);
+  if (pose === "hang") behindHand(canvas, 1, stretch, () => drawThing(canvas, kind));
+  else drawThing(canvas, kind);
 
   // Four fingers, one above the other, with the light on top of each.
   const finger = (left: number, top: number, side: 1 | -1, length: number) => {
@@ -283,16 +268,42 @@ export function drawHands(
     finger(Math.round(middle + h + 1), top, 1, 5);
   }
   if (pose === "raise") finger(67, 76, 1, 6);
-  if (pose === "hang") {
-    // The hanging hand is already drawn, so put it back in front of the thing.
-    const hand = polygon([[16.4, 96], [27.4, 96], [27.4, 108], [24.8, 109], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.4, 108]]);
-    for (let y = 96; y < 120; y++) {
-      for (let x = middle; x < 72; x++) {
-        const i = (y * 72 + x) * 4;
-        if (before[i + 3] && hand((x + 0.5 - middle) / stretch(y + 0.5), y + 0.5)) pixels.set(before.subarray(i, i + 4), i);
+}
+
+/** Draws something held in a hanging hand, which is already drawn, and keeps the hand in front. */
+export function behindHand({ pixels }: Canvas, side: 1 | -1, stretch: (y: number) => number, draw: () => void) {
+  const before = pixels.slice();
+  draw();
+  const hand = polygon([[16.4, 96], [27.4, 96], [27.4, 108], [24.8, 109], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.4, 108]]);
+  for (let y = 96; y < 120; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (before[i + 3] && hand(((x + 0.5 - middle) * side) / stretch(y + 0.5), y + 0.5)) {
+        pixels.set(before.subarray(i, i + 4), i);
       }
     }
   }
+}
+
+function drawThing(canvas: Canvas, kind: string) {
+  if (kind in bowls) drawBowl(canvas, kind);
+  else if (kind in sandwiches) drawSandwich(canvas, kind);
+  else if (kind in coldDrinks) drawColdDrink(canvas, kind);
+  else if (kind === "coffee" || kind === "tea") drawPaperCup(canvas, 59, 62, kind);
+  else if (kind === "twoCoffees") {
+    drawPaperCup(canvas, 24.5, 83, "lid");
+    drawPaperCup(canvas, 39.5, 83, "lid");
+    canvas.paint(polygon([[15, 98], [49, 98], [47, 107], [43, 108], [36, 106], [28, 106], [21, 108], [17, 107]]), ramp([176, 176, 174]), {
+      tone: (x, y) => (y < 99.4 ? 1 : 0) + (Math.abs(x - middle) < 1 ? -1 : 0),
+      shadow: 1,
+    });
+  } else if (kind === "kombucha") drawKombucha(canvas);
+  else if (kind === "coffeeBag") drawCoffeeBag(canvas);
+  else if (kind === "phone") drawPhone(canvas);
+  else if (kind === "bag") drawToGoBag(canvas);
+  else if (kind === "skateboard") drawSkateboard(canvas);
+  else if (kind === "laptop") drawLaptop(canvas);
+  else if (kind === "slimLaptop") drawSlimLaptop(canvas);
 }
 
 /** How far from the middle the palms are when both hands hold something. */
@@ -546,6 +557,35 @@ function drawPhone({ paint, sprite }: Canvas) {
   paint(polygon([[54.4, 60], [64.6, 60], [65, 61], [65, 80], [64, 81], [55, 81], [54, 80], [54, 61]]), ramp([48, 50, 58]), { shadow: 1, grain: 0 });
   sprite(["ccccc", "cwclc", "ccccc", "cwccc", "ccccc"], 55, 61, { c: [26, 27, 32], w: [120, 140, 170], l: white });
   sprite(mascotHead.rows, 55, 66, mascotHead.colors);
+}
+
+/** An open laptop seen from the back, with SESAM. stickers on the lid. */
+function drawLaptop({ paint, sprite }: Canvas) {
+  const metal = ramp([176, 180, 188], [40, 42, 54], [255, 255, 255]);
+  paint(polygon([[17, 81], [18, 80], [46, 80], [47, 81], [47, 101], [17, 101]]), metal, {
+    shadow: 2,
+    grain: 0.2,
+    tone: (x, y) => (x + y < 112 ? 0.7 : 0),
+  });
+  paint(polygon([[15, 101], [49, 101], [49, 103], [47.4, 104], [16.6, 104], [15, 103]]), metal, { tone: () => -0.6, grain: 0, shadow: 1 });
+  sprite(logos.small, 21, 84, { w: ink });
+  sprite(mascotHead.rows, 36, 91, mascotHead.colors);
+  sprite([".bbb.", "bwwbb", "bbwwb", ".bbb."], 21, 94, { b: sesamBlue, w: white });
+}
+
+/** A thin aluminium laptop with rounded corners and only a small mark on the lid. */
+function drawSlimLaptop({ paint, sprite }: Canvas) {
+  const metal = ramp([206, 208, 213], [70, 72, 84], [255, 255, 255]);
+  paint(polygon([[17, 83], [17.6, 81.6], [19, 81], [45, 81], [46.4, 81.6], [47, 83], [47, 101.4], [17, 101.4]]), metal, {
+    shadow: 2,
+    grain: 0,
+    light: 0,
+    edge: 0.9,
+    // One soft reflection across the lid.
+    tone: (x, y) => (x + y * 0.8 < 107 ? 0.8 : 0),
+  });
+  paint(polygon([[16, 101], [48, 101], [48, 102], [46.6, 103], [17.4, 103], [16, 102]]), metal, { tone: () => -1.2, grain: 0, light: 0, edge: 0.6, shadow: 1 });
+  sprite([".mm.", "mmmm", "mmmm", ".mm."], 30, 89, { m: metal[1] });
 }
 
 /** The square blue to go bag with the SESAM figure. */

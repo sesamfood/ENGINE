@@ -97,7 +97,6 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
       { key: "wrist", label: "Håndled", view: "arms" },
       { key: "bag", label: "Taske", view: "full" },
       { key: "bagColor", label: "Farve på taske", shown: ({ bag }) => bag !== "none" },
-      { key: "pin", label: "Emblem", view: "top" },
       { key: "background", label: "Baggrund" },
     ],
   },

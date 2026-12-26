@@ -28,6 +28,7 @@ type Info = { payroll: NonNullable<View["payroll"]>; contact: NonNullable<View["
 export function MindProfile() {
   const mind = useMind();
   const [editing, setEditing] = useState<Info>();
+  const [draft, setDraft] = useState<AvatarConfig>();
   const { employee } = mind;
 
   if (editing) {
@@ -49,10 +50,25 @@ export function MindProfile() {
   return (
     <>
       <div className="flex items-center gap-4">
-        <PixelAvatar config={mind.avatar} className="size-24 sm:size-36" />
+        {draft ? (
+          <PixelAvatar config={mind.avatar} className="size-24 sm:size-36" />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setDraft(avatarFrom(mind.avatar))}
+            className="group relative shrink-0 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring"
+          >
+            <PixelAvatar config={mind.avatar} className="size-24 sm:size-36" />
+            <span className="absolute right-0 bottom-0 flex sm:inset-x-0 sm:bottom-1 sm:mx-auto w-fit items-center gap-1.5 rounded-full bg-primary p-2 text-sm font-semibold text-primary-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:px-3 sm:py-1.5 pointer-coarse:opacity-100">
+              <PencilIcon className="size-4" aria-hidden="true" />
+              <span className="sr-only sm:not-sr-only">Redigér</span>
+              <span className="sr-only">avatar</span>
+            </span>
+          </button>
+        )}
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
-      <AvatarPanel avatar={mind.avatar} />
+      <AvatarPanel avatar={mind.avatar} draft={draft} onDraft={setDraft} />
       {employee ? (
         <>
           <OwnInfo
@@ -176,15 +192,22 @@ function OwnInfo({
   );
 }
 
-function AvatarPanel({ avatar }: { avatar: StoredAvatar | null }) {
+function AvatarPanel({
+  avatar,
+  draft,
+  onDraft,
+}: {
+  avatar: StoredAvatar | null;
+  draft: AvatarConfig | undefined;
+  onDraft: (draft: AvatarConfig | undefined) => void;
+}) {
   const save = useMutation(api.mind.journey.saveAvatar);
   const { pending, run } = useSave();
-  const [draft, setDraft] = useState<AvatarConfig>();
   return (
     <MindPanel title="Avatar" className="overflow-clip">
       {draft ? (
         <>
-          <AvatarBuilder value={draft} onChange={setDraft} />
+          <AvatarBuilder value={draft} onChange={onDraft} />
           <div className="sticky bottom-0 z-10 flex flex-wrap gap-2 bg-card py-2">
             <Button
               type="button"
@@ -195,7 +218,7 @@ function AvatarPanel({ avatar }: { avatar: StoredAvatar | null }) {
                   success: "Din avatar er gemt",
                   failure: "Din avatar kunne ikke gemmes. Prøv igen.",
                 });
-                if (done) setDraft(undefined);
+                if (done) onDraft(undefined);
               }}
             >
               {pending ? <Spinner data-icon="inline-start" /> : null}
@@ -206,25 +229,14 @@ function AvatarPanel({ avatar }: { avatar: StoredAvatar | null }) {
               size="lg"
               variant="outline"
               disabled={pending}
-              onClick={() => setDraft(undefined)}
+              onClick={() => onDraft(undefined)}
             >
               Annullér
             </Button>
           </div>
         </>
       ) : (
-        <div className="flex flex-wrap items-end gap-4">
-          <PixelAvatar config={avatar} view="full" className="h-90 w-36" />
-          <Button
-            type="button"
-            size="lg"
-            variant="outline"
-            onClick={() => setDraft(avatarFrom(avatar))}
-          >
-            <PencilIcon data-icon="inline-start" />
-            Redigér avatar
-          </Button>
-        </div>
+        <PixelAvatar config={avatar} view="full" className="h-90 w-36" />
       )}
     </MindPanel>
   );

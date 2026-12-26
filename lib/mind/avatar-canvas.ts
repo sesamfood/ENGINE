@@ -3,8 +3,8 @@
 
 export const avatarViews = {
   full: { x: 0, y: 0, width: 72, height: 180 },
-  bust: { x: 8, y: 8, width: 48, height: 48 },
-  head: { x: 4, y: 0, width: 56, height: 56 },
+  bust: { x: 8, y: 10, width: 48, height: 48 },
+  head: { x: 6, y: 4, width: 52, height: 52 },
   face: { x: 18, y: 24, width: 28, height: 28 },
   top: { x: 0, y: 48, width: 64, height: 64 },
   ears: { x: 8, y: 20, width: 48, height: 48 },
@@ -216,6 +216,27 @@ export function createCanvas(firstRow: number, lastRow: number) {
 }
 
 export type Canvas = ReturnType<typeof createCanvas>;
+
+/**
+ * A canvas that draws everything above the eyebrows lower. The heads, hair and hats are drawn for
+ * a taller skull.
+ */
+export function lowered(canvas: Canvas): Canvas {
+  const brow = 31;
+  const amount = 1.28;
+  const drawn = (y: number) => (y < brow ? brow - (brow - y) * amount : y);
+  const shown = (y: number) => (y < brow ? Math.round(brow - (brow - y) / amount) : y);
+  return {
+    ...canvas,
+    paint: (shape, tones, { tone, ...options } = {}) =>
+      canvas.paint((x, y) => shape(x, drawn(y)), tones, {
+        ...options,
+        tone: tone && ((x, y, side) => tone(x, drawn(y), side)),
+      }),
+    set: (x, y, color, alpha) => canvas.set(x, shown(y), color, alpha),
+    sprite: (rows, left, top, colors, flip) => canvas.sprite(rows, left, shown(top), colors, flip),
+  };
+}
 
 export const gold = ramp([222, 172, 66], [80, 40, 10]);
 

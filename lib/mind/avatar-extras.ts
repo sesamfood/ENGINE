@@ -25,7 +25,7 @@ import {
   type Tone,
 } from "./avatar-canvas";
 import { coily, swept } from "./avatar-hair";
-import { mascotHead } from "./avatar-items";
+import { behindHand, poseOf } from "./avatar-items";
 
 /** The lowest row a hat covers. Hair above it is hidden. */
 export const hatLines: Record<string, number> = {
@@ -198,8 +198,8 @@ export function drawHeadwear(
     });
   }
   if (kind === "visor") {
-    paint(mirrored([[0, 21.6], [11.6, 22.4], [13, 24], [13, 28.4], [0, 27.6]]), cloth, { shadow: 1 });
-    sprite(logos.small, 24, 22, { w: contrast });
+    paint(mirrored([[0, 18], [11.4, 18.8], [12.8, 20.4], [13, 28.4], [0, 27.6]]), cloth, { shadow: 1 });
+    sprite(logos.small, 24, 19.4, { w: contrast });
     paint(mirrored([[0, 26.6], [9, 27], [15, 30], [15.4, 33], [12, 33.6], [7, 32.2], [0, 31.8]]), cloth, {
       shadow: 3,
       tone: (x, y) => (y < 28.8 ? 0.7 : -0.4),
@@ -387,70 +387,77 @@ export function drawEars({ paint, sprite, set }: Canvas, config: AvatarConfig) {
   }
 }
 
-/** The top of the backpack behind the shoulders. drawBag draws its straps. */
+/** The part of the backpack that shows behind the shoulders. drawBag draws its straps. */
 export function drawBackpack({ paint }: Canvas, cloth: Rgb[]) {
-  paint(mirrored([[0, 44], [12, 44], [15.6, 47], [16.4, 60], [0, 60]]), cloth);
+  paint(mirrored([[0, 50], [11, 50], [14, 51.4], [15.6, 54], [16.4, 62], [0, 62]]), cloth, { tone: () => -0.8 });
 }
 
-export function drawBag({ paint, sprite }: Canvas, config: AvatarConfig, color: Rgb) {
+export function drawBag(
+  canvas: Canvas,
+  config: AvatarConfig,
+  color: Rgb,
+  body: (points: Point[]) => Shape,
+  stretch: (y: number) => number,
+) {
+  const { paint, sprite, set } = canvas;
   const kind = config.bag;
-  if (kind === "none") return;
   const cloth = ramp(color);
-  const mark = luminance(color) > 0.55 ? ink : ([240, 236, 226] as Rgb);
-  const buckle = ramp([176, 180, 188]);
+  const metal = ramp([190, 184, 168]);
+  // Stitches show on both light and dark cloth.
+  const stitch = mix(color, luminance(color) > 0.5 ? ink : [255, 255, 255], 0.3);
   if (kind === "backpack") {
-    paint(mirrored([[10, 53], [13.6, 54.4], [14.4, 70], [14.4, 87], [11.4, 87], [11, 70]]), cloth, { shadow: 1, edge: 0.8 });
-    paint(mirrored([[10.8, 75], [14.6, 75], [14.6, 77.4], [10.8, 77.4]]), buckle, { edge: 0.4 });
-  }
-  if (kind === "crossbody" || kind === "beltBag") {
-    paint(limb([21, 54], 1.4, [45, 92], 1.4), cloth, { shadow: 1, edge: 0.7 });
+    // Padded straps run over the shoulders and back under the arms.
+    const strap = body([[9.6, 52.4], [13.4, 53.8], [15.8, 60], [17, 68], [17.6, 76], [17.4, 81], [15.8, 77], [13.8, 69], [12, 60.6]]);
+    paint(strap, cloth, { shadow: 1, light: 0.4 });
+    for (let y = 55; y < 72; y += 2) {
+      const h = 11.6 + (y - 54) * 0.2;
+      set(Math.floor(middle + h * stretch(y)), y, stitch);
+      set(Math.floor(middle - h * stretch(y)), y, stitch);
+    }
+    paint(body([[12.2, 63.4], [16.6, 63.4], [16.8, 65.4], [12.6, 65.4]]), metal, { edge: 0.3 });
   }
   if (kind === "crossbody") {
-    paint(polygon([[35, 91], [51, 91], [51.6, 105], [50, 107], [36, 107], [34.4, 105]]), cloth, { shadow: 2 });
-    paint(polygon([[34.6, 91], [51.4, 91], [50, 99.6], [36, 99.6]]), cloth, { tone: () => 0.5, shadow: 1 });
-    paint(polygon([[41.6, 98], [44.4, 98], [44.4, 101.4], [41.6, 101.4]]), buckle, { edge: 0.4 });
+    // The strap goes to the near corner, and back behind the hip from the far one.
+    paint(limb([21.6, 54], 1, [35.4, 95], 1), cloth, { shadow: 1, edge: 0.6 });
+    paint(within(limb([46.6, 95], 1, [51, 88], 1), body([[0, 80], [17, 80], [17, 100], [0, 100]])), cloth, { edge: 0.6 });
+    paint(polygon([[34.4, 95.6], [47.6, 95.6], [48.6, 97], [48.8, 107], [47, 109], [35, 109], [33.2, 107], [33.4, 97]]), cloth, { shadow: 2 });
+    paint(polygon([[33.4, 95], [48.6, 95], [49, 100], [47, 103], [43, 104.4], [39, 104.4], [35, 103], [33, 100]]), cloth, {
+      shadow: 1,
+      tone: (x, y) => (y < 97 ? 0.9 : 0.3),
+    });
+    for (let x = 35; x < 47; x += 2) set(x, 101 + (x > 38 && x < 44 ? 1 : 0), stitch);
+    sprite(["mm", "mm", "dd"], 40, 102, { m: metal[4], d: metal[1] });
+    for (const x of [35, 46]) sprite(["m", "d"], x, 94, { m: metal[5], d: metal[2] });
   }
   if (kind === "beltBag") {
-    paint(polygon([[24, 83], [41, 80.6], [44.4, 83.4], [43.6, 91], [39, 94], [27, 95], [23, 91]]), cloth, {
+    // Worn at the waist, with the belt all the way round.
+    paint(body([[0, 97.6], [17, 97.6], [17, 100.4], [0, 100.4]]), cloth, { shadow: 1, edge: 0.7 });
+    paint(polygon([[25, 95.6], [39, 95.6], [41.6, 98], [41, 103], [38.4, 106.6], [35, 107.6], [29, 107.6], [25.6, 106.6], [23, 103], [22.4, 98]]), cloth, {
       shadow: 2,
-      tone: (x, y) => (Math.abs(y - 85.6 + (x - 24) * 0.12) < 0.6 ? -1.8 : 0),
+      tone: (_, y) => (y < 98 ? 0.8 : y > 104 ? -0.4 : 0),
     });
-    sprite(["b", "b"], 28, 86, { b: buckle[5] });
+    for (let x = 25; x < 39; x++) set(x, 99, x % 2 ? metal[2] : cloth[0]);
+    sprite(["m", "m", "d"], 39, 99, { m: metal[5], d: metal[2] });
+    paint(polygon([[43.4, 97], [46.4, 97], [46.4, 101], [43.4, 101]]), metal, { edge: 0.8 });
   }
   if (kind === "tote") {
-    paint(any(limb([20, 55], 1.1, [9, 91], 1.1), limb([22, 55], 1.1, [18, 91], 1.1)), cloth, { shadow: 1, edge: 0.7 });
-    paint(polygon([[3.6, 90], [22.4, 90], [23, 117], [3, 117]]), cloth, {
-      shadow: 2,
-      tone: (x, y) => (noise(x / 4, y / 8) - 0.5) * 1.4 + (y < 92 ? 0.6 : 0),
-    });
-    sprite(logos.small, 5, 101, { w: mark });
+    // Carried in the hand, or in the crook of the arm when the hands are full.
+    const held = poseOf(config) === "both";
+    const x = Math.round(middle - 20.6 * stretch(held ? 88 : 112));
+    const top = held ? 104 : 122;
+    const grip = held ? 91 : 112;
+    const bag: Shape = polygon([[x - 9.4, top], [x + 9.4, top], [x + 9.8, top + 22], [x + 8.6, top + 24], [x - 8.6, top + 24], [x - 9.8, top + 22]]);
+    const draw = () => {
+      paint(any(limb([x - 1, grip], 0.8, [x - 5, top + 2], 0.8), limb([x + 1, grip], 0.8, [x + 5, top + 2], 0.8)), cloth, { edge: 0.4 });
+      paint(bag, cloth, {
+        shadow: 2,
+        tone: (px, py) =>
+          (noise(px / 3.4, py / 9) - 0.5) * 2 + (py < top + 2 ? 0.8 : py < top + 3 ? -0.9 : 0) - (py > top + 21 ? 0.6 : 0),
+      });
+      for (const px of [x - 6, x + 4]) sprite(["ss", "ss"], px, top + 1, { s: stitch });
+      sprite(logos.small, x - 8, top + 10, { w: luminance(color) > 0.55 ? ink : [240, 236, 226] });
+    };
+    if (held) draw();
+    else behindHand(canvas, -1, stretch, draw);
   }
-}
-
-/** Pinned to the side without a logo. */
-export function drawPin({ sprite }: Canvas, config: AvatarConfig) {
-  const pins: Record<string, string[]> = {
-    mascot: mascotHead.rows,
-    nameTag: ["bbbbbbbbb", "bwwbwbwwb", "wwwwwwwww", "wkkwkkkkw", "wwwwwwwww"],
-    heart: [".rr.rr.", "rprrrrr", "rrrrrrr", ".rrrrr.", "..rrr..", "...r..."],
-    star: ["...y...", "..yyy..", "yyyyyyy", ".yyyyy.", ".yy.yy.", ".y...y."],
-    smiley: [".yyyyy.", "yykykyy", "yyyyyyy", "ykyyyky", "yykkkyy", ".yyyyy."],
-    flag: ["rrwrrrr", "rrwrrrr", "wwwwwww", "rrwrrrr", "rrwrrrr"],
-    rainbow: ["..rrrr..", ".ryyyyr.", "ryggggyr", "rygbbgyr", "rygbbgyr"],
-  };
-  const rows = pins[config.pin];
-  if (!rows) return;
-  const left = Math.round(23.4 - rows[0].length / 2);
-  // A dark row under the pin lifts it off the cloth.
-  sprite([rows[rows.length - 1].replace(/[^.]/g, "e")], left, 62 + rows.length, { e: ink });
-  sprite(rows, left, 62, {
-    k: ink,
-    g: [70, 170, 90],
-    r: [208, 40, 52],
-    p: [250, 170, 180],
-    y: [246, 200, 60],
-    w: [246, 245, 240],
-    b: [30, 92, 210],
-    ...(config.pin === "mascot" ? mascotHead.colors : {}),
-  });
 }

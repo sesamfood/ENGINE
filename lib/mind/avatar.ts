@@ -372,20 +372,12 @@ export const avatarOptions = {
     { id: "tote", label: "Mulepose" },
   ],
   bagColor: colors,
-  pin: [
-    { id: "none", label: "Ingen" },
-    { id: "mascot", label: "SESAM-figuren" },
-    { id: "nameTag", label: "Navneskilt" },
-    { id: "heart", label: "Hjerte" },
-    { id: "star", label: "Stjerne" },
-    { id: "smiley", label: "Smiley" },
-    { id: "flag", label: "Dannebrog" },
-    { id: "rainbow", label: "Regnbue" },
-  ],
   hand: [
     { id: "none", label: "Ingenting", group: "things" },
     { id: "bag", label: "To go-pose", group: "things" },
     { id: "coffeeBag", label: "SESAM. kaffe", group: "things" },
+    { id: "laptop", label: "Bærbar", group: "things" },
+    { id: "slimLaptop", label: "Enkel bærbar", group: "things" },
     { id: "phone", label: "Telefon", group: "things" },
     { id: "skateboard", label: "Skateboard", group: "things" },
     { id: "bowl", label: "Woodbird", group: "bowls" },
@@ -462,7 +454,6 @@ export const defaultAvatar: AvatarConfig = {
   wrist: "none",
   bag: "none",
   bagColor: "black",
-  pin: "none",
   hand: "none",
 };
 
@@ -535,7 +526,6 @@ const plainChoices: AvatarPart[] = [
   "neck",
   "wrist",
   "bag",
-  "pin",
   "hand",
 ];
 

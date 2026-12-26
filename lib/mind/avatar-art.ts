@@ -11,6 +11,7 @@ import {
   hexToRgb,
   ink,
   logos,
+  lowered,
   luminance,
   middle,
   mirrored,
@@ -29,7 +30,7 @@ import {
   type Shape,
   type Tone,
 } from "./avatar-canvas";
-import { drawBackpack, drawBag, drawEars, drawGlasses, drawHeadwear, drawNeck, drawPin, hatLines } from "./avatar-extras";
+import { drawBackpack, drawBag, drawEars, drawGlasses, drawHeadwear, drawNeck, hatLines } from "./avatar-extras";
 import { cap, coily, face, hairStyles } from "./avatar-hair";
 import { drawHands, poseOf } from "./avatar-items";
 
@@ -48,7 +49,7 @@ const builds: Record<string, [number, number, number]> = {
   broad: [1.09, 1.03, 1],
   heavy: [1.05, 1.13, 1.08],
 };
-const womanBuild = [0.89, 0.87, 0.96];
+const womanBuild = [0.89, 0.92, 0.96];
 
 function colorOf(config: AvatarConfig, part: AvatarPart, brand: Rgb): Rgb {
   const options: { id: string; color?: string }[] = avatarOptions[part];
@@ -80,20 +81,20 @@ export function drawAvatar(config: AvatarConfig, view: AvatarView, brand: Rgb) {
 
   // Long hair and beards end above row 84, and trousers start at row 106.
   const showsHead = area.y < 84;
-  if (showsHead) drawHairBehind(canvas, config, hair);
+  const upper = lowered(canvas);
+  if (showsHead) drawHairBehind(upper, config, hair);
   if (area.y + area.height > 100) drawLegs(canvas, config, body, skin, color);
   if (config.bag === "backpack") drawBackpack(canvas, ramp(color("bagColor")));
   drawTorso(canvas, config, body, skin, color);
   drawNeck(canvas, config, skin);
   drawApron(canvas, config, body, color);
-  drawBag(canvas, config, color("bagColor"));
-  drawPin(canvas, config);
+  drawBag(canvas, config, color("bagColor"), body, stretch);
   if (showsHead) {
-    drawHead(canvas, config, skin, hair, color);
-    drawHair(canvas, config, skin, hair);
+    drawHead(upper, config, skin, hair, color);
+    drawHair(upper, config, skin, hair);
     drawGlasses(canvas, config);
-    drawHeadwear(canvas, config, color, hair);
-    drawEars(canvas, config);
+    drawHeadwear(upper, config, color, hair);
+    drawEars(upper, config);
   }
   drawHands(canvas, config, skin, longSleevedTops.includes(config.top) ? ramp(color("topColor")) : null, stretch);
   drawDropShadow(canvas.pixels);
@@ -243,8 +244,8 @@ function drawTorso(
   const forearms = body([[16.9, 89], [40, 89], [40, 120], [16.9, 120]]);
   const bends = (x: number) => pose === "both" || (pose === "raise" && x > middle);
   const bent: Shape = (x, y) => bends(x) && forearms(x, y);
-  // A woman's waist is narrow enough to see through between it and the arms.
-  const gap = body([[17.2, 84], [17.4, 104], [15.8, 104.4], [14, 96], [14.4, 90]]);
+  // A sliver of light between a woman's waist and arms.
+  const gap = body([[17, 88], [17, 102], [16.2, 102], [15.3, 95]]);
   const open: Shape = (x, y) => bent(x, y) || (woman && gap(x, y));
   const arms = without(body([[6, 52.4], [13.6, 55], [18.6, 57.6], [21.6, 62], [23.4, 72], [25.2, 80], [25.6, 90], [24.8, 99], [24.8, 106], [24.4, 113.6], [22.4, 117.8], [19, 118.8], [17.2, 115.6], [16.6, 108], [16.6, 100], [15.6, 86], [13, 70], [0, 70], [0, 54]]), open, (x, y) => bends(x) && y > 95);
   paint(any(arms, neckline), skin, {
@@ -405,7 +406,7 @@ function drawHead(
   color: (part: AvatarPart) => Rgb,
 ) {
   const woman = config.body === "woman";
-  const head = mirrored(headShapes[config.face].map(([x, y]) => [woman && y > 36 ? x * 0.94 : x, y]));
+  const head = mirrored(headShapes[config.face].map(([x, y]) => [woman ? x * (y > 37 ? 0.97 - (y - 37) * 0.009 : 0.97) : x, y]));
   if (config.headwear !== "hijab") {
     paint(any(ellipse(middle - 11.6, 38.4, 2.3, 4), ellipse(middle + 11.6, 38.4, 2.3, 4)), skin, {
       tone: (x) => (Math.abs(Math.abs(x - middle) - 11.6) < 0.8 ? -0.9 : -0.1),
@@ -420,7 +421,7 @@ function drawHead(
       let value = 0;
       if (h < 3 && y > 22 && y < 32) value += 0.5;
       if (h > 4 && h < 8 && y > 38.5 && y < 41.6) value += 0.7;
-      if (h > 8 && y > 38) value -= 0.6;
+      if (h > 8 && y > 38) value -= woman ? 0.2 : 0.6;
       if (y > 49.5) value -= 0.7;
       return value;
     },
@@ -429,6 +430,13 @@ function drawHead(
   if (config.detail === "vitiligo") {
     const pale = ramp(mix(skin[3], [250, 226, 208], 0.72), [74, 18, 12]);
     paint(within(head, (x, y) => noise(x / 4 + 3, y / 4) > 0.6 && y > 27), pale, { edge: 0, light: 0.6 });
+  }
+  if (woman) {
+    for (const cx of [middle - 7, middle + 7]) {
+      for (let y = 40; y < 42; y++) {
+        for (let x = Math.floor(cx - 1.5); x < cx + 1.5; x++) set(x, y, [222, 84, 84], 0.16);
+      }
+    }
   }
   if (config.detail === "blush") {
     for (const cx of [middle - 7, middle + 7]) {
@@ -471,6 +479,11 @@ function drawHead(
   sprite(eyes[config.eyes] ?? eyes.normal, middle + 1, top, eyeColors);
   sprite(eyes[config.eyes === "wink" ? "happy" : config.eyes] ?? eyes.normal, middle - 7, top, eyeColors, true);
 
+  // A woman's lashes turn up at the outer corners.
+  if (woman) {
+    for (const x of config.eyes === "wink" ? [middle + 6] : [middle + 6, middle - 7]) set(x, top, ink);
+  }
+
   const makeup = config.makeup;
   if (makeup === "shadow" || makeup === "glam") {
     const lid: Rgb = makeup === "glam" ? [214, 164, 78] : [128, 84, 160];
@@ -496,9 +509,18 @@ function drawHead(
     slit: ["..bb.bb", ".bbb.bb"],
     none: [],
   };
-  const brow = { b: mix(hair[1], ink, 0.15) };
-  sprite(brows[config.brows], middle + 1, 31, brow);
-  sprite(brows[config.brows], middle - 1 - (brows[config.brows][0]?.length ?? 0), 31, brow, true);
+  // A woman has the same shapes, only finer.
+  const fineBrows: Record<string, string[]> = {
+    natural: ["...bb.", ".bbbbb"],
+    thick: ["..bbbb", ".bbbbb"],
+    straight: ["......", ".bbbbbb"],
+    bold: ["....bb", ".bbb.."],
+    slit: ["......", ".bbb.bb"],
+  };
+  const brow = { b: woman ? mix(hair[1], hair[2], 0.4) : mix(hair[1], ink, 0.15) };
+  const browRows = (woman && fineBrows[config.brows]) || brows[config.brows];
+  sprite(browRows, middle + 1, 31, brow);
+  browRows.forEach((row, y) => sprite([row], middle - 1 - row.length, 31 + y, brow, true));
 
   // s and d are shadows, l is the light on the ridge.
   const noses: Record<string, [string[], number]> = {
@@ -508,6 +530,11 @@ function drawHead(
     long: [["..l.s.", "..l.s.", "..l.s.", "..l.s.", ".lll.s", ".dssd."], 36],
     round: [["......", ".llls.", "lllsss", "lllsss", ".dssd."], 37],
   };
+  if (woman) {
+    noses.regular = [["..l...", "..l...", ".dlld."], 38];
+    noses.long = [["..l...", "..l...", "..l...", "..l.s.", ".dlld."], 36];
+    noses.round = [["......", "..ll..", ".lllls", ".dssd."], 37];
+  }
   const [noseRows, noseTop] = noses[config.nose];
   sprite(noseRows, middle - noseRows[0].length / 2, noseTop, { l: skin[5], s: mix(skin[2], skin[1], 0.4), d: skin[1] });
 
@@ -519,7 +546,7 @@ function drawHead(
     pink: [224, 92, 128],
     plum: [108, 30, 58],
   };
-  const lip = lipsticks[makeup] ?? mix(skin[2], [178, 62, 58], 0.45);
+  const lip = lipsticks[makeup] ?? (woman ? mix(skin[2], [196, 62, 74], 0.62) : mix(skin[2], [178, 62, 58], 0.45));
   const lipDark = mix(lip, [60, 12, 16], 0.5);
   const mouths: Record<string, string[]> = {
     grin: ["d........d", ".dwwwwwwd.", "..wwwwww..", "...llll..."],
@@ -531,6 +558,11 @@ function drawHead(
     surprised: [".llll.", "lmmmml", "lmmmml", ".llll."],
     tongue: ["d........d", ".dddddddd.", "..wrrrrw..", "...rrrr...", "...rrrr..."],
   };
+  if (woman) {
+    mouths.smile = ["d..ll..d", ".dddddd.", "..lppl.."];
+    mouths.smirk = ["...ll..d", ".dddddd.", "..lppl.."];
+    mouths.calm = ["..llll..", ".dddddd.", "..lppl.."];
+  }
   const mouth = mouths[config.mouth];
   sprite(mouth, Math.round(middle - mouth[0].length / 2), config.mouth === "surprised" ? 43 : 44, {
     d: lipDark,
