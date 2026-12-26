@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
   HouseIcon,
+  ImagesIcon,
   LogOutIcon,
   MapIcon,
   MegaphoneIcon,
@@ -203,7 +204,10 @@ function useNavigation() {
       ...(mind.showTeam ? [item("/mind/team", "Medarbejdere", UsersRoundIcon)] : []),
       ...(mind.permissions.announce ? [item("/mind/announcements", "Nyheder", MegaphoneIcon)] : []),
       ...(mind.permissions.content
-        ? [item("/mind/program", "Onboardingplan", NotebookPenIcon)]
+        ? [
+            item("/mind/program", "Onboardingplan", NotebookPenIcon),
+            item("/mind/media", "Medier", ImagesIcon),
+          ]
         : []),
       ...(mind.permissions.settings
         ? [item("/mind/settings", "Databeskyttelse", ShieldCheckIcon)]
@@ -250,6 +254,7 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/team")) return mind.showTeam;
   if (pathname.startsWith("/mind/announcements")) return mind.permissions.announce;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
+  if (pathname.startsWith("/mind/media")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
 }

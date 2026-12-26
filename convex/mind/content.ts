@@ -14,7 +14,7 @@ const MAX_BLOCKS = 40;
 const MAX_ITEMS = 40;
 
 // The plan is shared by all locations, so it takes access to all of them.
-async function requireEditor(ctx: MutationCtx) {
+export async function requireEditor(ctx: MutationCtx) {
   const auth = await requireMind(ctx, "mind.content");
   requireAllLocationAccess(auth);
   return auth;
@@ -191,7 +191,7 @@ function requireItems<T>(items: T[], label: string) {
 
 const contentValidator = v.object(moduleContentFields);
 
-function cleanModule(input: Infer<typeof contentValidator>) {
+export function cleanModule(input: Infer<typeof contentValidator>) {
   if (!Number.isInteger(input.minutes) || input.minutes < 0 || input.minutes > 480) {
     throw new ConvexError("Varigheden skal være mellem 0 og 480 minutter");
   }

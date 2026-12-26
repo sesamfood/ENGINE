@@ -7,6 +7,21 @@ const itemValidator = v.object({
   explanation: v.string(),
 });
 
+export const imageBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("image"),
+  storageId: v.id("_storage"),
+  alt: v.string(),
+  caption: v.string(),
+});
+
+export const linkBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("link"),
+  label: v.string(),
+  url: v.string(),
+});
+
 // The training format. Checklists, questions and exercises are signed off by the
 // onboarder; the rest is reading material.
 export const moduleBlockValidator = v.union(
@@ -39,19 +54,8 @@ export const moduleBlockValidator = v.union(
     instructions: v.string(),
     criteria: v.string(),
   }),
-  v.object({
-    id: v.string(),
-    type: v.literal("image"),
-    storageId: v.id("_storage"),
-    alt: v.string(),
-    caption: v.string(),
-  }),
-  v.object({
-    id: v.string(),
-    type: v.literal("link"),
-    label: v.string(),
-    url: v.string(),
-  }),
+  imageBlockValidator,
+  linkBlockValidator,
 );
 
 export const moduleStatusValidator = v.union(

@@ -184,6 +184,7 @@ import type * as mind_crypto from "../mind/crypto.js";
 import type * as mind_images from "../mind/images.js";
 import type * as mind_journey from "../mind/journey.js";
 import type * as mind_lifecycle from "../mind/lifecycle.js";
+import type * as mind_media from "../mind/media.js";
 import type * as mind_people from "../mind/people.js";
 import type * as mind_records from "../mind/records.js";
 import type * as monthlyKpi from "../monthlyKpi.js";
@@ -424,6 +425,7 @@ declare const fullApi: ApiFromModules<{
   "mind/images": typeof mind_images;
   "mind/journey": typeof mind_journey;
   "mind/lifecycle": typeof mind_lifecycle;
+  "mind/media": typeof mind_media;
   "mind/people": typeof mind_people;
   "mind/records": typeof mind_records;
   monthlyKpi: typeof monthlyKpi;
