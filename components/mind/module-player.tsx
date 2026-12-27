@@ -64,20 +64,28 @@ export function ModulePlayer({
   const steps = playerSteps(training.blocks, answers);
   const index = Math.min(state.index, steps.length);
   const step = steps[index];
+  const item = step?.kind === "question" ? step.item : undefined;
   // Kept with its step, so the choice is gone on the next question.
   const [picked, setPicked] = useState<{ index: number; id: string }>();
-  const choice = answers[index] ?? (picked?.index === index ? picked.id : undefined);
+  // In the editor's preview, a picked choice can be deleted.
+  const pickedId =
+    picked?.index === index && item?.choices.some(({ id }) => id === picked.id)
+      ? picked.id
+      : undefined;
+  const choice = answers[index] ?? pickedId;
   const answered = answers[index] !== undefined;
   const checking = step?.kind === "question" && !answered;
   // The question answered just now. Going back to an old answer shows it without animation.
   const [checked, setChecked] = useState<number>();
   const fresh = checked === index;
-  const item = step?.kind === "question" ? step.item : undefined;
   const right = answered && choice === item?.correctId;
   const last = index === steps.length - 1;
   const streak = right ? answerStreak(steps, answers, index) : 0;
-  // Every question right in a row, so this was the last one.
-  const perfect = streak > 1 && streak === quizItems(training.blocks).length;
+  // Every question right the first time, and this was the last one.
+  const perfect =
+    streak > 1 &&
+    streak === quizItems(training.blocks).length &&
+    !missedQuestions(steps, answers).length;
 
   function go(to: number) {
     setChecked(undefined);
@@ -93,6 +101,7 @@ export function ModulePlayer({
     if (checking) {
       if (!choice) return;
       setChecked(index);
+      setPicked(undefined);
       onChange({ ...state, answers: { ...answers, [index]: choice } });
       // The explanation takes room from the answers, so keep the chosen one in view.
       requestAnimationFrame(() =>
@@ -396,11 +405,15 @@ function QuestionStep({
                       "size-5 text-success",
                       animate && "animate-in duration-300 zoom-in-0 motion-reduce:animate-none",
                     )}
-                    aria-label="Rigtigt svar"
+                    aria-hidden="true"
                   />
+                  <span className="sr-only">Rigtigt svar:</span>
                 </span>
               ) : wrong ? (
-                <XIcon className="size-5 shrink-0 text-destructive" aria-label="Dit svar" />
+                <>
+                  <XIcon className="size-5 shrink-0 text-destructive" aria-hidden="true" />
+                  <span className="sr-only">Dit svar, forkert:</span>
+                </>
               ) : (
                 <RadioGroupItem value={option.id} className="size-5" />
               )}

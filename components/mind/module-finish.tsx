@@ -2,7 +2,7 @@
 
 import type { FunctionReturnType } from "convex/server";
 import { ArrowRightIcon, CheckIcon, TrophyIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PixelAvatar } from "@/components/mind/avatar";
 import { LinkButton } from "@/components/mind/link-button";
 import { useMind } from "@/components/mind/mind-shell";
@@ -18,10 +18,11 @@ const SHOWN_POINTS = 5;
 
 const isGone = (item: Stage["modules"][number]) =>
   item.studiedAt !== null || item.approvedAt !== null;
-/** Optional modules never hold a stage back. */
-const isDone = (stage: Stage) => stage.modules.every((item) => isGone(item) || !item.required);
+/** Only required modules count, as in the employee's progress. */
+const requiredIn = (stage: Stage) => stage.modules.filter((item) => item.required);
+const isDone = (stage: Stage) => requiredIn(stage).every(isGone);
 
-/** The end of a module. The last one in a stage leads on to a celebration of the stage. */
+/** The end of a module. The last required one in a stage leads on to a celebration of the stage. */
 export function ModuleFinish({
   training,
   stages,
@@ -77,14 +78,16 @@ export function ModuleFinish({
   const questions = quizItems(training.blocks).length;
   const points = signoffItems(training.blocks);
   const onboarder = training.onboarderName?.split(" ")[0] ?? "din onboarder";
-  const modules = stages.flatMap((item) => item.modules);
+  const inStage = stage ? requiredIn(stage) : [];
+  const modules = stages.flatMap(requiredIn);
   const stats = [
     questions && { label: "Quiz", value: `${questions - missed}/${questions}`, tone: "success" },
-    stage && {
-      label: stage.label,
-      value: `${stage.modules.filter(isGone).length}/${stage.modules.length}`,
-      tone: "primary",
-    },
+    stage &&
+      inStage.length && {
+        label: stage.label,
+        value: `${inStage.filter(isGone).length}/${inStage.length}`,
+        tone: "primary",
+      },
     modules.length && {
       label: "Mind Camp",
       value: `${modules.filter(isGone).length}/${modules.length}`,
@@ -96,7 +99,7 @@ export function ModuleFinish({
     <Celebration
       title={questions && !missed ? "Fejlfrit" : "Godt gået"}
       actions={
-        first && stage && isDone(stage) ? (
+        first && training.required && stage && isDone(stage) ? (
           <Button
             type="button"
             size="lg"
@@ -168,9 +171,12 @@ function Milestone({
   stages: Stage[];
   actions: ReactNode;
 }) {
-  const done = stages.filter(isDone).length;
-  const all = done === stages.length;
-  const waiting = stage.modules.some((item) => item.approvedAt === null);
+  const counted = stages.filter((item) => requiredIn(item).length);
+  const done = counted.filter(isDone).length;
+  const all = done === counted.length;
+  const waiting = (all ? stages : [stage])
+    .flatMap((item) => item.modules)
+    .some((item) => item.studiedAt !== null && item.approvedAt === null);
   return (
     <Celebration
       key="milestone"
@@ -180,13 +186,13 @@ function Milestone({
         all ? (
           <TrophyIcon className="size-8" aria-hidden="true" />
         ) : (
-          <span aria-hidden="true">{stages.indexOf(stage) + 1}</span>
+          <span aria-hidden="true">{counted.indexOf(stage) + 1}</span>
         )
       }
       actions={actions}
     >
       <ol className="flex max-w-md flex-wrap justify-center gap-2" aria-hidden="true">
-        {stages.map((item, position) => (
+        {counted.map((item, position) => (
           <li
             key={item.id}
             className="flex size-9 items-center justify-center rounded-full bg-muted text-sm font-semibold text-muted-foreground tabular-nums"
@@ -209,7 +215,7 @@ function Milestone({
         ))}
       </ol>
       <p className="text-lg font-semibold">
-        {done} af {stages.length} trin
+        {done} af {counted.length} trin
       </p>
       {waiting ? (
         <p className="max-w-md text-muted-foreground">
@@ -236,6 +242,9 @@ function Celebration({
   children: ReactNode;
 }) {
   const mind = useMind();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The button that led here is gone, so the focus moves on to the title.
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   return (
     <>
       <span
@@ -271,7 +280,11 @@ function Celebration({
             </span>
             <Sparkles />
           </div>
-          <h1 className="pop-in text-4xl leading-none font-extrabold tracking-tight text-balance wrap-break-word text-primary uppercase delay-500 sm:text-5xl">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="pop-in text-4xl leading-none font-extrabold tracking-tight text-balance wrap-break-word text-primary uppercase outline-none delay-500 sm:text-5xl"
+          >
             {title}
           </h1>
           {children}

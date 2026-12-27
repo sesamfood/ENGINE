@@ -301,7 +301,11 @@ function SignOff({
       <ConfirmButton
         className="self-start"
         title="Vil du trække godkendelsen tilbage?"
-        description="Modulet kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af."
+        description={
+          itemCount
+            ? "Modulet kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af."
+            : "Medarbejderen skal gennemgå modulet igen."
+        }
         confirm="Træk tilbage"
         onConfirm={() =>
           run(() => withdraw(args), {

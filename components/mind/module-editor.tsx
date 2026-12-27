@@ -239,7 +239,12 @@ function Editor({ training }: { training: Training }) {
       set(value);
     };
   }
-  const updateBlocks = change(setBlocks);
+  function updateBlocks(next: DraftBlock[]) {
+    setDirty(true);
+    setBlocks(next);
+    // The preview's answers follow the order of the blocks.
+    setPreview((current) => ({ ...current, answers: {} }));
+  }
 
   function insert(block: DraftBlock, index: number) {
     const next = [...blocks];
@@ -709,6 +714,8 @@ function useLeaveGuard(dirty: boolean) {
     const stop = (event: MouseEvent) => {
       const link = event.target instanceof Element && event.target.closest("a[href]");
       if (!(link instanceof HTMLAnchorElement) || link.target === "_blank") return;
+      // The skip link stays on the page.
+      if (link.hash && link.pathname === location.pathname) return;
       if (link.origin !== location.origin || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();

@@ -142,7 +142,7 @@ function Builder({ program }: { program: Program }) {
   const { pending, run } = useSave();
   const [editing, setEditing] = useState<Stage>();
   // The editor links back to the stage its module is in.
-  const [linked] = useState(() => decodeURIComponent(window.location.hash.slice(1)));
+  const [linked] = useState(() => window.location.hash.slice(1));
   const [opened, setOpen] = useState<ReadonlySet<string>>();
   const [drag, setDrag] = useState<{ id: ModuleId; lists: Lists }>();
   const sensors = useSensors(

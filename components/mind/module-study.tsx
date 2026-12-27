@@ -7,7 +7,7 @@ import { XIcon } from "lucide-react";
 import { notFound } from "next/navigation";
 import { useState } from "react";
 import { LinkButton } from "@/components/mind/link-button";
-import { PageSpinner } from "@/components/mind/mind-shell";
+import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { ModuleFinish } from "@/components/mind/module-finish";
 import { ModulePlayer } from "@/components/mind/module-player";
 import { useSave } from "@/components/mind/use-save";
@@ -22,14 +22,17 @@ export function ModuleStudy({ moduleId }: { moduleId: string }) {
   const training = useQuery(api.mind.journey.getModule, { moduleId });
   if (training === undefined) return <PageSpinner />;
   if (training === null) notFound();
-  // Answers belong to one version of the module.
-  return <Study key={training.updatedAt} training={training} />;
+  return <Study key={training.id} training={training} />;
 }
 
-function Study({ training }: { training: Training }) {
+function Study({ training: latest }: { training: Training }) {
+  const mind = useMind();
+  // Answers belong to one version of the module, so an edit made meanwhile waits for the next time.
+  const [{ blocks, images, updatedAt }] = useState(latest);
+  const training = { ...latest, blocks, images };
   const complete = useMutation(api.mind.journey.completeModule);
   const { pending, run } = useSave();
-  const draftKey = `mind-module.${training.id}.${training.updatedAt}`;
+  const draftKey = `mind-module.${mind.userId}.${training.id}.${updatedAt}`;
   const [state, setState] = useState<PlayerState>(
     () => readLocalDraft<PlayerState>(draftKey) ?? newPlayerState,
   );
