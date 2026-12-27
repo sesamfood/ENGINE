@@ -1,13 +1,20 @@
 /* eslint-disable shadcn/no-inline-styles, shadcn/no-raw-colors -- ImageResponse draws a picture and only reads inline styles. */
 import { ImageResponse } from "next/og";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { avatarFrom } from "@/lib/mind/avatar";
 import { drawAvatar } from "@/lib/mind/avatar-art";
 import { avatarViews, hexToRgb } from "@/lib/mind/avatar-canvas";
+import {
+  signatureTextStyles,
+  signatureTextWidth,
+  type SignatureTextStyle,
+} from "@/lib/signature-text";
 
 // The images in e-mail signatures. Mail programs can't draw SVG or a canvas, and recipients
-// aren't signed in, so these are public. The address holds the whole look and nothing about the
-// person, so a sent e-mail keeps its picture. proxy.ts lets every .png address through.
+// aren't signed in, so these are public. The address holds everything the image shows, so nothing
+// is looked up and a sent e-mail keeps its picture. proxy.ts lets every .png address through.
 
 const headers = { "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable" };
 const SCALE = 4;
@@ -64,9 +71,44 @@ const icons: Record<string, (brand: string) => React.ReactNode> = {
   ),
 };
 
+const isTextStyle = (name: string): name is SignatureTextStyle =>
+  Object.hasOwn(signatureTextStyles, name);
+
+async function textImage(text: string, style: SignatureTextStyle, brand: string) {
+  const { size, height, stroke, color } = signatureTextStyles[style];
+  const font = await readFile(join(process.cwd(), "assets/fonts/texgyreheros-bold.otf"));
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          width: "100%",
+          height: "100%",
+          paddingLeft: (stroke / 2) * SCALE,
+          fontFamily: "Heros",
+          fontSize: size * SCALE,
+          lineHeight: 1,
+          whiteSpace: "pre",
+          color: color(brand),
+          ...(stroke ? { WebkitTextStroke: `${stroke * SCALE}px ${color(brand)}` } : {}),
+        }}
+      >
+        {text}
+      </div>
+    ),
+    {
+      width: signatureTextWidth(text, style) * SCALE,
+      height: height * SCALE,
+      fonts: [{ name: "Heros", data: font, weight: 700 }],
+      headers,
+    },
+  );
+}
+
 export async function GET(request: Request, { params }: RouteContext<"/signature/[image]">) {
   const { image } = await params;
-  const { brand, ...avatar } = Object.fromEntries(new URL(request.url).searchParams);
+  const { brand, text, ...avatar } = Object.fromEntries(new URL(request.url).searchParams);
   if (!/^[0-9a-f]{6}$/i.test(brand ?? "")) return new Response(null, { status: 400 });
   const color = `#${brand}`;
 
@@ -76,6 +118,12 @@ export async function GET(request: Request, { params }: RouteContext<"/signature
     return new Response(pixelPng(pixels, width, height), {
       headers: { ...headers, "Content-Type": "image/png" },
     });
+  }
+
+  const style = image.replace(/\.png$/, "");
+  if (isTextStyle(style)) {
+    if (!text || text.length > 120) return new Response(null, { status: 400 });
+    return await textImage(text, style, color);
   }
 
   const icon = Object.hasOwn(icons, image) && icons[image];

@@ -38,7 +38,7 @@ export function EmailSignature({
       </p>
       <CopyButton signature={signature} />
       <Dialog open={prompting} onOpenChange={onPrompting}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Din e-mailsignatur er ændret</DialogTitle>
             <DialogDescription>
@@ -65,7 +65,7 @@ function Preview({ signature }: { signature: Signature }) {
       title="Forhåndsvisning af din e-mailsignatur"
       sandbox=""
       className="h-36 w-full sm:h-54 rounded-lg border"
-      srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:480px){body>table{zoom:.55}}</style>${signatureHtml(signature, window.location.origin)}`}
+      srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:480px){body>table{zoom:.53}}</style>${signatureHtml(signature, window.location.origin)}`}
     />
   );
 }
@@ -88,7 +88,12 @@ function CopyButton({ signature, onCopied }: { signature: Signature; onCopied?: 
     }
   }
   return (
-    <Button type="button" size="lg" className="self-start" onClick={() => void copy()}>
+    <Button
+      type="button"
+      size="lg"
+      className={onCopied ? undefined : "self-start"}
+      onClick={() => void copy()}
+    >
       <CopyIcon data-icon="inline-start" />
       Kopiér signatur
     </Button>
