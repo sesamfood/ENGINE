@@ -11,7 +11,11 @@ import {
   requireOrganization,
   requireOrganizationAdmin,
 } from "./lib/auth";
-import { organizationSignatureValidator } from "./lib/organizationSignature";
+import {
+  getOrganizationSignatureError,
+  normalizeOrganizationSignature,
+  organizationSignatureValidator,
+} from "./lib/organizationSignature";
 import {
   getOrganizationThemeError,
   normalizeOrganizationTheme,
@@ -138,20 +142,9 @@ export const setSignature = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const { organizationId } = await requireOrganizationAdmin(ctx);
-    const signature = {
-      company: args.company.trim(),
-      website: args.website
-        .trim()
-        .replace(/^https?:\/\//i, "")
-        .replace(/\/+$/, ""),
-      slogan: args.slogan.trim(),
-    };
-    if (Object.values(signature).some((value) => value.length > 80)) {
-      throw new ConvexError("Hvert felt må højst være 80 tegn");
-    }
-    if (signature.website && !/^[^\s/@:]+\.[^\s/@:]{2,}(\/\S*)?$/.test(signature.website)) {
-      throw new ConvexError("Angiv en gyldig hjemmeside, for eksempel eksempel.dk");
-    }
+    const signature = normalizeOrganizationSignature(args);
+    const error = getOrganizationSignatureError(signature);
+    if (error) throw new ConvexError(error);
     const asset = await ctx.db
       .query("organizationAssets")
       .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))

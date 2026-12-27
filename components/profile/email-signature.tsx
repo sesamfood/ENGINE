@@ -22,14 +22,18 @@ import { signatureHtml, signatureText, type Signature } from "@/lib/email-signat
  * after saving anything the signature shows, so the user copies the new one.
  */
 export function EmailSignature({
+  savedName,
   prompting,
   onPrompting,
 }: {
+  /** A name saved on this page. It reaches the query a moment after the save is done. */
+  savedName?: string;
   prompting: boolean;
   onPrompting: (prompting: boolean) => void;
 }) {
-  const signature = useQuery(api.signature.get);
-  if (!signature) return null;
+  const stored = useQuery(api.signature.get);
+  if (!stored) return null;
+  const signature = { ...stored, name: savedName ?? stored.name };
   return (
     <MindPanel title="E-mailsignatur">
       <Preview signature={signature} />
@@ -61,12 +65,14 @@ export function EmailSignature({
 /** Shown in a frame, so the app's styles can't make it look different from the e-mail. */
 function Preview({ signature }: { signature: Signature }) {
   return (
-    <iframe
-      title="Forhåndsvisning af din e-mailsignatur"
-      sandbox=""
-      className="h-36 w-full sm:h-54 rounded-lg border"
-      srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:480px){body>table{zoom:.53}}</style>${signatureHtml(signature, window.location.origin)}`}
-    />
+    <div className="@container w-full">
+      <iframe
+        title="Forhåndsvisning af din e-mailsignatur"
+        sandbox=""
+        className="h-36 w-full rounded-lg border @xl:h-54"
+        srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:573px){body>table{zoom:.53}}</style>${signatureHtml(signature, window.location.origin)}`}
+      />
+    </div>
   );
 }
 

@@ -60,7 +60,9 @@ export function ProfileSettings() {
   const [nameDraft, setNameDraft] = useState("");
   const nameInitializedFor = useRef<string | null>(null);
   const [namePending, setNamePending] = useState(false);
-  const [nameError, setNameError] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
+  const [nameError, setNameError] = useState(false);
+  const [savedName, setSavedName] = useState<string>();
 
   const [avatarDraft, setAvatarDraft] = useState<AvatarConfig>();
   const [signaturePrompt, setSignaturePrompt] = useState(false);
@@ -84,27 +86,36 @@ export function ProfileSettings() {
     const name = nameDraft.trim();
     if (!name) return;
     setNamePending(true);
-    setNameError(undefined);
+    setSaveError(undefined);
+    setNameError(false);
+    // Two systems hold these fields, so one part can be saved when the other fails.
+    let saved = false;
     try {
+      if (details.changed) {
+        await details.save();
+        saved = true;
+      }
       if (nameChanged) {
         const result = await authClient.updateUser({ name });
         if (result.error) {
-          setNameError("Navnet kunne ikke gemmes. Prøv igen.");
+          setNameError(true);
+          setSaveError("Navnet kunne ikke gemmes. Prøv igen.");
           return;
         }
+        setSavedName(name);
+        saved = true;
+        router.refresh();
       }
-      if (details.changed) await details.save();
       toast.success("Oplysningerne er gemt");
-      setSignaturePrompt(true);
-      router.refresh();
     } catch (error) {
-      setNameError(
+      setSaveError(
         getUserErrorMessage(
           error,
           "Oplysningerne kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.",
         ),
       );
     } finally {
+      if (saved) setSignaturePrompt(true);
       setNamePending(false);
     }
   }
@@ -162,9 +173,9 @@ export function ProfileSettings() {
           </CardDescription>
         </CardHeader>
         <CardContent appearance="stacked">
-          {nameError ? (
-            <Alert variant="destructive" id="profile-name-error">
-              <AlertDescription>{nameError}</AlertDescription>
+          {saveError ? (
+            <Alert variant="destructive" id="profile-save-error">
+              <AlertDescription>{saveError}</AlertDescription>
             </Alert>
           ) : null}
           {isKioskAccount ? (
@@ -193,15 +204,15 @@ export function ProfileSettings() {
               void saveProfile();
             }}
           >
-          <Field data-invalid={Boolean(nameError)}>
+          <Field data-invalid={nameError}>
             <FieldLabel htmlFor="profile-name">Navn</FieldLabel>
             <Input
               id="profile-name"
               autoComplete="name"
               value={nameDraft}
               onChange={(event) => setNameDraft(event.target.value)}
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? "profile-name-error" : undefined}
+              aria-invalid={nameError}
+              aria-describedby={nameError ? "profile-save-error" : undefined}
               disabled={namePending}
             />
           </Field>
@@ -244,7 +255,7 @@ export function ProfileSettings() {
       </Card>
 
       {organization ? (
-        <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
+        <EmailSignature savedName={savedName} prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
       ) : null}
 
       {isKioskAccount ? null : (

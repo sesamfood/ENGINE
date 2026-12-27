@@ -16,8 +16,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-
-type OrganizationSignature = { company: string; website: string; slogan: string };
+import {
+  normalizeOrganizationSignature,
+  type OrganizationSignature,
+} from "@/convex/lib/organizationSignature";
 
 export function OrganizationSignatureCard({
   current,
@@ -40,12 +42,13 @@ export function OrganizationSignatureCard({
     <Card className="max-w-4xl">
       <form
         className="contents"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
-          void run(() => setSignature(draft), {
+          const saved = await run(() => setSignature(draft), {
             success: "E-mailsignaturen er gemt",
             failure: "E-mailsignaturen kunne ikke gemmes. Prøv igen.",
           });
+          if (saved) setDraft(normalizeOrganizationSignature(draft));
         }}
       >
       <CardHeader>

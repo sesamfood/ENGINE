@@ -1,12 +1,15 @@
 // The parts of the e-mail signature that are drawn as images, because mail programs only have
 // the fonts on the reader's device. The font is TeX Gyre Heros, a free copy of Helvetica.
 
+/** Filled in behind the text too, because dark mode darkens the table but not the images. */
+export const signatureBackground = "#eaeaea";
+
 /** Sizes in pixels. The stroke makes the letters heavier than bold. */
 export const signatureTextStyles = {
-  name: { size: 20.5, height: 24, stroke: 0.9, color: () => "#000000" },
-  title: { size: 10, height: 13, stroke: 0, color: lighter },
-  company: { size: 11, height: 14, stroke: 0.5, color: (brand: string) => brand },
-  slogan: { size: 8, height: 11, stroke: 0, color: () => "#b4b4b4" },
+  name: { size: 20.5, height: 27, stroke: 0.9, color: () => "#000000" },
+  title: { size: 10, height: 15, stroke: 0, color: lighter },
+  company: { size: 11, height: 16, stroke: 0.5, color: (brand: string) => brand },
+  slogan: { size: 8, height: 12, stroke: 0, color: () => "#b4b4b4" },
 };
 
 export type SignatureTextStyle = keyof typeof signatureTextStyles;
@@ -57,8 +60,13 @@ const widths = new Map(
   ).flatMap(([width, letters]) => [...letters].map((letter) => [letter, width] as const)),
 );
 
+/** Other alphabets, emoji and line breaks are not in the font, so they stay ordinary text. */
+export function canDrawSignatureText(text: string) {
+  return text.length <= 120 && [...text].every((letter) => widths.has(letter));
+}
+
 export function signatureTextWidth(text: string, style: SignatureTextStyle) {
   const { size, stroke } = signatureTextStyles[style];
-  const units = [...text].reduce((sum, letter) => sum + (widths.get(letter) ?? 1000), 0);
+  const units = [...text].reduce((sum, letter) => sum + (widths.get(letter) ?? 0), 0);
   return Math.ceil((units * size) / 1000 + stroke + 1);
 }

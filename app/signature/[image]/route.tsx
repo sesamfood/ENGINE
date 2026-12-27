@@ -7,6 +7,8 @@ import { avatarFrom } from "@/lib/mind/avatar";
 import { drawAvatar } from "@/lib/mind/avatar-art";
 import { avatarViews, hexToRgb } from "@/lib/mind/avatar-canvas";
 import {
+  canDrawSignatureText,
+  signatureBackground,
   signatureTextStyles,
   signatureTextWidth,
   type SignatureTextStyle,
@@ -74,9 +76,10 @@ const icons: Record<string, (brand: string) => React.ReactNode> = {
 const isTextStyle = (name: string): name is SignatureTextStyle =>
   Object.hasOwn(signatureTextStyles, name);
 
+const font = readFile(join(process.cwd(), "assets/fonts/texgyreheros-bold.otf"));
+
 async function textImage(text: string, style: SignatureTextStyle, brand: string) {
   const { size, height, stroke, color } = signatureTextStyles[style];
-  const font = await readFile(join(process.cwd(), "assets/fonts/texgyreheros-bold.otf"));
   return new ImageResponse(
     (
       <div
@@ -86,10 +89,13 @@ async function textImage(text: string, style: SignatureTextStyle, brand: string)
           width: "100%",
           height: "100%",
           paddingLeft: (stroke / 2) * SCALE,
+          // The font sits low in its line. This gives cedillas as much room as accents.
+          paddingBottom: size * 0.14 * SCALE,
           fontFamily: "Heros",
           fontSize: size * SCALE,
           lineHeight: 1,
           whiteSpace: "pre",
+          background: signatureBackground,
           color: color(brand),
           ...(stroke ? { WebkitTextStroke: `${stroke * SCALE}px ${color(brand)}` } : {}),
         }}
@@ -100,7 +106,7 @@ async function textImage(text: string, style: SignatureTextStyle, brand: string)
     {
       width: signatureTextWidth(text, style) * SCALE,
       height: height * SCALE,
-      fonts: [{ name: "Heros", data: font, weight: 700 }],
+      fonts: [{ name: "Heros", data: await font, weight: 700 }],
       headers,
     },
   );
@@ -122,7 +128,7 @@ export async function GET(request: Request, { params }: RouteContext<"/signature
 
   const style = image.replace(/\.png$/, "");
   if (isTextStyle(style)) {
-    if (!text || text.length > 120) return new Response(null, { status: 400 });
+    if (!text || !canDrawSignatureText(text)) return new Response(null, { status: 400 });
     return await textImage(text, style, color);
   }
 
