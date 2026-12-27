@@ -133,13 +133,14 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
     scope: "organization",
     requiredPermissions: ["organization.settings"],
     summary:
-      "Tilpasser organisationens farvetema (automatisk ud fra brandfarver eller fuldt tilpasset farvepalette).",
+      "Tilpasser organisationens farvetema (automatisk ud fra brandfarver eller fuldt tilpasset farvepalette) og den fælles del af brugernes e-mailsignatur.",
     guidance: {
       whenToUse:
         "Når organisationen vil tilpasse appens farver til sin egen visuelle identitet (white-label).",
       questionsToAsk: [
         "Har I en primær brandfarve (hex-kode), eller skal appen bruge standardfarverne?",
         "Vil I bruge automatisk tilstand (3 farver, hvor resten beregnes med læsbar kontrast) eller fuld tilpasset palette (9 farver)?",
+        "Hvilket firmanavn, hvilken hjemmeside og hvilket slogan skal stå i brugernes e-mailsignatur?",
       ],
       recommendedDefaults:
         "Brug mode='automatic' med en tydelig primary-farve, mørk foreground (#18181B) og lys background (#FFFFFF). Det sikrer god kontrast uden manuel farvejustering.",
@@ -222,6 +223,30 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         description: "Kantfarve til kort og inputfelter (kun i mode='custom').",
         constraints: "Påkrævet ved mode='custom'.",
         guidance: "Brug en blød neutral kantfarve med tydelig adskillelse.",
+      },
+      {
+        name: "signatureCompany",
+        type: "string",
+        description: "Firmanavn i brugernes e-mailsignatur. Tomt bruger organisationens navn.",
+        defaultValue: "",
+        constraints: "Højst 80 tegn.",
+        guidance: "Udfyld kun, hvis firmanavnet skal skrives anderledes end organisationens navn.",
+      },
+      {
+        name: "signatureWebsite",
+        type: "string",
+        description: "Hjemmeside i brugernes e-mailsignatur. Tomt udelader linjen.",
+        defaultValue: "",
+        constraints: "Højst 80 tegn. Et domæne som eksempel.dk, eventuelt med sti.",
+        guidance: "Skriv adressen uden https://.",
+      },
+      {
+        name: "signatureSlogan",
+        type: "string",
+        description: "Slogan nederst i brugernes e-mailsignatur. Tomt udelader linjen.",
+        defaultValue: "",
+        constraints: "Højst 80 tegn.",
+        guidance: "Hold det kort. Det vises med store bogstaver.",
       },
     ],
   },

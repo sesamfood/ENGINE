@@ -4,7 +4,7 @@ export const defaultRetention = {
 };
 
 // Change this when the text below changes, so it is clear which version a person has read.
-export const PRIVACY_NOTICE_VERSION = "2026-12-26";
+export const PRIVACY_NOTICE_VERSION = "2026-12-27";
 
 export function addMonths(timestamp: number, months: number) {
   const date = new Date(timestamp);
@@ -31,7 +31,7 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvad gemmer vi, og hvorfor?",
-      body: "Vi bruger fødselsdato, CPR-nummer, adresse, statsborgerskab, skattekort og bankkonto til at udbetale løn, indberette til Skattestyrelsen og kontrollere retten til at arbejde i Danmark. Telefon og nærmeste pårørende bruger vi, hvis der sker noget på arbejdet. Er du under 18 år, gemmer vi også din værges kontaktoplysninger. Vi gemmer din onboarding, så du og din onboarder kan følge med i, hvad du har lært. Vi gemmer også dit navn, din e-mail, din titel, dine timer om ugen, din avatar og de nyheder, du har læst. En log viser, hvem der har set eller ændret dine oplysninger.",
+      body: "Vi bruger fødselsdato, CPR-nummer, adresse, statsborgerskab, skattekort og bankkonto til at udbetale løn, indberette til Skattestyrelsen og kontrollere retten til at arbejde i Danmark. Telefon og nærmeste pårørende bruger vi, hvis der sker noget på arbejdet. Er du under 18 år, gemmer vi også din værges kontaktoplysninger. Vi gemmer din onboarding, så du og din onboarder kan følge med i, hvad du har lært. Vi gemmer også dit navn, din e-mail, din titel, dine timer om ugen, din avatar og de nyheder, du har læst. Skriver du en titel eller et telefonnummer til din e-mailsignatur, gemmer vi også det. En log viser, hvem der har set eller ændret dine oplysninger.",
     },
     {
       title: "Hvad er grundlaget?",
@@ -43,7 +43,7 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvor længe gemmer vi det?",
-      body: `Når du stopper, sletter vi dit telefonnummer og oplysningerne om din pårørende og din værge. Vi sletter løn- og CPR-oplysninger ${monthsText(settings.payrollRetentionMonths)} senere og resten ${monthsText(settings.recordRetentionMonths)} efter, at du er stoppet. Loggen gemmer vi i 13 måneder.`,
+      body: `Når du ikke længere har adgang til systemet, sletter vi titel og telefonnummer fra din e-mailsignatur. Når du stopper, sletter vi dit telefonnummer og oplysningerne om din pårørende og din værge. Vi sletter løn- og CPR-oplysninger ${monthsText(settings.payrollRetentionMonths)} senere og resten ${monthsText(settings.recordRetentionMonths)} efter, at du er stoppet. Loggen gemmer vi i 13 måneder.`,
     },
     {
       title: "Hvad er dine rettigheder?",

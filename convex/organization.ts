@@ -12,6 +12,11 @@ import {
   requireOrganizationAdmin,
 } from "./lib/auth";
 import {
+  getOrganizationSignatureError,
+  normalizeOrganizationSignature,
+  organizationSignatureValidator,
+} from "./lib/organizationSignature";
+import {
   getOrganizationThemeError,
   normalizeOrganizationTheme,
   organizationThemeValidator,
@@ -22,6 +27,7 @@ const ALLOWED_LOGO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 export const organizationBrandingValidator = v.object({
   wideLogoUrl: v.union(v.string(), v.null()),
   theme: v.union(organizationThemeValidator, v.null()),
+  signature: organizationSignatureValidator,
 });
 
 async function requireValidLogo(ctx: MutationCtx, storageId: Id<"_storage">) {
@@ -82,7 +88,11 @@ export async function loadBranding(ctx: QueryCtx, organizationId: string) {
   const wideLogoUrl = asset?.wideLogoStorageId
     ? await ctx.storage.getUrl(asset.wideLogoStorageId)
     : null;
-  return { wideLogoUrl, theme: asset?.theme ?? null };
+  return {
+    wideLogoUrl,
+    theme: asset?.theme ?? null,
+    signature: asset?.signature ?? { company: "", website: "", slogan: "" },
+  };
 }
 
 export const getBranding = query({
@@ -122,6 +132,25 @@ export const setTheme = mutation({
     } else {
       await ctx.db.insert("organizationAssets", { organizationId, theme });
     }
+    return null;
+  },
+});
+
+/** The part of the e-mail signature that is the same for everyone. */
+export const setSignature = mutation({
+  args: organizationSignatureValidator.fields,
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { organizationId } = await requireOrganizationAdmin(ctx);
+    const signature = normalizeOrganizationSignature(args);
+    const error = getOrganizationSignatureError(signature);
+    if (error) throw new ConvexError(error);
+    const asset = await ctx.db
+      .query("organizationAssets")
+      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+      .unique();
+    if (asset) await ctx.db.patch("organizationAssets", asset._id, { signature });
+    else await ctx.db.insert("organizationAssets", { organizationId, signature });
     return null;
   },
 });
@@ -196,7 +225,7 @@ export const removeLogo = mutation({
       .unique();
     if (currentAsset) {
       await preserveStorageOwnership(ctx, organizationId, currentAsset.logoStorageId);
-      if (currentAsset.wideLogoStorageId || currentAsset.theme) {
+      if (currentAsset.wideLogoStorageId || currentAsset.theme || currentAsset.signature) {
         await ctx.db.patch("organizationAssets", currentAsset._id, {
           logoStorageId: undefined,
         });
@@ -259,7 +288,7 @@ export const removeWideLogo = mutation({
 
     if (currentAsset) {
       await preserveStorageOwnership(ctx, organizationId, currentAsset.wideLogoStorageId);
-      if (currentAsset.logoStorageId || currentAsset.theme) {
+      if (currentAsset.logoStorageId || currentAsset.theme || currentAsset.signature) {
         await ctx.db.patch("organizationAssets", currentAsset._id, {
           wideLogoStorageId: undefined,
         });

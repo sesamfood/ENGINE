@@ -21,6 +21,7 @@ import {
 } from "./access";
 import { decryptRecord, encryptRecord } from "./crypto";
 import { recordGroupValidator } from "./schema";
+import { getSignature } from "../signature";
 
 const payrollFields = {
   birthDate: v.string(),
@@ -281,7 +282,7 @@ export const exportData = mutation({
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [location, signoffs, reads, payroll, contact, log] = await Promise.all([
+    const [location, signoffs, reads, payroll, contact, log, signature] = await Promise.all([
       ctx.db.get("locations", employee.locationId),
       ctx.db
         .query("mindSignoffs")
@@ -300,6 +301,7 @@ export const exportData = mutation({
       readRecord(ctx, employee, "payroll"),
       readRecord(ctx, employee, "contact"),
       employeeLog(ctx, employee, 500),
+      userId ? getSignature(ctx, organizationId, userId) : null,
     ]);
     await auditEmployee(ctx, auth, employee._id, "exported", "Oplysningerne blev hentet som fil");
     const date = (at: number | undefined) => (at ? new Date(at).toISOString() : null);
@@ -322,6 +324,7 @@ export const exportData = mutation({
         },
         personOgLoenoplysninger: payroll,
         kontaktoplysninger: contact,
+        emailsignatur: signature && { titel: signature.title, telefon: signature.phone },
         onboarding: signoffs.map((row) => ({
           modul: row.moduleTitle,
           godkendt: date(row.approvedAt),

@@ -6,7 +6,13 @@ import { hasPermission, type PermissionId } from "../auth-permissions";
 import { featureLabels, type FeatureId } from "../features";
 import { integrationRegistry, type IntegrationId } from "../../integrations/registry";
 import {
+  getOrganizationSignatureError,
+  normalizeOrganizationSignature,
+} from "../../convex/lib/organizationSignature";
+import {
   defaultOrganizationTheme,
+  getOrganizationThemeError,
+  normalizeOrganizationTheme,
   type OrganizationTheme,
 } from "../../convex/lib/organizationTheme";
 import {
@@ -571,10 +577,12 @@ async function readSettingsSectionWithRuntime(
           title: section.title,
           scope: section.scope,
           availability,
-          values: (branding.theme ?? defaultOrganizationTheme) as Record<
-            string,
-            unknown
-          >,
+          values: {
+            ...(branding.theme ?? defaultOrganizationTheme),
+            signatureCompany: branding.signature.company,
+            signatureWebsite: branding.signature.website,
+            signatureSlogan: branding.signature.slogan,
+          },
           notes: [
             branding.wideLogoUrl
               ? "Organisationen har et bredt logo uploadet."
@@ -1294,6 +1302,39 @@ async function updateSettingsSectionWithRuntime(
                 accent: String(merged.accent ?? ""),
                 border: String(merged.border ?? ""),
               };
+        const signatureKeys = ["signatureCompany", "signatureWebsite", "signatureSlogan"];
+        const wrongType = signatureKeys.find(
+          (key) => key in changes && typeof changes[key] !== "string",
+        );
+        if (wrongType) {
+          return {
+            ok: false,
+            applied: false,
+            dryRun,
+            section: sectionId,
+            errorCode: "invalid_field_type",
+            message: `Feltet '${wrongType}' skal være tekst.`,
+            availability,
+          };
+        }
+        const signature = normalizeOrganizationSignature({
+          company: String(merged.signatureCompany ?? ""),
+          website: String(merged.signatureWebsite ?? ""),
+          slogan: String(merged.signatureSlogan ?? ""),
+        });
+        const after = {
+          ...theme,
+          signatureCompany: signature.company,
+          signatureWebsite: signature.website,
+          signatureSlogan: signature.slogan,
+        };
+        const changesTheme = Object.keys(changes).some((key) => !signatureKeys.includes(key));
+        const changesSignature = Object.keys(changes).some((key) => signatureKeys.includes(key));
+        // Two mutations save this section, so check both parts before saving either.
+        const problem =
+          (changesTheme && getOrganizationThemeError(normalizeOrganizationTheme(theme))) ||
+          (changesSignature && getOrganizationSignatureError(signature));
+        if (problem) throw new Error(problem);
         if (dryRun) {
           return {
             ok: true,
@@ -1303,11 +1344,14 @@ async function updateSettingsSectionWithRuntime(
             title: section.title,
             availability,
             before,
-            after: theme as Record<string, unknown>,
+            after,
             warnings: warnings.length ? warnings : undefined,
           };
         }
-        await client.mutation(api.organization.setTheme, { theme });
+        if (changesTheme) await client.mutation(api.organization.setTheme, { theme });
+        if (changesSignature) {
+          await client.mutation(api.organization.setSignature, signature);
+        }
         return {
           ok: true,
           applied: true,
@@ -1316,7 +1360,7 @@ async function updateSettingsSectionWithRuntime(
           title: section.title,
           availability,
           before,
-          after: theme as Record<string, unknown>,
+          after,
           warnings: warnings.length ? warnings : undefined,
         };
       }

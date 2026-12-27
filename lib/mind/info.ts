@@ -57,7 +57,7 @@ export function cprMatchesBirthDate(cpr: string, birthDate: string) {
   return cpr.slice(0, 6) === `${day}${rest}` || cpr.slice(0, 6) === `${Number(day) + 60}${rest}`;
 }
 
-const phonePattern = /^\+?[\d ]{8,20}$/;
+export const phonePattern = /^\+?[\d ]{8,20}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isDate(value: string) {

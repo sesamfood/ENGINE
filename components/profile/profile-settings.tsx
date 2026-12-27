@@ -28,13 +28,16 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
+import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
+import { ProfileDetailFields, useProfileDetails } from "@/components/profile/profile-details";
 import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { useKiosk } from "@/components/app-shell";
 import { authClient } from "@/lib/auth-client";
 import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
 import { useShellBoot } from "@/lib/shell-boot";
+import { getUserErrorMessage } from "@/lib/user-errors";
 
 function deletionError(error?: { message?: string }) {
   const message = error?.message;
@@ -57,11 +60,15 @@ export function ProfileSettings() {
   const [nameDraft, setNameDraft] = useState("");
   const nameInitializedFor = useRef<string | null>(null);
   const [namePending, setNamePending] = useState(false);
-  const [nameError, setNameError] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
+  const [nameError, setNameError] = useState(false);
+  const [savedName, setSavedName] = useState<string>();
 
   const [avatarDraft, setAvatarDraft] = useState<AvatarConfig>();
+  const [signaturePrompt, setSignaturePrompt] = useState(false);
 
   const organization = useShellBoot()?.data?.organization;
+  const details = useProfileDetails(Boolean(organization));
   const isKioskAccount = Boolean(useKiosk()?.isKioskAccount);
   const sessionUser = session.data?.user;
   const sessionUserId = sessionUser?.id;
@@ -73,22 +80,42 @@ export function ProfileSettings() {
     window.setTimeout(() => setNameDraft(sessionUserName));
   }, [sessionUserId, sessionUserName]);
 
-  async function saveName() {
+  const nameChanged = nameDraft.trim() !== sessionUserName;
+
+  async function saveProfile() {
     const name = nameDraft.trim();
     if (!name) return;
     setNamePending(true);
-    setNameError(undefined);
+    setSaveError(undefined);
+    setNameError(false);
+    // Two systems hold these fields, so one part can be saved when the other fails.
+    let saved = false;
     try {
-      const result = await authClient.updateUser({ name });
-      if (result.error) {
-        setNameError("Navnet kunne ikke gemmes. Prøv igen.");
-        return;
+      if (details.changed) {
+        await details.save();
+        saved = true;
       }
-      toast.success("Navnet er gemt");
-      router.refresh();
-    } catch {
-      setNameError("Navnet kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.");
+      if (nameChanged) {
+        const result = await authClient.updateUser({ name });
+        if (result.error) {
+          setNameError(true);
+          setSaveError("Navnet kunne ikke gemmes. Prøv igen.");
+          return;
+        }
+        setSavedName(name);
+        saved = true;
+        router.refresh();
+      }
+      toast.success("Oplysningerne er gemt");
+    } catch (error) {
+      setSaveError(
+        getUserErrorMessage(
+          error,
+          "Oplysningerne kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.",
+        ),
+      );
     } finally {
+      if (saved) setSignaturePrompt(true);
       setNamePending(false);
     }
   }
@@ -131,7 +158,13 @@ export function ProfileSettings() {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
-      {avatarDraft ? <AvatarPanel draft={avatarDraft} onDraft={setAvatarDraft} /> : null}
+      {avatarDraft ? (
+        <AvatarPanel
+          draft={avatarDraft}
+          onDraft={setAvatarDraft}
+          onSaved={() => setSignaturePrompt(true)}
+        />
+      ) : null}
       <Card>
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>Profiloplysninger</CardTitle>
@@ -140,9 +173,9 @@ export function ProfileSettings() {
           </CardDescription>
         </CardHeader>
         <CardContent appearance="stacked">
-          {nameError ? (
-            <Alert variant="destructive" id="profile-name-error">
-              <AlertDescription>{nameError}</AlertDescription>
+          {saveError ? (
+            <Alert variant="destructive" id="profile-save-error">
+              <AlertDescription>{saveError}</AlertDescription>
             </Alert>
           ) : null}
           {isKioskAccount ? (
@@ -168,18 +201,18 @@ export function ProfileSettings() {
             className="flex w-full min-w-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              void saveName();
+              void saveProfile();
             }}
           >
-          <Field data-invalid={Boolean(nameError)}>
+          <Field data-invalid={nameError}>
             <FieldLabel htmlFor="profile-name">Navn</FieldLabel>
             <Input
               id="profile-name"
               autoComplete="name"
               value={nameDraft}
               onChange={(event) => setNameDraft(event.target.value)}
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? "profile-name-error" : undefined}
+              aria-invalid={nameError}
+              aria-describedby={nameError ? "profile-save-error" : undefined}
               disabled={namePending}
             />
           </Field>
@@ -187,6 +220,9 @@ export function ProfileSettings() {
             <p className="text-sm text-muted-foreground">E-mail</p>
             <p className="truncate font-medium">{session.data.user.email}</p>
           </div>
+          {details.available ? (
+            <ProfileDetailFields details={details} disabled={namePending} />
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="submit"
@@ -195,17 +231,18 @@ export function ProfileSettings() {
               disabled={
                 namePending ||
                 !nameDraft.trim() ||
-                nameDraft.trim() === session.data.user.name
+                details.invalidPhone ||
+                (!nameChanged && !details.changed)
               }
             >
               {namePending ? <Spinner data-icon="inline-start" /> : null}
-              Gem navn
+              Gem oplysninger
             </Button>
             {!nameDraft.trim() ? (
               <p id="profile-name-hint" className="text-sm text-muted-foreground">
                 Skriv et navn for at gemme.
               </p>
-            ) : nameDraft.trim() === session.data.user.name ? (
+            ) : !nameChanged && !details.changed ? (
               <p id="profile-name-hint" className="text-sm text-muted-foreground">
                 Ingen ændringer at gemme.
               </p>
@@ -216,6 +253,10 @@ export function ProfileSettings() {
           )}
         </CardContent>
       </Card>
+
+      {organization ? (
+        <EmailSignature savedName={savedName} prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
+      ) : null}
 
       {isKioskAccount ? null : (
       <Card>
