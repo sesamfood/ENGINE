@@ -2,11 +2,14 @@
 
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { ArrowRightIcon, CalendarClockIcon, MapPinIcon } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AnnouncementCard } from "@/components/mind/announcement-card";
 import { JourneyProgress, MindPanel, MindTitle } from "@/components/mind/brand";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
+import { NextModule, ownModuleHref } from "@/components/mind/journey";
 import { ModuleRow } from "@/components/mind/module-row";
+import { PixelAvatar } from "@/components/mind/avatar";
 import { LinkButton } from "@/components/mind/link-button";
 import { api } from "@/convex/_generated/api";
 import { dateKey, dateTimeFormatter, daysBetween } from "@/lib/date";
@@ -33,6 +36,7 @@ export function MindHome() {
     ...home.announcements.filter(waiting),
     ...home.announcements.filter((item) => !waiting(item)),
   ];
+  const [next, ...later] = home.journey?.next ?? [];
   const needsInfo = mind.employee !== null && !mind.employee.infoSubmitted;
 
   return (
@@ -63,22 +67,33 @@ export function MindHome() {
                 <>
                   <JourneyProgress
                     progress={home.journey.progress}
+                    waiting={home.journey.waiting}
                     avatar={mind.avatar}
                   />
+                  {next ? (
+                    <NextModule
+                      module={next}
+                      started={home.journey.waiting > 0 || home.journey.progress.done > 0}
+                    />
+                  ) : null}
                   <div className="flex flex-col gap-1">
-                    <h3 className="text-sm font-semibold">Dine næste moduler</h3>
-                    {home.journey.next.map((item) => (
+                    {later.length ? <h3 className="text-sm font-semibold">Derefter</h3> : null}
+                    {later.map((item) => (
                       <ModuleRow
                         key={item.id}
                         module={item}
-                        href={`/mind/modules/${item.id}`}
+                        href={ownModuleHref(item)}
                         detail={
                           item.date ? `${item.stageLabel}, ${dayText(item.date)}` : item.stageLabel
                         }
                       />
                     ))}
-                    {home.journey.next.length ? null : (
-                      <p className="text-sm">Du er igennem alle moduler. Godt gået.</p>
+                    {next ? null : (
+                      <p className="text-sm">
+                        {home.journey.waiting
+                          ? "Du er igennem alle moduler. Nu mangler din onboarder bare at godkende de sidste."
+                          : "Du er igennem alle moduler. Godt gået."}
+                      </p>
                     )}
                   </div>
                   <LinkButton href="/mind/journey" variant="outline">
@@ -91,15 +106,7 @@ export function MindHome() {
               )}
             </MindPanel>
           ) : null}
-          {!mind.employee && mind.showTeam ? (
-            <MindPanel title="Medarbejdere">
-              <p>Følg onboardingen, godkend moduler, og invitér nye medarbejdere.</p>
-              <LinkButton href="/mind/team">
-                Se medarbejdere
-                <ArrowRightIcon data-icon="inline-end" />
-              </LinkButton>
-            </MindPanel>
-          ) : null}
+          {mind.showTeam ? <TeamPanel /> : null}
         </div>
 
         <section className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
@@ -115,6 +122,48 @@ export function MindHome() {
         </section>
       </div>
     </>
+  );
+}
+
+const SHOWN_WAITING = 5;
+
+/** The people who have done their part and now need their onboarder. */
+function TeamPanel() {
+  const mind = useMind();
+  const team = useQuery(api.mind.people.list);
+  if (!team) return null;
+  const waiting = team.employees.filter((employee) => employee.waiting > 0);
+  if (!waiting.length && mind.employee) return null;
+  return (
+    <MindPanel title={waiting.length ? "Klar til godkendelse" : "Medarbejdere"}>
+      {waiting.length ? (
+        <ul className="flex flex-col">
+          {waiting.slice(0, SHOWN_WAITING).map((employee) => (
+            <li key={employee.id}>
+              <Link
+                href={`/mind/team/${employee.id}`}
+                className="flex min-h-14 items-center gap-3 rounded-lg p-2 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                <PixelAvatar config={employee.avatar} className="size-12" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="font-medium wrap-break-word">{employee.name}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {employee.waiting} {employee.waiting === 1 ? "modul" : "moduler"} ·{" "}
+                    {employee.locationName}
+                  </span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>Følg onboardingen, godkend moduler, og invitér nye medarbejdere.</p>
+      )}
+      <LinkButton href="/mind/team" variant={waiting.length ? "outline" : "default"}>
+        Se medarbejdere
+        <ArrowRightIcon data-icon="inline-end" />
+      </LinkButton>
+    </MindPanel>
   );
 }
 

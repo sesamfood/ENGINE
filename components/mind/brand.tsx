@@ -86,9 +86,12 @@ export function Duration({ minutes, className }: { minutes: number; className?: 
 /** The avatar walks along the bar as modules are approved. */
 export function JourneyProgress({
   progress,
+  waiting = 0,
   avatar,
 }: {
   progress: { done: number; total: number; percent: number };
+  /** Modules the onboarder has not signed off yet. */
+  waiting?: number;
   avatar: StoredAvatar | null;
 }) {
   const steps = [...Array(20).keys()];
@@ -111,7 +114,8 @@ export function JourneyProgress({
       <Progress value={progress.percent} size="lg" aria-label="Fremgang i onboarding" />
       <p className="flex justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          {progress.done} af {progress.total} moduler godkendt
+          {progress.done} af {progress.total} moduler gennemført
+          {waiting ? `, ${waiting} venter på onboarder` : null}
         </span>
         <span className="tabular-nums">{progress.percent}%</span>
       </p>

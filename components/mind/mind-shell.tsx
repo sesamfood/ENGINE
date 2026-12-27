@@ -167,7 +167,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
-      {pathname === "/mind/welcome" ? (
+      {pathname === "/mind/welcome" || /^\/mind\/modules\/[^/]+\/start$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
       ) : isMedia ? (
         <MediaFrame>{children}</MediaFrame>

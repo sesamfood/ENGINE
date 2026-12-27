@@ -25,7 +25,7 @@ export function ImageField({
   purpose: "module" | "announcement";
   /** The image already saved, if any. */
   url: string | null;
-  onChange: (storageId: Id<"_storage"> | null) => void;
+  onChange: (storageId: Id<"_storage"> | null, file: File | null) => void;
   onBusy: (busy: boolean) => void;
 }) {
   const generateUploadUrl = useMutation(api.mind.images.generateUploadUrl);
@@ -35,7 +35,7 @@ export function ImageField({
   async function select(next: File | null) {
     setFile(next);
     if (!next) {
-      onChange(null);
+      onChange(null, null);
       return;
     }
     setUploading(true);
@@ -46,10 +46,11 @@ export function ImageField({
           uploadUrl: await generateUploadUrl({ for: purpose }),
           file: next,
         }),
+        next,
       );
     } catch (error) {
       setFile(null);
-      onChange(null);
+      onChange(null, null);
       toast.error(getUserErrorMessage(error, "Billedet kunne ikke uploades. Prøv igen."));
     } finally {
       setUploading(false);
@@ -62,7 +63,7 @@ export function ImageField({
       <div className="flex max-w-md flex-col items-start gap-2">
         {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
         <img src={url} alt="" className="aspect-video w-full rounded-lg bg-muted object-contain" />
-        <Button type="button" variant="outline" onClick={() => onChange(null)}>
+        <Button type="button" variant="outline" onClick={() => onChange(null, null)}>
           Fjern billede
         </Button>
       </div>

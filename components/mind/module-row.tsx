@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronRightIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, HourglassIcon } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { minutesText } from "@/lib/mind/format";
@@ -11,22 +11,31 @@ export type JourneyModule = {
   approvedAt: number | null;
   ticked: number;
   items: number;
+  studiedAt: number | null;
+  quiz: { correct: number; total: number } | null;
 };
 
 export function ModuleRow({
   module,
   href,
   detail,
+  waitingLabel = "Venter på din onboarder",
+  showQuiz = false,
 }: {
   module: JourneyModule;
   href: string;
   detail?: string;
+  /** Shown when the employee is done and the onboarder is not. */
+  waitingLabel?: string;
+  showQuiz?: boolean;
 }) {
   const approved = module.approvedAt !== null;
+  const waiting = !approved && module.studiedAt !== null;
   const facts = [
     detail,
     minutesText(module.minutes),
     module.required ? null : "Valgfrit",
+    showQuiz && module.quiz ? `Quiz ${module.quiz.correct} af ${module.quiz.total}` : null,
     !approved && module.ticked ? `${module.ticked} af ${module.items} punkter` : null,
   ].filter(Boolean);
   return (
@@ -37,10 +46,18 @@ export function ModuleRow({
       <span
         className={cn(
           "flex size-6 shrink-0 items-center justify-center rounded-md border",
-          approved ? "border-success bg-success text-success-foreground" : "border-input",
+          approved
+            ? "border-success bg-success text-success-foreground"
+            : waiting
+              ? "border-primary text-primary"
+              : "border-input",
         )}
       >
-        {approved ? <CheckIcon className="size-4" aria-hidden="true" /> : null}
+        {approved ? (
+          <CheckIcon className="size-4" aria-hidden="true" />
+        ) : waiting ? (
+          <HourglassIcon className="size-4" aria-hidden="true" />
+        ) : null}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span
@@ -50,9 +67,10 @@ export function ModuleRow({
           )}
         >
           {module.title}
-          {approved ? <span className="sr-only"> (godkendt)</span> : null}
+          {approved ? <span className="sr-only"> (gennemført)</span> : null}
         </span>
         <span className="text-sm text-muted-foreground">{facts.join(" · ")}</span>
+        {waiting && waitingLabel ? <span className="text-sm font-medium text-primary">{waitingLabel}</span> : null}
       </span>
       <ChevronRightIcon
         className="size-5 shrink-0 text-muted-foreground group-hover:text-foreground"

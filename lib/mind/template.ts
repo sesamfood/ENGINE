@@ -11,7 +11,12 @@ type TemplateBlock =
       items: { term: string; explanation: string }[];
     }
   | { type: "questions"; items: string[] }
-  | { type: "exercise"; title: string; instructions: string; criteria: string };
+  | { type: "exercise"; title: string; instructions: string; criteria: string }
+  | {
+      type: "quiz";
+      // correct is the index of the right choice.
+      items: { text: string; choices: string[]; correct: number; explanation: string }[];
+    };
 
 type TemplateModule = {
   title: string;
@@ -47,6 +52,17 @@ const exercise = (title: string, instructions: string, criteria: string): Templa
   title,
   instructions,
   criteria,
+});
+const quiz = (
+  ...items: [text: string, choices: string[], correct: number, explanation: string][]
+): TemplateBlock => ({
+  type: "quiz",
+  items: items.map(([text, choices, correct, explanation]) => ({
+    text,
+    choices,
+    correct,
+    explanation,
+  })),
 });
 
 const training =
@@ -107,6 +123,12 @@ export const programTemplate: TemplateStage[] = [
           ["Din Store Lead", "Spørg om alt andet, for eksempel løn, ferie og kontrakt."],
           ["Ingen dumme spørgsmål", "Spørg om alt, og vær nysgerrig. Det er nu, du lærer mest."],
         ]),
+        quiz([
+          "Du har et spørgsmål om din løn. Hvem går du til?",
+          ["Min onboarder", "Min Store Lead", "Den, der har vagten"],
+          1,
+          "Din onboarder hjælper med oplæringen. Løn, ferie og kontrakt er din Store Leads bord.",
+        ]),
       ),
       ready(
         "DNA & Culture",
@@ -127,6 +149,24 @@ export const programTemplate: TemplateStage[] = [
           ["Discipline", "Vi gør de små ting rigtigt hver gang."],
           ["Growth", "Vi lærer, giver feedback og udvikler os sammen."],
         ]),
+        quiz(
+          [
+            "Hvad betyder Precision hos os?",
+            [
+              "Vi arbejder så hurtigt som muligt",
+              "Vi følger standarden, når chefen ser det",
+              "Vi følger standarden, også når ingen kigger",
+            ],
+            2,
+            "Gæsten skal have den samme oplevelse hver gang, uanset hvem der er på arbejde.",
+          ],
+          [
+            "Du er i tvivl om, hvordan en opgave skal løses. Hvad gør du?",
+            ["Jeg spørger", "Jeg gætter", "Jeg venter, til nogen opdager det"],
+            0,
+            "Responsibility betyder, at vi tager ansvar og spørger, når vi er i tvivl.",
+          ],
+        ),
         questions("Hvilken værdi betyder mest for dig, og hvordan vil du vise den på en vagt?"),
       ),
       ready(
@@ -161,6 +201,12 @@ export const programTemplate: TemplateStage[] = [
         checklist("Staff food", [
           ["Reglerne", "Du kender egenbetalingen og reglerne i kodekset."],
           ["Registrér først", "Du registrerer altid maden, før du laver den."],
+        ]),
+        quiz([
+          "Hvornår registrerer du din Staff food?",
+          ["Efter jeg har spist", "Før jeg laver maden", "Når vagten slutter"],
+          1,
+          "Registrér altid først. Så passer lageret, og du glemmer det ikke.",
         ]),
       ),
       ready(
@@ -231,6 +277,20 @@ export const programTemplate: TemplateStage[] = [
         why(
           "Dårlig hygiejne kan gøre gæster syge, give en anmærkning fra Fødevarestyrelsen og se sjusket ud.",
         ),
+        quiz(
+          [
+            "Hvornår skal du bruge handsker?",
+            ["Ved kassen", "Når jeg laver bowls", "Når jeg laver kaffe"],
+            1,
+            "Brug handsker til bowls, juice, sandwich og breakfast. Brug dem ikke ved kassen eller kaffen.",
+          ],
+          [
+            "Du retter på håret midt i en ordre. Hvad gør du?",
+            ["Jeg vasker hænder", "Jeg tørrer hænderne i en klud", "Jeg fortsætter"],
+            0,
+            "Vask hænder, når du har rørt gulv, hår, tøj eller ansigt.",
+          ],
+        ),
         questions("Vil du vise mig en korrekt håndvask?", "Hvilke regler er der for arbejdstøj?"),
       ),
       draft(
@@ -255,6 +315,34 @@ export const programTemplate: TemplateStage[] = [
           ["3-timers-reglen", "Skriv den gældende regel her, før modulet udgives."],
         ]),
         why("Fejl kan gøre gæster syge og give en anmærkning fra Fødevarestyrelsen."),
+        quiz(
+          [
+            "En gæst spørger, om der er nødder i retten, og du er ikke sikker. Hvad gør du?",
+            [
+              "Jeg svarer ud fra, hvad jeg tror",
+              "Jeg siger, at gæsten selv må vurdere det",
+              "Jeg spørger den ansvarlige",
+            ],
+            2,
+            "Vi gætter aldrig om allergener. Find allergenoversigten, og spørg den ansvarlige.",
+          ],
+          [
+            "Hvad betyder FIFO?",
+            [
+              "De ældste varer bruges først",
+              "De nyeste varer bruges først",
+              "De varer, der står forrest, bruges først",
+            ],
+            0,
+            "Først ind, først ud. Så når vi at bruge varerne, før de bliver for gamle.",
+          ],
+          [
+            "Hvor varmt må der højst være på køl?",
+            ["8 grader", "5 grader", "10 grader"],
+            1,
+            "Køl er højst 5 grader, og frost er minus 18 grader eller koldere.",
+          ],
+        ),
         questions(
           "Forklar 3-timers-reglen.",
           "En gæst spørger til et allergen, og du er usikker. Hvad gør du?",
@@ -408,6 +496,12 @@ export const programTemplate: TemplateStage[] = [
           "Calm Communication",
           'Bed tydeligt om hjælp, når du har brug for det. For eksempel: "Vi mangler to ordrer. Jeg tager KDS. Kan du tage bowl? Vi følger op bagefter."',
         ),
+        quiz([
+          "En ordre bliver forsinket. Hvornår siger du det til gæsten?",
+          ["Når gæsten spørger", "Når ordren er klar", "Før gæsten spørger"],
+          2,
+          "Ventetid er lettere at tage, når gæsten ved, hvad der sker.",
+        ]),
         exercise(
           "Bed om hjælp",
           "Spil en situation, hvor der er kø, og du mangler hjælp. Sig højt, hvad du har brug for.",
@@ -719,6 +813,16 @@ export const programTemplate: TemplateStage[] = [
           "Flow under pres",
           "Der kommer kø, en ordre er forkert, og noget løber tør. Tag det i denne rækkefølge: sikkerhed, gæst, kvalitet, tempo.",
         ),
+        quiz([
+          "Der er kø, og en vare er tabt på gulvet, så man kan glide i den. Hvad kommer først?",
+          [
+            "Gæsten, der har ventet længst",
+            "Gulvet, så ingen kommer til skade",
+            "At holde tempoet oppe",
+          ],
+          1,
+          "Rækkefølgen er sikkerhed, gæst, kvalitet og tempo.",
+        ]),
         exercise(
           "Kø, fejl eller forsinkelse",
           "Din onboarder vælger en situation. Vis, hvordan du prioriterer, og sig det højt.",

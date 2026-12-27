@@ -82,6 +82,7 @@
   --grid-cols-content-actions: minmax(0,1fr) auto auto;
   --grid-cols-staff-food-limit: minmax(0,1fr) 10rem;
   --grid-cols-inspection: 1fr 18rem;
+  --grid-cols-inspection-wide: minmax(0,1fr) 21rem;
   --grid-cols-check-field: minmax(8rem,1fr) auto auto;
   --grid-cols-quantity-control: 2.75rem 1fr 2.75rem;
   --grid-cols-integration: minmax(0,1fr) minmax(0,2fr);
@@ -112,6 +113,7 @@
   --spacing-help-search: min(55dvh, 24rem);
   --container-viewport-inset: calc(100vw - 2rem);
   --container-image-crop: min(36rem, max(16rem, calc(100dvh - 20rem)));
+  --spacing-mind-preview: clamp(28rem, calc(100dvh - 25rem), 40rem);
   --spacing-gauge: min(14rem, 100cqw);
   --spacing-field-label: calc(1.375em + 0.5rem);
   --spacing-panel-inset: calc(100% - 2rem);

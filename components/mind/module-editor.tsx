@@ -1,23 +1,89 @@
 "use client";
 
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { ArrowLeftIcon, EyeIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  ChevronDownIcon,
+  CircleHelpIcon,
+  DumbbellIcon,
+  EllipsisVerticalIcon,
+  EyeIcon,
+  HeartIcon,
+  ImageIcon,
+  LinkIcon,
+  ListChecksIcon,
+  MessagesSquareIcon,
+  TextIcon,
+  VideoIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { AppBottomBar } from "@/components/app-bottom-bar";
 import { MindTitle } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
-import { ImageField } from "@/components/mind/image-field";
-import { PageSpinner, Redirect } from "@/components/mind/mind-shell";
-import { MoveButtons } from "@/components/mind/program";
-import { useSave } from "@/components/mind/use-save";
 import { LinkButton } from "@/components/mind/link-button";
+import { PageSpinner, Redirect } from "@/components/mind/mind-shell";
+import {
+  BlockFields,
+  blockProblem,
+  newBlock,
+  withoutEmptyChoices,
+  withoutEmptyRows,
+  type Block,
+  type BlockType,
+  type DraftBlock,
+} from "@/components/mind/module-block-fields";
+import { ModulePlayer, type PlayerModule } from "@/components/mind/module-player";
+import { useSave } from "@/components/mind/use-save";
+import {
+  SortableListRow,
+  sortableListInstructions,
+} from "@/components/organization/sortable-list-row";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -26,48 +92,68 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import { newPlayerState, playerSteps } from "@/lib/mind/player";
+import { cn } from "@/lib/utils";
 
 type Training = NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>;
-type Block = Training["blocks"][number];
-type ImageBlock = Extract<Block, { type: "image" }>;
-// An image block has no file until one is chosen.
-type DraftBlock =
-  | Exclude<Block, ImageBlock>
-  | (Omit<ImageBlock, "storageId"> & { storageId: Id<"_storage"> | null });
 
-const blockTypes: { type: Block["type"]; label: string; help: string }[] = [
-  { type: "text", label: "Tekst", help: "Læses af medarbejderen." },
-  { type: "why", label: "Why", help: "Forklar, hvorfor det er vigtigt." },
-  { type: "checklist", label: "Tjekliste", help: "Onboarderen krydser punkterne af." },
-  { type: "questions", label: "Spørgsmål", help: "Onboarderen krydser af, når I har talt om dem." },
-  { type: "exercise", label: "Øvelse", help: "Onboarderen krydser af, når den er bestået." },
-  { type: "image", label: "Billede", help: "Vises i fuld bredde." },
-  { type: "link", label: "Link", help: "Til en video, en fil eller en anden side." },
+const COVER = "cover";
+const MAX_BLOCKS = 40;
+
+const blockGroups: {
+  title: string;
+  types: { type: BlockType; label: string; help: string; icon: LucideIcon }[];
+}[] = [
+  {
+    title: "Læs og se",
+    types: [
+      { type: "text", label: "Tekst", help: "Et kort afsnit", icon: TextIcon },
+      { type: "why", label: "Why", help: "Hvorfor det er vigtigt", icon: HeartIcon },
+      { type: "image", label: "Billede", help: "Vis, hvordan det ser ud", icon: ImageIcon },
+      { type: "video", label: "Video", help: "Vis, hvordan man gør", icon: VideoIcon },
+      { type: "link", label: "Link", help: "Til en fil eller en side", icon: LinkIcon },
+    ],
+  },
+  {
+    title: "Test",
+    types: [
+      { type: "quiz", label: "Quiz", help: "Svar med det samme", icon: CircleHelpIcon },
+    ],
+  },
+  {
+    title: "Sammen med onboarderen",
+    types: [
+      { type: "checklist", label: "Tjekliste", help: "Punkter, I gennemgår", icon: ListChecksIcon },
+      { type: "questions", label: "Spørgsmål", help: "Noget, I taler om", icon: MessagesSquareIcon },
+      { type: "exercise", label: "Øvelse", help: "Skal bestås på vagten", icon: DumbbellIcon },
+    ],
+  },
 ];
+const blockInfo = new Map(
+  blockGroups.flatMap((group) => group.types).map((info) => [info.type, info]),
+);
 
-function newBlock(type: Block["type"]): DraftBlock {
-  const id = crypto.randomUUID();
-  switch (type) {
+/** One line that tells blocks apart when they are closed. */
+function blockSummary(block: DraftBlock) {
+  switch (block.type) {
     case "text":
-      return { id, type, heading: "", body: "" };
+      return block.heading || block.body;
     case "why":
-      return { id, type, body: "" };
+      return block.body;
     case "checklist":
-      return {
-        id,
-        type,
-        heading: "",
-        items: [{ id: crypto.randomUUID(), term: "", explanation: "" }],
-      };
+      return block.heading || block.items.map((item) => item.term).join(", ");
     case "questions":
-      return { id, type, items: [{ id: crypto.randomUUID(), text: "" }] };
+      return block.items.map((item) => item.text).join(" ");
+    case "quiz":
+      return block.items.map((item) => item.text).join(" ");
     case "exercise":
-      return { id, type, title: "", instructions: "", criteria: "" };
+      return block.title;
     case "image":
-      return { id, type, storageId: null, alt: "", caption: "" };
+      return block.caption || block.alt;
+    case "video":
+      return block.caption;
     case "link":
-      return { id, type, label: "", url: "" };
+      return block.label;
   }
 }
 
@@ -79,31 +165,74 @@ export function MindModuleEditor({ moduleId }: { moduleId: string }) {
 }
 
 function Editor({ training }: { training: Training }) {
+  const router = useRouter();
   const save = useMutation(api.mind.content.saveModule);
   const remove = useMutation(api.mind.content.removeModule);
+  const duplicate = useMutation(api.mind.content.duplicateModule);
   const { pending, run } = useSave();
   const [title, setTitle] = useState(training.title);
   const [summary, setSummary] = useState(training.summary);
   const [minutes, setMinutes] = useState(String(training.minutes));
   const [required, setRequired] = useState(training.required);
   const [blocks, setBlocks] = useState<DraftBlock[]>(training.blocks);
-  const [uploads, setUploads] = useState(0);
+  // Saved files, plus the ones chosen since.
+  const [files, setFiles] = useState(training.images);
+  // Ids of the blocks that are uploading a file.
+  const [uploads, setUploads] = useState<string[]>([]);
   // The version these edits build on. Moves on only when this page saves.
   const [version, setVersion] = useState(training.updatedAt);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
+  const [open, setOpen] = useState<string | null>(training.blocks.length ? null : COVER);
+  const [added, setAdded] = useState<string>();
+  const [preview, setPreview] = useState(newPlayerState);
+  const [previewing, setPreviewing] = useState(false);
   if (saving && training.updatedAt !== version) {
     setSaving(false);
     setVersion(training.updatedAt);
   }
+  const leaving = useLeaveGuard(dirty);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const published = training.status === "published";
+  const count = Number(minutes);
+  const minutesProblem =
+    minutes.trim() && Number.isInteger(count) && count >= 0 && count <= 480
+      ? null
+      : "Skriv et helt tal fra 0 til 480";
+  const titleProblem = title.trim() ? null : "Skriv en titel";
+  const busy = pending || saving || uploads.length > 0;
+  const previewModule: PlayerModule = {
+    title,
+    summary,
+    minutes: minutesProblem ? 0 : count,
+    stageLabel: training.stage?.label ?? null,
+    blocks: (blocks as Block[]).map((block) =>
+      block.type === "quiz" ? { ...block, items: block.items.map(withoutEmptyChoices) } : block,
+    ),
+    images: files,
+  };
 
+  /** Turns the preview to the card being edited. */
+  function show(id: string, item = 0, list = blocks) {
+    const step = playerSteps(list as Block[], {}).findIndex((entry) =>
+      entry.kind === "cover"
+        ? id === COVER
+        : entry.kind === "block"
+          ? entry.block.id === id
+          : entry.blockId === id,
+    );
+    if (step >= 0) setPreview({ index: step + item, answers: {} });
+  }
+  function toggle(id: string) {
+    setAdded(undefined);
+    setOpen(open === id ? null : id);
+    if (open !== id) show(id);
+  }
   function change<T>(set: (value: T) => void) {
     return (value: T) => {
       setDirty(true);
@@ -111,414 +240,552 @@ function Editor({ training }: { training: Training }) {
     };
   }
   const updateBlocks = change(setBlocks);
-  const published = training.status === "published";
+
+  function insert(block: DraftBlock, index: number) {
+    const next = [...blocks];
+    next.splice(index, 0, block);
+    updateBlocks(next);
+    setOpen(block.id);
+    setAdded(block.id);
+    show(block.id, 0, next);
+  }
 
   async function submit(status: Training["status"], success: string) {
-    const count = Number(minutes);
+    const cleaned = blocks.map(withoutEmptyRows);
+    const problem = cleaned.find((block) => blockProblem(block));
+    if (titleProblem || minutesProblem || problem) {
+      const id = titleProblem || minutesProblem || !problem ? COVER : problem.id;
+      setShowProblems(true);
+      setOpen(id);
+      show(id);
+      document.getElementById(`card-${id}`)?.scrollIntoView({ block: "center" });
+      toast.error("Udfyld det, der mangler, før du gemmer");
+      return;
+    }
+    if (status === "published" && !cleaned.length) {
+      toast.error("Tilføj indhold, før du udgiver modulet");
+      return;
+    }
     await run(
       async () => {
-        const images = blocks.filter((block) => block.type === "image" && !block.storageId);
-        if (images.length)
-          throw new Error("Vælg et billede i hver billedblok, eller fjern blokken");
         await save({
           moduleId: training.id,
           expectedUpdatedAt: version,
           content: {
             title,
             summary,
-            minutes: Number.isInteger(count) ? count : -1,
+            minutes: count,
             required,
             status,
-            blocks: blocks as Block[],
+            blocks: cleaned as Block[],
           },
         });
+        setBlocks(cleaned);
         setSaving(true);
         setDirty(false);
+        setShowProblems(false);
       },
       { success, failure: "Modulet kunne ikke gemmes. Prøv igen." },
     );
   }
 
+  const player = (exit?: ReactNode) => (
+    <ModulePlayer
+      exit={exit}
+      module={previewModule}
+      state={preview}
+      onChange={setPreview}
+      onFinish={() => setPreview({ index: Number.MAX_SAFE_INTEGER, answers: preview.answers })}
+    >
+      <h2 className="text-2xl font-semibold">Modulet er slut</h2>
+      <p>
+        Her ser medarbejderen, hvad der skal gennemgås med onboarderen, og kan gå videre til næste
+        modul.
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        className="self-start"
+        onClick={() => setPreview(newPlayerState)}
+      >
+        Start forfra
+      </Button>
+    </ModulePlayer>
+  );
+
   return (
     <>
       <div className="flex flex-col items-start gap-4">
-        <LinkButton href="/mind/program" variant="ghost">
+        <LinkButton
+          href={training.stage ? `/mind/program#${training.stage.id}` : "/mind/program"}
+          variant="ghost"
+        >
           <ArrowLeftIcon data-icon="inline-start" />
           Onboardingplan
         </LinkButton>
-        <div className="flex w-full flex-wrap items-center gap-3">
-          <MindTitle>Redigér modul</MindTitle>
-          {published ? (
-            <Badge variant="success">Udgivet</Badge>
-          ) : (
-            <Badge variant="paused">Kladde</Badge>
-          )}
+        <div className="flex w-full flex-col items-start gap-3">
+          <MindTitle>{title.trim() || "Nyt modul"}</MindTitle>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {published ? (
+              <Badge variant="success">Udgivet</Badge>
+            ) : (
+              <Badge variant="paused">Kladde</Badge>
+            )}
+            {training.stage ? training.stage.label : "Uden for planen"}
+          </div>
         </div>
       </div>
 
-      <form
-        className="flex max-w-4xl flex-col gap-6"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit(training.status, "Modulet er gemt");
-        }}
-      >
-        <section className="rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="module-title">Titel</FieldLabel>
-              <Input
-                id="module-title"
-                value={title}
-                maxLength={100}
-                onChange={(event) => change(setTitle)(event.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="module-summary">Kort beskrivelse</FieldLabel>
-              <Textarea
-                id="module-summary"
-                rows={2}
-                value={summary}
-                maxLength={300}
-                onChange={(event) => change(setSummary)(event.target.value)}
-              />
-            </Field>
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="module-minutes">Varighed i minutter</FieldLabel>
-                <Input
-                  id="module-minutes"
-                  inputMode="numeric"
-                  value={minutes}
-                  maxLength={3}
-                  onChange={(event) => change(setMinutes)(event.target.value)}
-                />
-              </Field>
-              <Field orientation="horizontal">
-                <Switch
-                  id="module-required"
-                  checked={required}
-                  onCheckedChange={change(setRequired)}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="module-required">Skal gennemføres</FieldLabel>
-                  <FieldDescription>Tæller med i medarbejderens fremgang.</FieldDescription>
-                </FieldContent>
-              </Field>
-            </div>
-          </FieldGroup>
-        </section>
+      <div className="grid items-start gap-8 pb-(--spacing-safe-bottom-bar) xl:grid-cols-(--grid-cols-inspection-wide)">
+        <div className="flex min-w-0 flex-col gap-3">
+          <section
+            id={`card-${COVER}`}
+            className="flex flex-col rounded-lg border bg-background p-1"
+          >
+            <CardToggle
+              icon={BookOpenIcon}
+              label="Forside"
+              summary={[
+                summary || "Titel, beskrivelse og varighed",
+                !required && "Valgfrit",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              problem={showProblems ? (titleProblem ?? minutesProblem) : null}
+              open={open === COVER}
+              onToggle={() => toggle(COVER)}
+            />
+            {open === COVER ? (
+              <div className="px-3 pt-3 pb-4 sm:px-4">
+                <FieldGroup>
+                  <Field data-invalid={showProblems && Boolean(titleProblem)}>
+                    <FieldLabel htmlFor="module-title">Titel</FieldLabel>
+                    <Input
+                      id="module-title"
+                      value={title}
+                      maxLength={100}
+                      aria-invalid={showProblems && Boolean(titleProblem)}
+                      onChange={(event) => change(setTitle)(event.target.value)}
+                    />
+                    {showProblems ? <FieldError>{titleProblem}</FieldError> : null}
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="module-summary">Kort beskrivelse (valgfri)</FieldLabel>
+                    <Textarea
+                      id="module-summary"
+                      rows={2}
+                      value={summary}
+                      maxLength={300}
+                      onChange={(event) => change(setSummary)(event.target.value)}
+                    />
+                  </Field>
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <Field data-invalid={Boolean(minutesProblem)}>
+                      <FieldLabel htmlFor="module-minutes">Varighed i minutter</FieldLabel>
+                      <Input
+                        id="module-minutes"
+                        inputMode="numeric"
+                        value={minutes}
+                        maxLength={3}
+                        aria-invalid={Boolean(minutesProblem)}
+                        onChange={(event) => change(setMinutes)(event.target.value)}
+                      />
+                      <FieldError>{minutesProblem}</FieldError>
+                    </Field>
+                    <Field orientation="horizontal">
+                      <Switch
+                        id="module-required"
+                        checked={required}
+                        onCheckedChange={change(setRequired)}
+                      />
+                      <FieldContent>
+                        <FieldLabel htmlFor="module-required">Skal gennemføres</FieldLabel>
+                        <FieldDescription>Tæller med i medarbejderens fremgang.</FieldDescription>
+                      </FieldContent>
+                    </Field>
+                  </div>
+                </FieldGroup>
+              </div>
+            ) : null}
+          </section>
 
-        {blocks.map((block, index) => {
-          const info = blockTypes.find((item) => item.type === block.type);
-          const label = info?.label ?? "";
-          return (
-            <section key={block.id} className="flex flex-col gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-semibold">
-                    {label}
-                  </h2>
-                  <p className="text-sm text-muted-foreground">{info?.help}</p>
-                </div>
-                <div className="flex">
-                  <MoveButtons
-                    name={`blok ${index + 1}, ${label}`}
-                    index={index}
-                    count={blocks.length}
-                    onMove={(to) => {
-                      const next = [...blocks];
-                      next.splice(to, 0, ...next.splice(index, 1));
-                      updateBlocks(next);
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Fjern blok ${index + 1}, ${label}`}
-                    onClick={() => updateBlocks(blocks.filter((item) => item.id !== block.id))}
-                  >
-                    <XIcon />
-                  </Button>
+          <DndContext
+            id="mind-module"
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            accessibility={{ screenReaderInstructions: sortableListInstructions }}
+            onDragEnd={({ active, over }) => {
+              if (!over || active.id === over.id) return;
+              const index = (id: string | number) => blocks.findIndex((block) => block.id === id);
+              updateBlocks(arrayMove(blocks, index(active.id), index(over.id)));
+            }}
+          >
+            <SortableContext
+              items={blocks.map((block) => block.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <ol className="flex flex-col gap-3">
+                {blocks.map((block, index) => {
+                  const info = blockInfo.get(block.type)!;
+                  const label = info.label;
+                  const isOpen = open === block.id;
+                  const uploading = uploads.includes(block.id);
+                  const problem = showProblems ? blockProblem(withoutEmptyRows(block)) : null;
+                  return (
+                    <SortableListRow
+                      key={block.id}
+                      id={block.id}
+                      label={`blok ${index + 1}, ${label}`}
+                      roleDescription="blok, der kan flyttes"
+                      className="flex-wrap"
+                      actions={
+                        <>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`Handlinger for blok ${index + 1}, ${label}`}
+                                />
+                              }
+                            >
+                              <EllipsisVerticalIcon />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-44">
+                              <DropdownMenuGroup>
+                                <DropdownMenuItem
+                                  className="min-h-11"
+                                  disabled={blocks.length >= MAX_BLOCKS || uploading}
+                                  onClick={() => insert(copyBlock(block), index + 1)}
+                                >
+                                  Duplikér
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="min-h-11"
+                                  disabled={index === 0}
+                                  onClick={() => updateBlocks(arrayMove(blocks, index, index - 1))}
+                                >
+                                  Flyt op
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="min-h-11"
+                                  disabled={index === blocks.length - 1}
+                                  onClick={() => updateBlocks(arrayMove(blocks, index, index + 1))}
+                                >
+                                  Flyt ned
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="min-h-11"
+                                  variant="destructive"
+                                  disabled={uploading}
+                                  onClick={() => {
+                                    updateBlocks(blocks.filter((item) => item.id !== block.id));
+                                    toast(`${label} er slettet`, {
+                                      action: {
+                                        label: "Fortryd",
+                                        onClick: () => {
+                                          setDirty(true);
+                                          setBlocks((current) => {
+                                            const next = [...current];
+                                            next.splice(index, 0, block);
+                                            return next;
+                                          });
+                                        },
+                                      },
+                                    });
+                                  }}
+                                >
+                                  Slet
+                                </DropdownMenuItem>
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          {isOpen || uploading ? (
+                            <div
+                              hidden={!isOpen}
+                              className="w-full px-3 pt-2 pb-4 sm:px-4"
+                            >
+                              <BlockFields
+                                block={block}
+                                files={files}
+                                focus={added === block.id}
+                                showProblems={showProblems}
+                                onShowItem={(item) => show(block.id, item)}
+                                onUploading={(isUploading) =>
+                                  setUploads((current) =>
+                                    isUploading
+                                      ? [...current, block.id]
+                                      : current.filter((id) => id !== block.id),
+                                  )
+                                }
+                                onFile={(storageId, file) =>
+                                  setFiles((current) => [
+                                    ...current,
+                                    { storageId, url: URL.createObjectURL(file) },
+                                  ])
+                                }
+                                onChange={(patch) => {
+                                  setDirty(true);
+                                  setPreview((current) => ({ ...current, answers: {} }));
+                                  // Uploads finish later, so this builds on the newest blocks.
+                                  setBlocks((current) =>
+                                    current.map((item) =>
+                                      item.id === block.id
+                                        ? ({ ...item, ...patch } as DraftBlock)
+                                        : item,
+                                    ),
+                                  );
+                                }}
+                              />
+                            </div>
+                          ) : null}
+                        </>
+                      }
+                    >
+                      <CardToggle
+                        id={`card-${block.id}`}
+                        icon={info.icon}
+                        label={label}
+                        summary={uploading ? "Uploader …" : blockSummary(block)}
+                        problem={problem}
+                        open={isOpen}
+                        onToggle={() => toggle(block.id)}
+                      />
+                    </SortableListRow>
+                  );
+                })}
+              </ol>
+            </SortableContext>
+          </DndContext>
+
+          <section className="flex flex-col gap-4 rounded-xl border border-dashed p-4">
+            <h2 className="font-semibold">Tilføj indhold</h2>
+            {blockGroups.map((group) => (
+              <div key={group.title} className="flex flex-col gap-2">
+                <h3 className="text-sm text-muted-foreground">{group.title}</h3>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {group.types.map(({ type, label, help, icon: Icon }) => (
+                    <button
+                      key={type}
+                      type="button"
+                      disabled={blocks.length >= MAX_BLOCKS}
+                      onClick={() => insert(newBlock(type), blocks.length)}
+                      className="flex min-h-14 min-w-0 items-center gap-3 rounded-lg border bg-card px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
+                    >
+                      <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-sm font-medium">{label}</span>
+                        <span className="text-xs text-muted-foreground">{help}</span>
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
-              <BlockFields
-                block={block}
-                images={training.images}
-                onUploading={(busy) => setUploads((count) => count + (busy ? 1 : -1))}
-                onChange={(patch) => {
-                  setDirty(true);
-                  // Uploads finish later, so this builds on the newest blocks.
-                  setBlocks((current) =>
-                    current.map((item) =>
-                      item.id === block.id ? ({ ...item, ...patch } as DraftBlock) : item,
-                    ),
-                  );
-                }}
-              />
-            </section>
-          );
-        })}
+            ))}
+          </section>
 
-        <section className="flex flex-col gap-3 rounded-xl border border-dashed p-4 sm:p-6">
-          <h2 className="font-semibold">Tilføj indhold</h2>
-          <div className="flex flex-wrap gap-2">
-            {blockTypes.map((item) => (
+          <div className="flex flex-wrap gap-2 pt-4">
+            {published ? (
               <Button
-                key={item.type}
                 type="button"
                 variant="outline"
-                onClick={() => updateBlocks([...blocks, newBlock(item.type)])}
+                disabled={busy}
+                onClick={() => void submit("draft", "Modulet er gjort til kladde")}
               >
-                <PlusIcon data-icon="inline-start" />
-                {item.label}
+                Gør til kladde
               </Button>
-            ))}
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || dirty}
+              onClick={() =>
+                void run(
+                  async () => {
+                    const id = await duplicate({ moduleId: training.id });
+                    router.push(`/mind/program/modules/${id}`);
+                  },
+                  {
+                    success: "Modulet er kopieret som kladde",
+                    failure: "Modulet kunne ikke kopieres. Prøv igen.",
+                  },
+                )
+              }
+            >
+              Duplikér modul
+            </Button>
+            <ConfirmButton
+              title="Vil du slette modulet?"
+              description="Det forsvinder fra planen og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt."
+              confirm="Slet modul"
+              onConfirm={() =>
+                run(() => remove({ moduleId: training.id }), {
+                  success: "Modulet er slettet",
+                  failure: "Modulet kunne ikke slettes. Prøv igen.",
+                })
+              }
+            >
+              Slet modul
+            </ConfirmButton>
           </div>
-        </section>
+        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <aside
+          aria-label="Forhåndsvisning"
+          className="hidden flex-col gap-2 xl:sticky xl:top-24 xl:flex"
+        >
+          <p className="text-sm text-muted-foreground">Sådan ser medarbejderen modulet</p>
+          <div className="flex h-(--spacing-mind-preview) flex-col overflow-hidden rounded-3xl border-4 border-foreground">
+            {player()}
+          </div>
+        </aside>
+      </div>
+
+      <AppBottomBar>
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-end gap-2 sm:px-4 lg:px-8">
+          <p role="status" className="mr-auto hidden text-sm text-muted-foreground sm:block">
+            {uploads.length ? "Uploader filer …" : dirty ? "Du har ændringer, der ikke er gemt" : ""}
+          </p>
           <Button
-            type="submit"
+            type="button"
             size="lg"
-            variant={published ? "default" : "outline"}
-            disabled={pending || saving || uploads > 0 || !dirty}
+            variant="ghost"
+            className="mr-auto sm:mr-0 xl:hidden"
+            onClick={() => setPreviewing(true)}
           >
-            {pending ? <Spinner data-icon="inline-start" /> : null}
-            {published ? "Gem ændringer" : "Gem kladde"}
+            <EyeIcon data-icon="inline-start" />
+            Forhåndsvis
           </Button>
           <Button
             type="button"
             size="lg"
-            variant={published ? "outline" : "default"}
-            disabled={pending || saving || uploads > 0}
+            variant={published ? "default" : "outline"}
+            disabled={busy || !dirty}
             onClick={() =>
-              void submit(
-                published ? "draft" : "published",
-                published ? "Modulet er gjort til kladde" : "Modulet er udgivet",
-              )
+              void submit(training.status, published ? "Ændringerne er gemt" : "Kladden er gemt")
             }
           >
-            {published ? "Gør til kladde" : "Udgiv modul"}
+            {pending ? <Spinner data-icon="inline-start" /> : null}
+            {published ? "Gem ændringer" : "Gem kladde"}
           </Button>
-          {dirty ? null : (
-            <LinkButton href={`/mind/modules/${training.id}`} size="lg" variant="ghost">
-              <EyeIcon data-icon="inline-start" />
-              Se modulet
-            </LinkButton>
+          {published ? null : (
+            <Button
+              type="button"
+              size="lg"
+              disabled={busy}
+              onClick={() => void submit("published", "Modulet er udgivet")}
+            >
+              Udgiv
+            </Button>
           )}
-          <ConfirmButton
-            size="lg"
-            className="sm:ml-auto"
-            title="Vil du slette modulet?"
-            description="Det forsvinder fra planen og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt."
-            confirm="Slet modul"
-            onConfirm={() =>
-              run(() => remove({ moduleId: training.id }), {
-                success: "Modulet er slettet",
-                failure: "Modulet kunne ikke slettes. Prøv igen.",
-              })
-            }
-          >
-            Slet modul
-          </ConfirmButton>
         </div>
-      </form>
+      </AppBottomBar>
+
+      <Dialog open={previewing} onOpenChange={setPreviewing}>
+        <DialogContent appearance="preview" showCloseButton={false}>
+          <DialogTitle className="sr-only">Sådan ser medarbejderen modulet</DialogTitle>
+          {player(
+            <DialogClose render={<Button variant="ghost" size="icon" aria-label="Luk" />}>
+              <XIcon />
+            </DialogClose>,
+          )}
+        </DialogContent>
+      </Dialog>
+      {leaving}
     </>
   );
 }
 
-type Patch = Record<string, unknown>;
-
-function BlockFields({
-  block,
-  images,
-  onChange,
-  onUploading,
-}: {
-  block: DraftBlock;
-  images: Training["images"];
-  onChange: (patch: Patch) => void;
-  onUploading: (busy: boolean) => void;
-}) {
-  const line = (key: string, label: string, value: string, maxLength: number, help?: string) => (
-    <Field>
-      <FieldLabel htmlFor={`${block.id}-${key}`}>{label}</FieldLabel>
-      <Input
-        id={`${block.id}-${key}`}
-        value={value}
-        maxLength={maxLength}
-        onChange={(event) => onChange({ [key]: event.target.value })}
-      />
-      {help ? <FieldDescription>{help}</FieldDescription> : null}
-    </Field>
+/** Asks before unsaved changes are lost to a link, a reload or a closed tab. */
+function useLeaveGuard(dirty: boolean) {
+  const router = useRouter();
+  const [href, setHref] = useState<string>();
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const stop = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (!(link instanceof HTMLAnchorElement) || link.target === "_blank") return;
+      if (link.origin !== location.origin || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHref(link.pathname + link.search + link.hash);
+    };
+    window.addEventListener("beforeunload", warn);
+    document.addEventListener("click", stop, { capture: true });
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", stop, { capture: true });
+    };
+  }, [dirty]);
+  return (
+    <AlertDialog open={href !== undefined} onOpenChange={(open) => !open && setHref(undefined)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Vil du forlade modulet uden at gemme?</AlertDialogTitle>
+          <AlertDialogDescription>De ændringer, du ikke har gemt, går tabt.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Bliv her</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => href && router.push(href)}>
+            Forlad uden at gemme
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
-  const area = (key: string, label: string, value: string, maxLength: number) => (
-    <Field>
-      <FieldLabel htmlFor={`${block.id}-${key}`}>{label}</FieldLabel>
-      <Textarea
-        id={`${block.id}-${key}`}
-        value={value}
-        maxLength={maxLength}
-        rows={4}
-        onChange={(event) => onChange({ [key]: event.target.value })}
-      />
-    </Field>
-  );
-  switch (block.type) {
-    case "text":
-      return (
-        <FieldGroup>
-          {line("heading", "Overskrift (valgfri)", block.heading, 120)}
-          {area("body", "Tekst", block.body, 5000)}
-        </FieldGroup>
-      );
-    case "why":
-      return area("body", "Hvorfor er det vigtigt?", block.body, 2000);
-    case "exercise":
-      return (
-        <FieldGroup>
-          {line("title", "Navn", block.title, 120)}
-          {area("instructions", "Hvad skal medarbejderen gøre?", block.instructions, 2000)}
-          {area("criteria", "Hvornår er den bestået?", block.criteria, 1000)}
-        </FieldGroup>
-      );
-    case "link":
-      return (
-        <FieldGroup>
-          {line("label", "Tekst på knappen", block.label, 120)}
-          {line("url", "Link", block.url, 500, "Skal starte med https://")}
-        </FieldGroup>
-      );
-    case "image":
-      return (
-        <FieldGroup>
-          <ImageField
-            label="Billede"
-            purpose="module"
-            url={images.find((image) => image.storageId === block.storageId)?.url ?? null}
-            onChange={(storageId) => onChange({ storageId })}
-            onBusy={onUploading}
-          />
-          {line(
-            "alt",
-            "Billedbeskrivelse",
-            block.alt,
-            200,
-            "Læses højt for dem, der ikke kan se billedet.",
-          )}
-          {line("caption", "Billedtekst (valgfri)", block.caption, 300)}
-        </FieldGroup>
-      );
-    case "checklist": {
-      const { items } = block;
-      const patch = (id: string, change: Partial<(typeof items)[number]>) =>
-        onChange({ items: items.map((item) => (item.id === id ? { ...item, ...change } : item)) });
-      return (
-        <FieldGroup>
-          {line("heading", "Overskrift (valgfri)", block.heading, 120)}
-          <ItemList
-            items={items}
-            add={() =>
-              onChange({
-                items: [...items, { id: crypto.randomUUID(), term: "", explanation: "" }],
-              })
-            }
-            remove={(id) => onChange({ items: items.filter((item) => item.id !== id) })}
-          >
-            {(item, index) => (
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <Input
-                  aria-label={`Punkt ${index + 1}`}
-                  placeholder="Punkt"
-                  value={item.term}
-                  maxLength={120}
-                  onChange={(event) => patch(item.id, { term: event.target.value })}
-                />
-                <Textarea
-                  aria-label={`Forklaring til punkt ${index + 1}`}
-                  placeholder="Forklaring (valgfri)"
-                  value={item.explanation}
-                  maxLength={1000}
-                  rows={2}
-                  onChange={(event) => patch(item.id, { explanation: event.target.value })}
-                />
-              </div>
-            )}
-          </ItemList>
-        </FieldGroup>
-      );
-    }
-    case "questions": {
-      const { items } = block;
-      return (
-        <ItemList
-          items={items}
-          add={() => onChange({ items: [...items, { id: crypto.randomUUID(), text: "" }] })}
-          remove={(id) => onChange({ items: items.filter((item) => item.id !== id) })}
-        >
-          {(item, index) => (
-            <Textarea
-              className="min-w-0 flex-1"
-              aria-label={`Spørgsmål ${index + 1}`}
-              placeholder="Spørgsmål"
-              value={item.text}
-              maxLength={500}
-              rows={2}
-              onChange={(event) =>
-                onChange({
-                  items: items.map((row) =>
-                    row.id === item.id ? { ...row, text: event.target.value } : row,
-                  ),
-                })
-              }
-            />
-          )}
-        </ItemList>
-      );
-    }
-  }
 }
 
-function ItemList<T extends { id: string }>({
-  items,
-  add,
-  remove,
-  children,
+/** A copy with its own ids. */
+function copyBlock(block: DraftBlock): DraftBlock {
+  const id = crypto.randomUUID();
+  if (!("items" in block)) return { ...block, id };
+  return {
+    ...block,
+    id,
+    items: block.items.map((item) => ({ ...item, id: crypto.randomUUID() })),
+  } as DraftBlock;
+}
+
+function CardToggle({
+  id,
+  icon: Icon,
+  label,
+  summary,
+  problem,
+  open,
+  onToggle,
 }: {
-  items: T[];
-  add: () => void;
-  remove: (id: string) => void;
-  children: (item: T, index: number) => ReactNode;
+  id?: string;
+  icon: LucideIcon;
+  label: string;
+  summary: ReactNode;
+  problem: string | null;
+  open: boolean;
+  onToggle: () => void;
 }) {
   return (
-    <div className="flex flex-col items-start gap-3">
-      <ol className="flex w-full flex-col gap-3">
-        {items.map((item, index) => (
-          <li key={item.id} className="flex items-start gap-2">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
-              {index + 1}
-            </span>
-            {children(item, index)}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={`Fjern punkt ${index + 1}`}
-              disabled={items.length === 1}
-              onClick={() => remove(item.id)}
-            >
-              <XIcon />
-            </Button>
-          </li>
-        ))}
-      </ol>
-      <Button type="button" variant="outline" disabled={items.length >= 40} onClick={add}>
-        <PlusIcon data-icon="inline-start" />
-        Tilføj punkt
-      </Button>
-    </div>
+    <button
+      id={id}
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-md px-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+    >
+      <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-medium">{label}</span>
+        {problem ? (
+          <span className="text-sm text-destructive">{problem}</span>
+        ) : summary && !open ? (
+          <span className="truncate text-sm text-muted-foreground">{summary}</span>
+        ) : null}
+      </span>
+      <ChevronDownIcon
+        className={cn("size-5 shrink-0 text-muted-foreground", !open && "-rotate-90")}
+        aria-hidden="true"
+      />
+    </button>
   );
 }

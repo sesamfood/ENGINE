@@ -25,7 +25,7 @@ import { sendResendEmail } from "../lib/resend";
 import { requireOrganizationLocation } from "../lib/locations";
 import { getTestOrganization } from "../lib/testOrganizations";
 import { listScopedLocationOptions } from "../locations";
-import { journeyProgress, signoffItems } from "../../lib/mind/journey";
+import { journeyProgress, signoffItems, waitingModules } from "../../lib/mind/journey";
 import {
   auditEmployee,
   canManage,
@@ -106,6 +106,8 @@ export const list = query({
         onboarderName: v.union(v.string(), v.null()),
         avatar: v.union(avatarValidator, v.null()),
         progress: progressValidator,
+        // Modules the employee has gone through that nobody has signed off yet.
+        waiting: v.number(),
       }),
     ),
     canInvite: v.boolean(),
@@ -150,6 +152,10 @@ export const list = query({
             program.modules,
             new Set(row.approvedModuleIds),
           ),
+          waiting:
+            row.status === "active"
+              ? waitingModules(program.stages, program.modules, row).length
+              : 0,
         })),
       canInvite: auth.permissions.has("mind.people"),
       truncated: rows.length === MAX_EMPLOYEES,
@@ -834,13 +840,18 @@ export const withdrawApproval = mutation({
       args.moduleId,
     );
     if (!signoff?.approvedAt) return null;
+    // With nothing to sign off, the employee has to go through the module again.
+    const restart = signoffItems(training.blocks).length === 0;
     await ctx.db.patch("mindSignoffs", signoff._id, {
       approvedAt: undefined,
       approvedByUserId: undefined,
       approvedByName: undefined,
+      ...(restart ? { studiedAt: undefined, quiz: undefined } : {}),
     });
+    const without = (ids: Id<"mindModules">[] = []) => ids.filter((id) => id !== training._id);
     await ctx.db.patch("mindEmployees", employee._id, {
-      approvedModuleIds: employee.approvedModuleIds.filter((id) => id !== training._id),
+      approvedModuleIds: without(employee.approvedModuleIds),
+      ...(restart ? { studiedModuleIds: without(employee.studiedModuleIds) } : {}),
     });
     // The log keeps who approved it first.
     await auditEmployee(

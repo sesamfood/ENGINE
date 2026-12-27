@@ -25,6 +25,22 @@ export function signoffItems(blocks: readonly Block[]): SignoffItem[] {
   });
 }
 
+type QuizItem = {
+  id: string;
+  text: string;
+  choices: readonly { id: string; text: string }[];
+  correctId: string;
+  explanation: string;
+};
+
+export function quizItems<Item extends QuizItem>(
+  blocks: readonly ({ type: "quiz"; items: Item[] } | { type: string })[],
+): Item[] {
+  return blocks.flatMap((block) =>
+    block.type === "quiz" && "items" in block ? block.items : [],
+  );
+}
+
 type Stage<ModuleId extends string> = {
   id: string;
   kind: "introduction" | "shift" | "checkin";
@@ -57,6 +73,21 @@ export function stageDate(
   if (own) return own;
   if (stage.kind === "checkin" && stage.day) return addDays(startDate, stage.day - 1);
   return stage.kind === "introduction" ? startDate : null;
+}
+
+/** Modules the employee has gone through that wait for the onboarder, in the plan's order. */
+export function waitingModules<ModuleId extends string>(
+  stages: readonly Stage<ModuleId>[],
+  modules: ReadonlyMap<ModuleId, { status: string }>,
+  employee: { approvedModuleIds: readonly ModuleId[]; studiedModuleIds?: readonly ModuleId[] },
+) {
+  const approved = new Set(employee.approvedModuleIds);
+  const studied = new Set(employee.studiedModuleIds);
+  return stages
+    .flatMap((stage) => stage.moduleIds)
+    .filter(
+      (id) => studied.has(id) && !approved.has(id) && modules.get(id)?.status === "published",
+    );
 }
 
 /** Share of the required, published modules that are approved. */

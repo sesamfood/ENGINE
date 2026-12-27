@@ -1,25 +1,43 @@
 "use client";
 
+import {
+  closestCenter,
+  closestCorners,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  pointerWithin,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  EllipsisVerticalIcon,
-  EyeIcon,
-  PencilIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { MindPanel, MindTitle, StageTag } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
+import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner } from "@/components/mind/mind-shell";
 import { OptionSelect } from "@/components/mind/option-select";
 import { useSave } from "@/components/mind/use-save";
-import { LinkButton } from "@/components/mind/link-button";
+import {
+  SortableListRow,
+  sortableListInstructions,
+} from "@/components/organization/sortable-list-row";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,8 +53,10 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -46,35 +66,97 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { minutesText } from "@/lib/mind/format";
+import { stageLabels } from "@/lib/mind/journey";
+import { getUserErrorMessage } from "@/lib/user-errors";
+import { cn } from "@/lib/utils";
 
 type Program = FunctionReturnType<typeof api.mind.content.getProgram>;
-type LabelledStage = Program["stages"][number];
-type Stage = Omit<LabelledStage, "label">;
+type Stage = Omit<Program["stages"][number], "label">;
 type Training = Program["modules"][number];
+type ModuleId = Id<"mindModules">;
+/** Module ids by stage id, plus the ones outside the plan. */
+type Lists = Record<string, ModuleId[]>;
 
+const LOOSE = "loose";
 const kinds = [
   { value: "introduction", label: "Introduktion" },
   { value: "shift", label: "Vagt" },
   { value: "checkin", label: "Check-in på en bestemt dag" },
 ];
 
-function move<T>(list: T[], from: number, to: number) {
-  const next = [...list];
-  next.splice(to, 0, ...next.splice(from, 1));
-  return next;
+/** The module under the pointer, else the stage under it. */
+const underPointer: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  if (!hits.length) return args.pointerCoordinates ? [] : closestCorners(args);
+  const isRow = (id: string | number) =>
+    args.droppableContainers.some((item) => item.id === id && item.data.current?.sortable);
+  const rows = hits.filter((hit) => isRow(hit.id));
+  if (!rows.length) return hits;
+  return closestCenter({
+    ...args,
+    droppableContainers: args.droppableContainers.filter((item) =>
+      rows.some((row) => row.id === item.id),
+    ),
+  });
+};
+
+const countText = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+function newStage(): Stage {
+  return {
+    id: crypto.randomUUID(),
+    kind: "shift",
+    title: "",
+    goal: "",
+    verify: "",
+    day: null,
+    moduleIds: [],
+  };
 }
 
 export function MindProgram() {
   const program = useQuery(api.mind.content.getProgram);
-  const saveProgram = useMutation(api.mind.content.saveProgram);
+  return program ? <Builder program={program} /> : <PageSpinner />;
+}
+
+function Builder({ program }: { program: Program }) {
+  const saveProgram = useMutation(api.mind.content.saveProgram).withOptimisticUpdate(
+    (store, args) => {
+      const current = store.getQuery(api.mind.content.getProgram, {});
+      if (!current) return;
+      const labels = stageLabels(args.stages);
+      store.setQuery(
+        api.mind.content.getProgram,
+        {},
+        {
+          ...current,
+          stages: args.stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
+        },
+      );
+    },
+  );
   const createFromTemplate = useMutation(api.mind.content.createFromTemplate);
+  const duplicate = useMutation(api.mind.content.duplicateModule);
+  const setStatus = useMutation(api.mind.content.setModuleStatus);
   const { pending, run } = useSave();
   const [editing, setEditing] = useState<Stage>();
-  // undefined: closed. null: a module outside the plan.
-  const [creatingIn, setCreatingIn] = useState<string | null>();
-  if (!program) return <PageSpinner />;
+  // The editor links back to the stage its module is in.
+  const [linked] = useState(() => decodeURIComponent(window.location.hash.slice(1)));
+  const [opened, setOpen] = useState<ReadonlySet<string>>();
+  const [drag, setDrag] = useState<{ id: ModuleId; lists: Lists }>();
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  useEffect(() => {
+    if (linked) document.getElementById(linked)?.scrollIntoView({ block: "start" });
+  }, [linked]);
 
   const { modules, canEdit } = program;
+  const first = program.stages.find(({ id }) => id === linked) ?? program.stages[0];
+  const open = opened ?? new Set(first ? [first.id] : []);
+  const byId = new Map(modules.map((item) => [item.id, item]));
   const stages: Stage[] = program.stages.map((stage) => ({
     id: stage.id,
     kind: stage.kind,
@@ -84,84 +166,195 @@ export function MindProgram() {
     day: stage.day,
     moduleIds: stage.moduleIds,
   }));
-  const byId = new Map(modules.map((item) => [item.id, item]));
   const used = new Set(stages.flatMap((stage) => stage.moduleIds));
-  const loose = modules.filter((item) => !used.has(item.id));
-  const drafts = modules.filter((item) => item.status === "draft").length;
+  const saved: Lists = {
+    ...Object.fromEntries(stages.map((stage) => [stage.id, stage.moduleIds])),
+    [LOOSE]: modules.filter((item) => !used.has(item.id)).map((item) => item.id),
+  };
+  const lists = drag?.lists ?? saved;
+  const loose = lists[LOOSE];
+  const drafts = modules.filter((item) => item.status === "draft" && used.has(item.id)).length;
+  const minutes = modules.reduce((sum, item) => sum + (used.has(item.id) ? item.minutes : 0), 0);
+  const allOpen = stages.every((stage) => open.has(stage.id));
 
-  const save = (next: Stage[], success?: string) =>
+  const save = (next: Stage[], success: string) =>
     run(() => saveProgram({ stages: next }), {
       success,
       failure: "Planen kunne ikke gemmes. Prøv igen.",
     });
-  /** Puts the module last in the stage, or outside the plan when it is null. */
-  const place = (id: Id<"mindModules">, stageId: string | null) =>
-    save(
-      stages.map((stage) => {
-        const rest = stage.moduleIds.filter((item) => item !== id);
-        return { ...stage, moduleIds: stage.id === stageId ? [...rest, id] : rest };
-      }),
+  /** Shows the new order at once and saves it behind the scenes. */
+  function reorder(next: Stage[]) {
+    saveProgram({ stages: next }).catch((error: unknown) =>
+      toast.error(getUserErrorMessage(error, "Planen kunne ikke gemmes. Prøv igen.")),
     );
+  }
+  const saveLists = (next: Lists) =>
+    reorder(stages.map((stage) => ({ ...stage, moduleIds: next[stage.id] })));
+  /** Puts the module last in another list. */
+  function moved(from: Lists, id: ModuleId, to: string): Lists {
+    const next = Object.fromEntries(
+      Object.entries(from).map(([key, ids]) => [key, ids.filter((item) => item !== id)]),
+    );
+    return { ...next, [to]: [...next[to], id] };
+  }
+  const listOf = (from: Lists, id: string) =>
+    id in from ? id : Object.keys(from).find((key) => from[key].includes(id as ModuleId));
 
-  const menu = (training: Training, stageId: string | null) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled={pending}
-            aria-label={`Flyt ${training.title}`}
-          />
+  function onDragOver({ active, over }: DragOverEvent) {
+    if (!drag || !over) return;
+    const id = active.id as ModuleId;
+    const from = listOf(drag.lists, id);
+    const to = listOf(drag.lists, String(over.id));
+    // A closed stage takes the module when it is dropped.
+    if (!to || from === to || (to !== LOOSE && !open.has(to))) return;
+    const next = moved(drag.lists, id, to);
+    const position = drag.lists[to].indexOf(over.id as ModuleId);
+    if (position >= 0) next[to] = arrayMove(next[to], next[to].length - 1, position);
+    setDrag({ id, lists: next });
+  }
+
+  function onDragEnd({ active, over }: DragEndEvent) {
+    setDrag(undefined);
+    if (!drag || !over) return;
+    const id = active.id as ModuleId;
+    const to = listOf(drag.lists, String(over.id));
+    if (!to) return;
+    let next = drag.lists;
+    if (!next[to].includes(id)) next = moved(next, id, to);
+    else if (over.id !== to) {
+      const list = next[to];
+      next = { ...next, [to]: arrayMove(list, list.indexOf(id), list.indexOf(over.id as ModuleId)) };
+    }
+    if (stages.some((stage) => next[stage.id].join() !== saved[stage.id].join())) saveLists(next);
+  }
+
+  const row = (id: ModuleId, stageId: string) => {
+    const training = byId.get(id);
+    if (!training) return null;
+    const empty = training.blocks === 0;
+    const published = training.status === "published";
+    if (!canEdit) {
+      return (
+        <li key={id} className="flex min-h-14 items-center rounded-lg border bg-background px-3 py-1">
+          <ModuleText training={training} />
+        </li>
+      );
+    }
+    return (
+      <SortableListRow
+        key={id}
+        id={id}
+        label={training.title}
+        roleDescription="modul, der kan flyttes"
+        actions={
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="ghost" size="icon" aria-label={`Handlinger for ${training.title}`} />
+              }
+            >
+              <EllipsisVerticalIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-56">
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  className="min-h-11"
+                  render={<Link href={`/mind/program/modules/${id}`} />}
+                >
+                  Redigér
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11"
+                  disabled={pending}
+                  onClick={() =>
+                    void run(() => duplicate({ moduleId: id }), {
+                      success: "Modulet er kopieret som kladde",
+                      failure: "Modulet kunne ikke kopieres. Prøv igen.",
+                    })
+                  }
+                >
+                  Duplikér
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11"
+                  disabled={pending || (empty && !published)}
+                  onClick={() =>
+                    void run(
+                      () => setStatus({ moduleId: id, status: published ? "draft" : "published" }),
+                      {
+                        success: published ? "Modulet er gjort til kladde" : "Modulet er udgivet",
+                        failure: "Modulet kunne ikke ændres. Prøv igen.",
+                      },
+                    )
+                  }
+                >
+                  {published ? "Gør til kladde" : "Udgiv"}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                {stages.some((stage) => stage.id !== stageId) ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="min-h-11">Flyt til</DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      {program.stages
+                        .filter((stage) => stage.id !== stageId)
+                        .map((stage) => (
+                          <DropdownMenuItem
+                            key={stage.id}
+                            className="min-h-11"
+                            onClick={() => {
+                              saveLists(moved(saved, id, stage.id));
+                              toast.success(`Flyttet til ${stage.title}`);
+                            }}
+                          >
+                            {stage.title}
+                          </DropdownMenuItem>
+                        ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                {stageId === LOOSE ? null : (
+                  <DropdownMenuItem
+                    className="min-h-11"
+                    onClick={() => saveLists(moved(saved, id, LOOSE))}
+                  >
+                    Tag ud af planen
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       >
-        <EllipsisVerticalIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Flyt til</DropdownMenuLabel>
-          {program.stages
-            .filter((stage) => stage.id !== stageId)
-            .map((stage) => (
-              <DropdownMenuItem
-                key={stage.id}
-                className="min-h-11"
-                onClick={() => void place(training.id, stage.id)}
-              >
-                {stage.title}
-              </DropdownMenuItem>
-            ))}
-        </DropdownMenuGroup>
-        {stageId ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuItem className="min-h-11" onClick={() => void place(training.id, null)}>
-                Tag ud af planen
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+        <Link
+          href={`/mind/program/modules/${id}`}
+          className="flex min-h-12 min-w-0 flex-1 items-center rounded-lg px-1 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
+        >
+          <ModuleText training={training} />
+        </Link>
+      </SortableListRow>
+    );
+  };
 
   return (
     <>
       <MindTitle
         actions={
-          <>
-            <LinkButton href="/mind/journey" size="lg" variant="outline">
-              <EyeIcon data-icon="inline-start" />
-              Se som medarbejder
-            </LinkButton>
-            {canEdit ? (
-              <Button type="button" size="lg" onClick={() => setCreatingIn(null)}>
-                <PlusIcon data-icon="inline-start" />
-                Nyt modul
-              </Button>
-            ) : null}
-          </>
+          stages.length || modules.length ? (
+            <>
+              <LinkButton href="/mind/journey" size="lg" variant="outline">
+                <EyeIcon data-icon="inline-start" />
+                Se som medarbejder
+              </LinkButton>
+              {canEdit ? (
+                <Button type="button" size="lg" onClick={() => setEditing(newStage())}>
+                  <PlusIcon data-icon="inline-start" />
+                  Nyt trin
+                </Button>
+              ) : null}
+            </>
+          ) : null
         }
       >
         Onboardingplan
@@ -169,160 +362,164 @@ export function MindProgram() {
       {canEdit ? null : (
         <p>Planen gælder alle lokationer. Kun brugere med adgang til dem alle kan ændre den.</p>
       )}
-      {drafts ? (
-        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          {drafts === 1 ? "1 modul er en kladde" : `${drafts} moduler er kladder`}. Medarbejderne
-          ser først et modul, når du udgiver det.
-        </p>
-      ) : null}
 
       {!stages.length && !modules.length ? (
-        <section className="flex flex-col items-start gap-4 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
+        <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:p-6">
           <h2 className="text-xl font-semibold">Kom i gang</h2>
           <p className="max-w-2xl">
-            Start med skabelonen: Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage.
-            Moduler om Food safety, maskiner og opskrifter er kladder, så du kan rette dem til jeres
-            egne regler, før de bliver udgivet.
+            Skabelonen har Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage. Moduler
+            om Food safety, maskiner og opskrifter er kladder, så du kan rette dem til jeres egne
+            regler, før de bliver udgivet.
           </p>
           {canEdit ? (
-            <Button
-              type="button"
-              size="lg"
-              disabled={pending}
-              onClick={() =>
-                void run(() => createFromTemplate({}), {
-                  success: "Planen er oprettet",
-                  failure: "Planen kunne ikke oprettes. Prøv igen.",
-                })
-              }
-            >
-              {pending ? <Spinner data-icon="inline-start" /> : null}
-              Opret fra skabelon
-            </Button>
-          ) : null}
-        </section>
-      ) : null}
-
-      <ol className="flex flex-col gap-8">
-        {program.stages.map((stage, index) => {
-          const plain = stages[index];
-          const list = stage.moduleIds.flatMap((id) => byId.get(id) ?? []);
-          return (
-            <li key={stage.id}>
-              <MindPanel
-                title={stage.title}
-                action={
-                  canEdit ? (
-                    <div className="flex">
-                      <MoveButtons
-                        name={stage.title}
-                        index={index}
-                        count={stages.length}
-                        disabled={pending}
-                        onMove={(to) => void save(move(stages, index, to))}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Redigér ${stage.title}`}
-                        onClick={() => setEditing(plain)}
-                      >
-                        <PencilIcon />
-                      </Button>
-                    </div>
-                  ) : null
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="lg"
+                disabled={pending}
+                onClick={() =>
+                  void run(() => createFromTemplate({}), {
+                    success: "Planen er oprettet",
+                    failure: "Planen kunne ikke oprettes. Prøv igen.",
+                  })
                 }
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <p className="max-w-2xl min-w-0 flex-1">{stage.goal}</p>
-                  <StageTag>{stage.label}</StageTag>
-                </div>
-                <ul className="flex flex-col divide-y">
-                  {list.map((training, position) => (
-                    <ModuleLine key={training.id} training={training}>
-                      {canEdit ? (
-                        <>
-                          <MoveButtons
-                            name={training.title}
-                            index={position}
-                            count={list.length}
-                            disabled={pending}
-                            onMove={(to) =>
-                              void save(
-                                stages.map((item) =>
-                                  item.id === stage.id
-                                    ? {
-                                        ...item,
-                                        moduleIds: move(
-                                          list.map(({ id }) => id),
-                                          position,
-                                          to,
-                                        ),
-                                      }
-                                    : item,
-                                ),
-                              )
-                            }
-                          />
-                          {menu(training, stage.id)}
-                        </>
-                      ) : null}
-                    </ModuleLine>
-                  ))}
-                </ul>
-                {canEdit ? (
+                {pending ? <Spinner data-icon="inline-start" /> : null}
+                Opret fra skabelon
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setEditing(newStage())}
+              >
+                Start med en tom plan
+              </Button>
+            </div>
+          ) : null}
+        </section>
+      ) : (
+        <DndContext
+          id="mind-program"
+          sensors={sensors}
+          collisionDetection={underPointer}
+          accessibility={{ screenReaderInstructions: sortableListInstructions }}
+          onDragStart={({ active }) => setDrag({ id: active.id as ModuleId, lists: saved })}
+          onDragOver={onDragOver}
+          onDragEnd={onDragEnd}
+          onDragCancel={() => setDrag(undefined)}
+        >
+          <div className={cn("grid items-start gap-6", loose.length && "xl:grid-cols-(--grid-cols-inspection-wide)")}>
+            <div className="flex min-w-0 flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="text-muted-foreground">
+                  {[
+                    `${stages.length} trin`,
+                    countText(used.size, "modul", "moduler"),
+                    minutesText(minutes),
+                  ].join(" · ")}
+                  {drafts
+                    ? `. ${countText(drafts, "modul er en kladde", "moduler er kladder")}, som medarbejderne ikke kan se endnu.`
+                    : null}
+                </p>
+                {stages.length > 1 ? (
                   <Button
                     type="button"
-                    variant="outline"
-                    className="self-start"
-                    onClick={() => setCreatingIn(stage.id)}
+                    variant="ghost"
+                    onClick={() =>
+                      setOpen(new Set(allOpen ? [] : stages.map((stage) => stage.id)))
+                    }
                   >
-                    <PlusIcon data-icon="inline-start" />
-                    Nyt modul her
+                    {allOpen ? "Skjul alle moduler" : "Vis alle moduler"}
                   </Button>
                 ) : null}
-              </MindPanel>
-            </li>
-          );
-        })}
-      </ol>
-
-      {canEdit && (stages.length || modules.length) ? (
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          className="self-start"
-          onClick={() =>
-            setEditing({
-              id: crypto.randomUUID(),
-              kind: "shift",
-              title: "",
-              goal: "",
-              verify: "",
-              day: null,
-              moduleIds: [],
-            })
-          }
-        >
-          <PlusIcon data-icon="inline-start" />
-          Tilføj trin
-        </Button>
-      ) : null}
-
-      {loose.length ? (
-        <MindPanel title="Ikke i planen">
-          <p>Modulerne her indgår ikke i onboardingen. Flyt dem til et trin for at bruge dem.</p>
-          <ul className="flex flex-col divide-y">
-            {loose.map((training) => (
-              <ModuleLine key={training.id} training={training}>
-                {canEdit && stages.length ? menu(training, null) : null}
-              </ModuleLine>
-            ))}
-          </ul>
-        </MindPanel>
-      ) : null}
+              </div>
+              <ol className="flex flex-col gap-3">
+                {program.stages.map((stage, index) => (
+                  <StageCard
+                    key={stage.id}
+                    stage={stage}
+                    modules={lists[stage.id].flatMap((id) => byId.get(id) ?? [])}
+                    dragging={drag !== undefined}
+                    open={open.has(stage.id)}
+                    onToggle={() => {
+                      const next = new Set(open);
+                      if (!next.delete(stage.id)) next.add(stage.id);
+                      setOpen(next);
+                    }}
+                    menu={
+                      canEdit ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Handlinger for ${stage.title}`}
+                              />
+                            }
+                          >
+                            <EllipsisVerticalIcon />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="min-w-48">
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                className="min-h-11"
+                                onClick={() => setEditing(stages[index])}
+                              >
+                                Redigér trin
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="min-h-11"
+                                disabled={index === 0}
+                                onClick={() => reorder(arrayMove(stages, index, index - 1))}
+                              >
+                                Flyt op
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="min-h-11"
+                                disabled={index === stages.length - 1}
+                                onClick={() => reorder(arrayMove(stages, index, index + 1))}
+                              >
+                                Flyt ned
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null
+                    }
+                  >
+                    <SortableContext
+                      items={lists[stage.id]}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <ul className="flex flex-col gap-2">
+                        {lists[stage.id].map((id) => row(id, stage.id))}
+                      </ul>
+                    </SortableContext>
+                    {canEdit ? <AddModule stageId={stage.id} stageTitle={stage.title} /> : null}
+                  </StageCard>
+                ))}
+              </ol>
+            </div>
+            {loose.length ? (
+              <LoosePanel>
+                <SortableContext items={loose} strategy={verticalListSortingStrategy}>
+                  <ul className="flex flex-col gap-2">{loose.map((id) => row(id, LOOSE))}</ul>
+                </SortableContext>
+              </LoosePanel>
+            ) : null}
+          </div>
+          <DragOverlay>
+            {drag ? (
+              <div className="flex min-h-14 items-center rounded-lg border border-primary bg-background px-4 shadow-lg">
+                <span className="truncate font-medium">{byId.get(drag.id)?.title}</span>
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      )}
 
       {editing ? (
         <StageDialog
@@ -335,11 +532,15 @@ export function MindProgram() {
             const exists = stages.some((item) => item.id === stage.id);
             const done = await save(
               exists
-                ? stages.map((item) => (item.id === stage.id ? stage : item))
+                ? stages.map((item) =>
+                    item.id === stage.id ? { ...stage, moduleIds: item.moduleIds } : item,
+                  )
                 : [...stages, stage],
               "Trinnet er gemt",
             );
-            if (done) setEditing(undefined);
+            if (!done) return;
+            setOpen(new Set([...open, stage.id]));
+            setEditing(undefined);
           }}
           onDelete={async () => {
             const done = await save(
@@ -351,71 +552,151 @@ export function MindProgram() {
           }}
         />
       ) : null}
-      {creatingIn !== undefined ? (
-        <CreateModuleDialog stageId={creatingIn} onClose={() => setCreatingIn(undefined)} />
-      ) : null}
     </>
   );
 }
 
-function ModuleLine({ training, children }: { training: Training; children: ReactNode }) {
+function StageCard({
+  stage,
+  modules,
+  dragging,
+  open,
+  onToggle,
+  menu,
+  children,
+}: {
+  stage: Program["stages"][number];
+  modules: Training[];
+  dragging: boolean;
+  open: boolean;
+  onToggle: () => void;
+  menu: ReactNode;
+  children: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  const drafts = modules.filter((item) => item.status === "draft").length;
+  const minutes = modules.reduce((sum, item) => sum + item.minutes, 0);
   return (
-    <li className="flex flex-wrap items-center justify-between gap-x-3 py-2">
-      <Link
-        href={`/mind/program/modules/${training.id}`}
-        className="flex min-h-11 min-w-48 flex-1 flex-col justify-center rounded-lg outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
-      >
-        <span className="font-medium wrap-break-word">{training.title}</span>
-        <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          {minutesText(training.minutes)}
-          {training.items
-            ? ` · ${training.items} ${training.items === 1 ? "punkt" : "punkter"}`
-            : null}
-          {training.required ? null : " · Valgfrit"}
-          {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
-        </span>
-      </Link>
-      <div className="flex">{children}</div>
+    <li
+      ref={setNodeRef}
+      id={stage.id}
+      className={cn(
+        "flex scroll-mt-24 flex-col rounded-xl bg-card ring-1 ring-foreground/10",
+        dragging && isOver && "ring-2 ring-primary",
+      )}
+    >
+      <div className="flex items-center gap-1 p-2">
+        <h2 className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={onToggle}
+            className="flex min-h-14 w-full items-center gap-3 rounded-lg px-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+          >
+            <ChevronDownIcon
+              className={cn("size-5 shrink-0 text-muted-foreground", !open && "-rotate-90")}
+              aria-hidden="true"
+            />
+            <span className="flex min-w-0 flex-1 flex-col gap-1 py-1">
+              <span className="font-semibold wrap-break-word">{stage.title}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-normal text-muted-foreground">
+                <StageTag>{stage.label}</StageTag>
+                {[
+                  countText(modules.length, "modul", "moduler"),
+                  minutes && minutesText(minutes),
+                  drafts && countText(drafts, "kladde", "kladder"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </span>
+          </button>
+        </h2>
+        {menu}
+      </div>
+      {open ? (
+        <div className="flex flex-col gap-3 px-3 pb-3 sm:px-4 sm:pb-4">
+          {stage.goal ? <p className="max-w-2xl text-sm">{stage.goal}</p> : null}
+          {children}
+        </div>
+      ) : null}
     </li>
   );
 }
 
-export function MoveButtons({
-  name,
-  index,
-  count,
-  disabled,
-  onMove,
-}: {
-  name: string;
-  index: number;
-  count: number;
-  disabled?: boolean;
-  onMove: (to: number) => void;
-}) {
+function LoosePanel({ children }: { children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id: LOOSE });
   return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={`Flyt ${name} op`}
-        disabled={disabled || index === 0}
-        onClick={() => onMove(index - 1)}
-      >
-        <ArrowUpIcon />
+    <div ref={setNodeRef} className="min-w-0 xl:sticky xl:top-24">
+      <MindPanel title="Uden for planen">
+        <p className="text-sm text-muted-foreground">
+          Medarbejderne ser ikke modulerne her. Træk dem til et trin for at bruge dem.
+        </p>
+        {children}
+      </MindPanel>
+    </div>
+  );
+}
+
+function ModuleText({ training }: { training: Training }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col py-1">
+      <span className="font-medium wrap-break-word">{training.title}</span>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        {training.blocks
+          ? [
+              minutesText(training.minutes),
+              training.questions && countText(training.questions, "quizspørgsmål", "quizspørgsmål"),
+              training.items && `${countText(training.items, "punkt", "punkter")} til onboarderen`,
+              !training.required && "Valgfrit",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Intet indhold endnu"}
+        {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
+      </span>
+    </span>
+  );
+}
+
+/** Stays open after each module, so a whole stage can be sketched in one go. */
+function AddModule({ stageId, stageTitle }: { stageId: string; stageTitle: string }) {
+  const create = useMutation(api.mind.content.createModule);
+  const { pending, run } = useSave();
+  const [title, setTitle] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!title.trim()) return;
+        void run(() => create({ title, stageId }), {
+          failure: "Modulet kunne ikke oprettes. Prøv igen.",
+        }).then((done) => {
+          if (done) setTitle("");
+          input.current?.focus();
+        });
+      }}
+    >
+      <Input
+        ref={input}
+        aria-label={`Titel på nyt modul i ${stageTitle}`}
+        placeholder="Titel på nyt modul"
+        value={title}
+        maxLength={100}
+        readOnly={pending}
+        onChange={(event) => setTitle(event.target.value)}
+      />
+      <Button type="submit" variant="outline" disabled={pending || !title.trim()}>
+        {pending ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <PlusIcon data-icon="inline-start" />
+        )}
+        Tilføj
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={`Flyt ${name} ned`}
-        disabled={disabled || index === count - 1}
-        onClick={() => onMove(index + 1)}
-      >
-        <ArrowDownIcon />
-      </Button>
-    </>
+    </form>
   );
 }
 
@@ -516,7 +797,7 @@ function StageDialog({
                 size="lg"
                 disabled={pending}
                 title="Vil du slette trinnet?"
-                description="Modulerne bliver ikke slettet. De lander under Ikke i planen."
+                description="Modulerne bliver ikke slettet. De lander under Uden for planen."
                 confirm="Slet trin"
                 onConfirm={onDelete}
               >
@@ -530,54 +811,6 @@ function StageDialog({
             >
               {pending ? <Spinner data-icon="inline-start" /> : null}
               Gem trin
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function CreateModuleDialog({ stageId, onClose }: { stageId: string | null; onClose: () => void }) {
-  const router = useRouter();
-  const create = useMutation(api.mind.content.createModule);
-  const { pending, run } = useSave();
-  const [title, setTitle] = useState("");
-  return (
-    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent>
-        <form
-          className="flex flex-col gap-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(
-              async () => {
-                const id = await create({ title, stageId });
-                router.push(`/mind/program/modules/${id}`);
-              },
-              { failure: "Modulet kunne ikke oprettes. Prøv igen." },
-            );
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Nyt modul</DialogTitle>
-            <DialogDescription>
-              Modulet starter som kladde. Du udgiver det, når det er klar.
-            </DialogDescription>
-          </DialogHeader>
-          <Field>
-            <FieldLabel htmlFor="module-new-title">Titel</FieldLabel>
-            <Input
-              id="module-new-title"
-              value={title}
-              maxLength={100}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </Field>
-          <DialogFooter>
-            <Button type="submit" size="lg" disabled={pending || !title.trim()}>
-              {pending ? <Spinner data-icon="inline-start" /> : null}
-              Opret modul
             </Button>
           </DialogFooter>
         </form>
