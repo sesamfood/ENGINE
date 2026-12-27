@@ -40,7 +40,7 @@ By default, the deployment name is derived from the current git branch (as `dev/
 
 Vercel builds run `bun run vercel:build` (configured in `vercel.json`):
 
-- **Production** runs `bunx convex deploy --cmd "bun run build"` with your Production `CONVEX_DEPLOY_KEY`.
+- **Production** runs `bunx convex deploy --typecheck=disable --cmd "bun run build"` with your Production `CONVEX_DEPLOY_KEY`.
 - **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists, or creating and seeding it from `dev` on demand) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
 - **`dev` branch** deploys to the default `dev` Convex deployment instead. `.github/workflows/sync-dev-branch.yml` force-resets `dev` to `main` on every push to `main`, so the `dev` preview always runs `main` against the shared dev database. Do not push to `dev` directly; the next sync discards it. Set a Preview `CONVEX_DEPLOY_KEY` scoped to the `dev` branch to a deploy key for the default dev deployment, and add the branch's Vercel URL to `BETTER_AUTH_TRUSTED_ORIGINS` on that deployment.
 

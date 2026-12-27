@@ -17,6 +17,15 @@ import {
   toBranchDeploymentRef,
 } from "./lib/convex-branch-ref";
 
+// `bun run build` already type checks convex/, so the deploy skips its own check.
+const CONVEX_DEPLOY_ARGS = [
+  "convex",
+  "deploy",
+  "--typecheck=disable",
+  "--cmd",
+  "bun run build",
+];
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PREVIEW_RETENTION_DAYS = 5;
 const REFRESH_THRESHOLD_DAYS = 4;
@@ -27,7 +36,7 @@ function printHelp() {
 
 Vercel build entrypoint that deploys Convex and builds Next.js.
 
-- In Production (or non-preview builds), runs \`bunx convex deploy --cmd "bun run build"\`.
+- In Production (or non-preview builds), runs \`bunx convex deploy --typecheck=disable --cmd "bun run build"\`.
 - In Preview builds with CONVEX_ACCESS_TOKEN and CONVEX_PROJECT_ID set, targets
   (or creates and seeds) the isolated per-branch Convex dev deployment \`dev/<branch>\`
   so concurrent Vercel preview deployments never collide on a shared dev deployment.
@@ -382,7 +391,7 @@ async function runIsolatedPreviewBuild(
     console.log(
       `Deploying Convex and building Next.js against "${target.name}" (${target.reference})...`,
     );
-    runInherit("bunx", ["convex", "deploy", "--cmd", "bun run build"], {
+    runInherit("bunx", CONVEX_DEPLOY_ARGS, {
       env: buildConvexChildEnv(targetDeployKey),
     });
   } finally {
@@ -410,7 +419,7 @@ async function main() {
 
   const vercelEnv = (process.env.VERCEL_ENV ?? "").trim().toLowerCase();
   if (vercelEnv !== "preview") {
-    runInherit("bunx", ["convex", "deploy", "--cmd", "bun run build"]);
+    runInherit("bunx", CONVEX_DEPLOY_ARGS);
     return;
   }
 
@@ -420,7 +429,7 @@ async function main() {
     process.env.VERCEL_GIT_COMMIT_REF === "dev" ||
     existingDeployKey.startsWith("preview:")
   ) {
-    runInherit("bunx", ["convex", "deploy", "--cmd", "bun run build"]);
+    runInherit("bunx", CONVEX_DEPLOY_ARGS);
     return;
   }
 
@@ -431,7 +440,7 @@ async function main() {
       "Warning: CONVEX_ACCESS_TOKEN and/or CONVEX_PROJECT_ID are not configured for Vercel Preview. " +
         "Falling back to CONVEX_DEPLOY_KEY, which targets a single shared deployment and can fail when multiple preview deployments run concurrently.",
     );
-    runInherit("bunx", ["convex", "deploy", "--cmd", "bun run build"]);
+    runInherit("bunx", CONVEX_DEPLOY_ARGS);
     return;
   }
 

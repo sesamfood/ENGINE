@@ -89,6 +89,8 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BUILD_ID: buildId,
   },
+  // `bun run build` type checks with TypeScript 7 first, which is much faster.
+  typescript: { ignoreBuildErrors: true },
   experimental: {
     // Pages get their data from Convex, so reusing a visited page's server
     // payload is safe and skips a server round trip on navigation.
