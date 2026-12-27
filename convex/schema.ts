@@ -37,6 +37,7 @@ import {
   foodSafetyValueValidator,
 } from "./lib/foodSafetyValidators";
 import { organizationThemeValidator } from "./lib/organizationTheme";
+import { organizationSignatureValidator } from "./lib/organizationSignature";
 
 import {
   customMetricSpecValidator,
@@ -488,11 +489,21 @@ export default defineSchema({
     .index("by_storageId", ["storageId"])
     .index("by_queuedAt", ["queuedAt"]),
 
+  // What a user adds to their e-mail signature. It goes out with every e-mail they send, so it
+  // is not encrypted like the staff file in SESAM MIND.
+  emailSignatures: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    title: v.string(),
+    phone: v.string(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
   organizationAssets: defineTable({
     organizationId: v.string(),
     logoStorageId: v.optional(v.id("_storage")),
     wideLogoStorageId: v.optional(v.id("_storage")),
     theme: v.optional(organizationThemeValidator),
+    signature: v.optional(organizationSignatureValidator),
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_logoStorageId", ["logoStorageId"])

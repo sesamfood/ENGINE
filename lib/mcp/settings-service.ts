@@ -571,10 +571,12 @@ async function readSettingsSectionWithRuntime(
           title: section.title,
           scope: section.scope,
           availability,
-          values: (branding.theme ?? defaultOrganizationTheme) as Record<
-            string,
-            unknown
-          >,
+          values: {
+            ...(branding.theme ?? defaultOrganizationTheme),
+            signatureCompany: branding.signature.company,
+            signatureWebsite: branding.signature.website,
+            signatureSlogan: branding.signature.slogan,
+          },
           notes: [
             branding.wideLogoUrl
               ? "Organisationen har et bredt logo uploadet."
@@ -1294,6 +1296,12 @@ async function updateSettingsSectionWithRuntime(
                 accent: String(merged.accent ?? ""),
                 border: String(merged.border ?? ""),
               };
+        const signature = {
+          signatureCompany: String(merged.signatureCompany ?? ""),
+          signatureWebsite: String(merged.signatureWebsite ?? ""),
+          signatureSlogan: String(merged.signatureSlogan ?? ""),
+        };
+        const after = { ...theme, ...signature };
         if (dryRun) {
           return {
             ok: true,
@@ -1303,11 +1311,20 @@ async function updateSettingsSectionWithRuntime(
             title: section.title,
             availability,
             before,
-            after: theme as Record<string, unknown>,
+            after,
             warnings: warnings.length ? warnings : undefined,
           };
         }
-        await client.mutation(api.organization.setTheme, { theme });
+        if (Object.keys(changes).some((key) => !(key in signature))) {
+          await client.mutation(api.organization.setTheme, { theme });
+        }
+        if (Object.keys(changes).some((key) => key in signature)) {
+          await client.mutation(api.organization.setSignature, {
+            company: signature.signatureCompany,
+            website: signature.signatureWebsite,
+            slogan: signature.signatureSlogan,
+          });
+        }
         return {
           ok: true,
           applied: true,
@@ -1316,7 +1333,7 @@ async function updateSettingsSectionWithRuntime(
           title: section.title,
           availability,
           before,
-          after: theme as Record<string, unknown>,
+          after,
           warnings: warnings.length ? warnings : undefined,
         };
       }

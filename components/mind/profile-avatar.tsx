@@ -69,9 +69,11 @@ export function ProfileAvatar({
 export function AvatarPanel({
   draft,
   onDraft,
+  onSaved,
 }: {
   draft: AvatarConfig;
   onDraft: (draft: AvatarConfig | undefined) => void;
+  onSaved: () => void;
 }) {
   const save = useMutation(api.mind.journey.saveAvatar);
   const { pending, run } = useSave();
@@ -88,7 +90,9 @@ export function AvatarPanel({
               success: "Din avatar er gemt",
               failure: "Din avatar kunne ikke gemmes. Prøv igen.",
             });
-            if (done) onDraft(undefined);
+            if (!done) return;
+            onDraft(undefined);
+            onSaved();
           }}
         >
           {pending ? <Spinner data-icon="inline-start" /> : null}

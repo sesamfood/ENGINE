@@ -232,6 +232,13 @@ export const administrationFeatures: HelpFeature[] = [
             ],
           },
           {
+            id: "e-mailsignatur",
+            title: "E-mailsignatur",
+            paragraphs: [
+              "Udfyld Firmanavn, Hjemmeside og Slogan nederst på siden, og vælg Gem e-mailsignatur. De vises i den signatur, hver Bruger kopierer under Profil. Tomt Firmanavn bruger organisationens navn. Bed Brugerne kopiere signaturen igen, hvis du ændrer felterne.",
+            ],
+          },
+          {
             id: "sidemenu",
             title: "Sidemenuens rækkefølge",
             steps: [
@@ -508,6 +515,18 @@ export const administrationFeatures: HelpFeature[] = [
             title: "Profil",
             paragraphs: [
               "Profil i kontomenuen viser din avatar, dit navn og din e-mail. Vælg Redigér ved avataren for at ændre den. Den bruges både her og i SESAM MIND. Fra kontomenuen åbner du også Hjælp, Administration og Log ud.",
+            ],
+          },
+          {
+            id: "e-mailsignatur",
+            title: "E-mailsignatur",
+            steps: [
+              "Åbn Profil, udfyld Titel og Telefon under E-mailsignatur, og vælg Gem titel og telefon.",
+              "Vælg Kopiér signatur, og indsæt den under signaturer i dit mailprogram.",
+            ],
+            bullets: [
+              "Når du ændrer navn, avatar, titel eller telefon, bliver du bedt om at kopiere signaturen igen.",
+              "En Administrator udfylder firmanavn, hjemmeside og slogan under Administration → Udseende.",
             ],
           },
           {

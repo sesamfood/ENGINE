@@ -1,0 +1,103 @@
+/* eslint-disable shadcn/no-inline-styles, shadcn/no-raw-colors -- ImageResponse draws a picture and only reads inline styles. */
+import { ImageResponse } from "next/og";
+import { crc32, deflateSync } from "node:zlib";
+import { avatarFrom } from "@/lib/mind/avatar";
+import { drawAvatar } from "@/lib/mind/avatar-art";
+import { avatarViews, hexToRgb } from "@/lib/mind/avatar-canvas";
+
+// The images in e-mail signatures. Mail programs can't draw SVG or a canvas, and recipients
+// aren't signed in, so these are public. The address holds the whole look and nothing about the
+// person, so a sent e-mail keeps its picture. proxy.ts lets every .png address through.
+
+const headers = { "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable" };
+const SCALE = 4;
+
+function chunk(type: string, data: Uint8Array) {
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const chunk = Buffer.alloc(body.length + 8);
+  chunk.writeUInt32BE(data.length, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(body), body.length + 4);
+  return chunk;
+}
+
+/** Encodes RGBA pixels as PNG, enlarged without smoothing. */
+function pixelPng(pixels: Uint8ClampedArray, width: number, height: number) {
+  const row = width * SCALE * 4 + 1;
+  const raw = Buffer.alloc(row * height * SCALE);
+  for (let y = 0; y < height * SCALE; y++) {
+    for (let x = 0; x < width * SCALE; x++) {
+      const from = (Math.floor(y / SCALE) * width + Math.floor(x / SCALE)) * 4;
+      raw.set(pixels.subarray(from, from + 4), y * row + 1 + x * 4);
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width * SCALE, 0);
+  header.writeUInt32BE(height * SCALE, 4);
+  header.set([8, 6], 8);
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const icons: Record<string, (brand: string) => React.ReactNode> = {
+  "phone.png": () => (
+    <path
+      fill="white"
+      d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"
+    />
+  ),
+  "mail.png": (brand) => (
+    <g>
+      <rect x="1" y="4" width="22" height="16" rx="2" fill="white" />
+      <path d="m2 6 10 8 10-8M2 19l7-7M22 19l-7-7" fill="none" stroke={brand} strokeWidth="1.8" />
+    </g>
+  ),
+  "web.png": () => (
+    <g fill="none" stroke="white" strokeWidth="1.8">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20" />
+    </g>
+  ),
+};
+
+export async function GET(request: Request, { params }: RouteContext<"/signature/[image]">) {
+  const { image } = await params;
+  const { brand, ...avatar } = Object.fromEntries(new URL(request.url).searchParams);
+  if (!/^[0-9a-f]{6}$/i.test(brand ?? "")) return new Response(null, { status: 400 });
+  const color = `#${brand}`;
+
+  if (image === "avatar.png") {
+    const { width, height } = avatarViews.full;
+    const pixels = drawAvatar(avatarFrom(avatar), "full", hexToRgb(color));
+    return new Response(pixelPng(pixels, width, height), {
+      headers: { ...headers, "Content-Type": "image/png" },
+    });
+  }
+
+  const icon = Object.hasOwn(icons, image) && icons[image];
+  if (!icon) return new Response(null, { status: 404 });
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 80,
+          height: 80,
+          borderRadius: 40,
+          background: color,
+        }}
+      >
+        <svg width="44" height="44" viewBox="0 0 24 24">
+          {icon(color)}
+        </svg>
+      </div>
+    ),
+    { width: 80, height: 80, headers },
+  );
+}

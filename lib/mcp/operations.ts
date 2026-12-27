@@ -4870,6 +4870,7 @@ export const COVERED_BY_SETTINGS_SERVICE: readonly string[] = [
   "api.features.setEnabled",
   "api.organization.getBranding",
   "api.organization.setTheme",
+  "api.organization.setSignature",
   "api.navigation.getOrder",
   "api.navigation.saveOrder",
   "api.employees.getContext",

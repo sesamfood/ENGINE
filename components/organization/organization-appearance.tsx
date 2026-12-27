@@ -39,6 +39,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useAccess, usePermission } from "@/components/app-shell";
 import { compressImage } from "@/lib/compress-image";
 import { cn } from "@/lib/utils";
+import { OrganizationSignatureCard } from "@/components/organization/organization-signature-card";
 import { OrganizationThemeCard } from "./organization-theme-card";
 import { useActiveOrganization, useSupportSession } from "@/lib/active-organization";
 import { SupportUnavailable } from "@/components/platform/support-unavailable";
@@ -381,6 +382,12 @@ function OrganizationAppearanceContent() {
           onRemove={async () => {
             await removeWideLogo({});
           }}
+        />
+
+        <OrganizationSignatureCard
+          key={JSON.stringify(branding.signature)}
+          current={branding.signature}
+          organizationName={organization.data.name}
         />
       </div>
     </div>

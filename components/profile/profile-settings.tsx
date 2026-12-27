@@ -28,6 +28,7 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
+import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
 import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
@@ -60,6 +61,7 @@ export function ProfileSettings() {
   const [nameError, setNameError] = useState<string>();
 
   const [avatarDraft, setAvatarDraft] = useState<AvatarConfig>();
+  const [signaturePrompt, setSignaturePrompt] = useState(false);
 
   const organization = useShellBoot()?.data?.organization;
   const isKioskAccount = Boolean(useKiosk()?.isKioskAccount);
@@ -85,6 +87,7 @@ export function ProfileSettings() {
         return;
       }
       toast.success("Navnet er gemt");
+      setSignaturePrompt(true);
       router.refresh();
     } catch {
       setNameError("Navnet kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.");
@@ -131,7 +134,13 @@ export function ProfileSettings() {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
-      {avatarDraft ? <AvatarPanel draft={avatarDraft} onDraft={setAvatarDraft} /> : null}
+      {avatarDraft ? (
+        <AvatarPanel
+          draft={avatarDraft}
+          onDraft={setAvatarDraft}
+          onSaved={() => setSignaturePrompt(true)}
+        />
+      ) : null}
       <Card>
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>Profiloplysninger</CardTitle>
@@ -216,6 +225,10 @@ export function ProfileSettings() {
           )}
         </CardContent>
       </Card>
+
+      {organization ? (
+        <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
+      ) : null}
 
       {isKioskAccount ? null : (
       <Card>

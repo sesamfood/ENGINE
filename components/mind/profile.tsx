@@ -12,6 +12,7 @@ import { useMind } from "@/components/mind/mind-shell";
 import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
 import { PrivacyNotice } from "@/components/mind/privacy-notice";
 import { useSave } from "@/components/mind/use-save";
+import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
 import { LinkButton } from "@/components/mind/link-button";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ export function MindProfile() {
   const mind = useMind();
   const [editing, setEditing] = useState<Info>();
   const [draft, setDraft] = useState<AvatarConfig>();
+  const [signaturePrompt, setSignaturePrompt] = useState(false);
   const { employee } = mind;
 
   if (editing) {
@@ -55,7 +57,9 @@ export function MindProfile() {
         />
         <MindTitle sub={employee?.title}>{employee?.name ?? mind.userName}</MindTitle>
       </div>
-      {draft ? <AvatarPanel draft={draft} onDraft={setDraft} /> : null}
+      {draft ? (
+        <AvatarPanel draft={draft} onDraft={setDraft} onSaved={() => setSignaturePrompt(true)} />
+      ) : null}
       {employee ? (
         <>
           <OwnInfo
@@ -85,6 +89,7 @@ export function MindProfile() {
           Du er ikke oprettet som medarbejder i SESAM MIND, så her er ingen personoplysninger.
         </p>
       )}
+      <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
       <MindPanel title="Login">
         <div className="max-w-md">
           <PasswordForm />

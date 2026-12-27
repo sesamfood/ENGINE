@@ -1,5 +1,6 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
 import { getUserAvatar, isSignedInPerson } from "./mind/access";
+import { getSignature } from "./signature";
 import { avatarValidator } from "./mind/schema";
 import { endEmploymentForUser } from "./mind/lifecycle";
 import {
@@ -486,9 +487,11 @@ export async function deleteMemberLocationAccess(
     )
     .unique();
   if (access) await ctx.db.delete("memberLocationAccess", access._id);
-  // The person has left the organization, so their avatar goes too.
+  // The person has left the organization, so their avatar and signature go too.
   const avatar = await getUserAvatar(ctx, organizationId, userId);
   if (avatar) await ctx.db.delete("mindAvatars", avatar._id);
+  const signature = await getSignature(ctx, organizationId, userId);
+  if (signature) await ctx.db.delete("emailSignatures", signature._id);
 }
 
 export const removeMemberLocationAccess = internalMutation({
