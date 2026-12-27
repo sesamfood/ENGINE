@@ -22,8 +22,8 @@ export const linkBlockValidator = v.object({
   url: v.string(),
 });
 
-// The training format. Checklists, questions and exercises are signed off by the
-// onboarder; the rest is reading material.
+// The training format. The employee goes through every block alone. Checklists, questions
+// and exercises are then signed off by the onboarder.
 export const moduleBlockValidator = v.union(
   v.object({
     id: v.string(),
@@ -54,7 +54,27 @@ export const moduleBlockValidator = v.union(
     instructions: v.string(),
     criteria: v.string(),
   }),
+  v.object({
+    id: v.string(),
+    type: v.literal("quiz"),
+    items: v.array(
+      v.object({
+        id: v.string(),
+        text: v.string(),
+        choices: v.array(v.object({ id: v.string(), text: v.string() })),
+        correctId: v.string(),
+        // Shown once the question is answered.
+        explanation: v.string(),
+      }),
+    ),
+  }),
   imageBlockValidator,
+  v.object({
+    id: v.string(),
+    type: v.literal("video"),
+    storageId: v.id("_storage"),
+    caption: v.string(),
+  }),
   linkBlockValidator,
 );
 
@@ -162,7 +182,7 @@ export const mindTables = {
     updatedAt: v.number(),
   }).index("by_organizationId_and_publishAt", ["organizationId", "publishAt"]),
 
-  // One row per image in a module or announcement, so storage cleanup can find it.
+  // One row per image or video in a module or announcement, so storage cleanup can find it.
   mindImages: defineTable({
     organizationId: v.string(),
     ownerId: v.string(),
@@ -210,6 +230,8 @@ export const mindTables = {
     stageDates: v.array(v.object({ stageId: v.string(), date: v.string() })),
     // Mirrors mindSignoffs.approvedAt, so lists can show progress without reading them.
     approvedModuleIds: v.array(v.id("mindModules")),
+    // Mirrors mindSignoffs.studiedAt in the same way.
+    studiedModuleIds: v.optional(v.array(v.id("mindModules"))),
     createdAt: v.number(),
     endedAt: v.optional(v.number()),
   })
@@ -247,6 +269,11 @@ export const mindTables = {
         at: v.number(),
       }),
     ),
+    // When the employee last went through the module, and the quiz questions that were
+    // answered wrong the first time.
+    studiedAt: v.optional(v.number()),
+    quiz: v.optional(v.object({ total: v.number(), missed: v.array(v.string()) })),
+    // Modules without anything to sign off are completed by the employee alone.
     approvedAt: v.optional(v.number()),
     approvedByUserId: v.optional(v.string()),
     approvedByName: v.optional(v.string()),

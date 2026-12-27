@@ -1,16 +1,18 @@
 "use client";
 
 import { useQuery } from "convex-helpers/react/cache/hooks";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, PlayIcon } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
 import type { ReactNode } from "react";
 import { Duration, JourneyProgress, MindTitle, StageTag } from "@/components/mind/brand";
+import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { ModuleRow } from "@/components/mind/module-row";
 import { api } from "@/convex/_generated/api";
 import { dayText, minutesText } from "@/lib/mind/format";
 import { cn } from "@/lib/utils";
 
+type JourneyModule = Stage["modules"][number];
 type Stage = FunctionReturnType<typeof api.mind.journey.forEmployee>["stages"][number];
 
 export function MindJourney() {
@@ -37,6 +39,10 @@ export function MindJourney() {
     .flatMap((stage) => stage.modules)
     .filter((item) => item.required && item.approvedAt === null);
   const minutes = remaining.reduce((sum, item) => sum + item.minutes, 0);
+  const next = journey.stages
+    .flatMap((stage) => stage.modules)
+    .find((item) => item.approvedAt === null && item.studiedAt === null);
+  const started = journey.waiting > 0 || journey.progress.done > 0;
   const people = [
     journey.onboarderName && `Din onboarder er ${journey.onboarderName}.`,
     journey.storeLeadName && `Din Store Lead er ${journey.storeLeadName}.`,
@@ -47,29 +53,63 @@ export function MindJourney() {
       <MindTitle sub="Timeline">Mind Camp</MindTitle>
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke.
+          Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at
+          prøve det. Der bliver ikke gemt noget.
         </p>
       ) : (
         <section className="grid items-center gap-6 rounded-xl bg-card p-4 ring-1 ring-foreground/10 md:grid-cols-2">
-          <JourneyProgress progress={journey.progress} avatar={mind.avatar} />
-          <div className="flex flex-col gap-1">
-            <p className="text-lg font-semibold">
-              {remaining.length
-                ? `${remaining.length} ${remaining.length === 1 ? "modul" : "moduler"} tilbage, cirka ${minutesText(minutes)}`
-                : "Alle moduler er godkendt"}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {people.join(" ")} Dine moduler bliver godkendt af din onboarder.
-            </p>
+          <JourneyProgress
+            progress={journey.progress}
+            waiting={journey.waiting}
+            avatar={mind.avatar}
+          />
+          <div className="flex flex-col items-start gap-3">
+            <div className="flex flex-col gap-1">
+              <p className="text-lg font-semibold">
+                {remaining.length
+                  ? `${remaining.length} ${remaining.length === 1 ? "modul" : "moduler"} tilbage, cirka ${minutesText(minutes)}`
+                  : "Alle moduler er gennemført"}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {people.join(" ")} Læs modulerne før vagten. Så er du klar, når din onboarder
+                gennemgår dem med dig.
+              </p>
+            </div>
+            {next ? <NextModule module={next} started={started} /> : null}
           </div>
         </section>
       )}
       <Timeline
         stages={journey.stages}
-        moduleHref={(id) => `/mind/modules/${id}`}
+        moduleHref={ownModuleHref}
         currentLabel={journey.preview ? undefined : "Du er her"}
       />
     </>
+  );
+}
+
+/** New modules open straight in the player. The rest open as an overview. */
+export function ownModuleHref(item: Pick<JourneyModule, "id" | "studiedAt" | "approvedAt">) {
+  const path = `/mind/modules/${item.id}`;
+  return item.studiedAt === null && item.approvedAt === null ? `${path}/start` : path;
+}
+
+export function NextModule({
+  module,
+  started,
+}: {
+  module: Pick<JourneyModule, "id" | "title" | "studiedAt" | "approvedAt">;
+  started: boolean;
+}) {
+  return (
+    <LinkButton
+      href={ownModuleHref(module)}
+      size="lg"
+      className="h-auto min-h-12 max-w-full whitespace-normal"
+    >
+      <PlayIcon data-icon="inline-start" />
+      {started ? "Fortsæt" : "Start"}: {module.title}
+    </LinkButton>
   );
 }
 
@@ -79,15 +119,15 @@ export function Timeline({
   moduleHref,
   renderDate,
   currentLabel,
-  showVerify = false,
+  forOnboarder = false,
 }: {
   stages: Stage[];
-  moduleHref: (id: string) => string;
+  moduleHref: (module: JourneyModule) => string;
   renderDate?: (stage: Stage) => ReactNode;
   /** Marks the first unfinished stage. Left out when nobody is going through the plan. */
   currentLabel?: string;
-  /** Shows what the onboarder must see before the stage counts as learned. */
-  showVerify?: boolean;
+  /** Adds quiz results and what to see before the stage counts as learned. */
+  forOnboarder?: boolean;
 }) {
   const current =
     currentLabel && stages.find((stage) => stage.modules.length && !stage.completed)?.id;
@@ -110,7 +150,8 @@ export function Timeline({
                 stage={stage}
                 number={number}
                 currentLabel={stage.id === current ? currentLabel : undefined}
-                verify={showVerify ? stage.verify : ""}
+                open={stage.id === (current ?? stages[0].id)}
+                forOnboarder={forOnboarder}
                 moduleHref={moduleHref}
                 date={renderDate?.(stage)}
               />
@@ -126,22 +167,24 @@ function StageItem({
   stage,
   number,
   currentLabel,
-  verify,
+  open,
+  forOnboarder,
   moduleHref,
   date,
 }: {
   stage: Stage;
   number: number;
   currentLabel?: string;
-  verify: string;
-  moduleHref: (id: string) => string;
+  open: boolean;
+  forOnboarder: boolean;
+  moduleHref: (module: JourneyModule) => string;
   date?: ReactNode;
 }) {
-  const modules = stage.modules.map((item) => (
-    <li key={item.id}>
-      <ModuleRow module={item} href={moduleHref(item.id)} />
-    </li>
-  ));
+  const verify = forOnboarder ? stage.verify : "";
+  const done = stage.modules.filter((item) => item.approvedAt !== null).length;
+  const waiting = stage.modules.filter(
+    (item) => item.approvedAt === null && item.studiedAt !== null,
+  ).length;
   return (
     <li
       aria-current={currentLabel ? "step" : undefined}
@@ -185,17 +228,36 @@ function StageItem({
           <span className="font-semibold">Det skal du se:</span> {verify}
         </p>
       ) : null}
-      {!modules.length ? (
+      {!stage.modules.length ? (
         <p className="text-sm text-muted-foreground">Modulerne er ikke klar endnu.</p>
-      ) : stage.completed ? (
-        <details>
-          <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-lg text-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring">
-            Vis {modules.length} {modules.length === 1 ? "modul" : "moduler"}
-          </summary>
-          <ul>{modules}</ul>
-        </details>
       ) : (
-        <ul>{modules}</ul>
+        <details open={open} className="group/modules">
+          <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <ChevronDownIcon
+              className="size-4 -rotate-90 group-open/modules:rotate-0"
+              aria-hidden="true"
+            />
+            {stage.modules.length} {stage.modules.length === 1 ? "modul" : "moduler"}
+            {done && !stage.completed ? `, ${done} gennemført` : null}
+            {waiting ? (
+              <span className="text-primary">
+                {forOnboarder ? `${waiting} klar til godkendelse` : `${waiting} venter`}
+              </span>
+            ) : null}
+          </summary>
+          <ul>
+            {stage.modules.map((item) => (
+              <li key={item.id}>
+                <ModuleRow
+                  module={item}
+                  href={moduleHref(item)}
+                  showQuiz={forOnboarder}
+                  waitingLabel={forOnboarder ? "Klar til godkendelse" : undefined}
+                />
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </li>
   );

@@ -2,16 +2,23 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
 import { requireAllLocationAccess } from "../lib/auth";
-import { signoffItems, stageLabels } from "../../lib/mind/journey";
+import { quizItems, signoffItems, stageLabels } from "../../lib/mind/journey";
 import { programTemplate } from "../../lib/mind/template";
 import { requireMind, requireText } from "./access";
 import { syncImages } from "./images";
-import { imageUrls, loadProgram } from "./journey";
-import { moduleBlockValidator, moduleContentFields, stageValidator } from "./schema";
+import { fileUrls, loadProgram } from "./journey";
+import {
+  moduleBlockValidator,
+  moduleContentFields,
+  moduleStatusValidator,
+  stageValidator,
+} from "./schema";
 
 const MAX_STAGES = 40;
 const MAX_BLOCKS = 40;
 const MAX_ITEMS = 40;
+const MAX_MODULES = 200;
+const MAX_CHOICES = 6;
 
 // The plan is shared by all locations, so it takes access to all of them.
 export async function requireEditor(ctx: MutationCtx) {
@@ -31,7 +38,10 @@ export const getProgram = query({
         minutes: v.number(),
         required: v.boolean(),
         status: moduleContentFields.status,
+        // Points for the onboarder, quiz questions and blocks in the module.
         items: v.number(),
+        questions: v.number(),
+        blocks: v.number(),
       }),
     ),
     canEdit: v.boolean(),
@@ -50,6 +60,8 @@ export const getProgram = query({
           required: row.required,
           status: row.status,
           items: signoffItems(row.blocks).length,
+          questions: quizItems(row.blocks).length,
+          blocks: row.blocks.length,
         }))
         .sort((a, b) => a.title.localeCompare(b.title, "da")),
       canEdit: auth.locationScope.all,
@@ -164,6 +176,42 @@ function cleanBlock(block: Block): Block {
         instructions: requireText(block.instructions, "Instruktion", 2_000),
         criteria: requireText(block.criteria, "Krav for at bestå", 1_000),
       };
+    case "quiz":
+      return {
+        id,
+        type: block.type,
+        items: requireItems(block.items, "Quizzen").map((item) => {
+          if (item.choices.length < 2 || item.choices.length > MAX_CHOICES) {
+            throw new ConvexError(
+              `Et quizspørgsmål skal have mellem 2 og ${MAX_CHOICES} svarmuligheder`,
+            );
+          }
+          const choices = item.choices.map((choice) => ({
+            id: requireText(choice.id, "Id", 60),
+            text: requireText(choice.text, "Svarmulighed", 200),
+          }));
+          if (new Set(choices.map((choice) => choice.id)).size !== choices.length) {
+            throw new ConvexError("To svar har samme id. Genindlæs siden, og prøv igen");
+          }
+          if (!choices.some((choice) => choice.id === item.correctId)) {
+            throw new ConvexError("Markér det rigtige svar på alle quizspørgsmål");
+          }
+          return {
+            id: requireText(item.id, "Id", 60),
+            text: requireText(item.text, "Quizspørgsmål", 300),
+            choices,
+            correctId: item.correctId,
+            explanation: requireText(item.explanation, "Forklaring", 500, false),
+          };
+        }),
+      };
+    case "video":
+      return {
+        id,
+        type: block.type,
+        storageId: block.storageId,
+        caption: requireText(block.caption, "Videotekst", 300, false),
+      };
     case "image":
       return {
         id,
@@ -219,6 +267,37 @@ function cleanModule(input: Infer<typeof contentValidator>) {
   };
 }
 
+function fileIds(blocks: Block[], type: "image" | "video") {
+  return blocks.flatMap((block) => (block.type === type ? [block.storageId] : []));
+}
+
+async function syncModuleFiles(
+  ctx: MutationCtx,
+  organizationId: string,
+  moduleId: Id<"mindModules">,
+  blocks: Block[],
+) {
+  await syncImages(
+    ctx,
+    organizationId,
+    moduleId,
+    fileIds(blocks, "image"),
+    fileIds(blocks, "video"),
+  );
+}
+
+async function getOwnModule(
+  ctx: MutationCtx,
+  organizationId: string,
+  moduleId: Id<"mindModules">,
+) {
+  const row = await ctx.db.get("mindModules", moduleId);
+  if (!row || row.organizationId !== organizationId) {
+    throw new ConvexError("Modulet blev ikke fundet");
+  }
+  return row;
+}
+
 export const getModuleForEdit = query({
   args: { moduleId: v.string() },
   returns: v.union(
@@ -228,6 +307,8 @@ export const getModuleForEdit = query({
       images: v.array(v.object({ storageId: v.id("_storage"), url: v.string() })),
       updatedAt: v.number(),
       updatedByName: v.string(),
+      // Where the module sits in the plan, if it is there.
+      stage: v.union(v.object({ id: v.string(), label: v.string() }), v.null()),
       canEdit: v.boolean(),
     }),
     v.null(),
@@ -237,6 +318,8 @@ export const getModuleForEdit = query({
     const id = ctx.db.normalizeId("mindModules", args.moduleId);
     const row = id && (await ctx.db.get("mindModules", id));
     if (!row || row.organizationId !== auth.organizationId) return null;
+    const { stages } = await loadProgram(ctx, auth.organizationId);
+    const stage = stages.find((item) => item.moduleIds.includes(row._id));
     return {
       id: row._id,
       title: row.title,
@@ -245,12 +328,10 @@ export const getModuleForEdit = query({
       required: row.required,
       status: row.status,
       blocks: row.blocks,
-      images: await imageUrls(
-        ctx,
-        row.blocks.flatMap((block) => (block.type === "image" ? [block.storageId] : [])),
-      ),
+      images: await fileUrls(ctx, row.blocks),
       updatedAt: row.updatedAt,
       updatedByName: row.updatedByName,
+      stage: stage ? { id: stage.id, label: stageLabels(stages).get(stage.id) ?? "" } : null,
       canEdit: auth.locationScope.all,
     };
   },
@@ -262,7 +343,9 @@ export const createModule = mutation({
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
     const { stages, modules } = await loadProgram(ctx, auth.organizationId);
-    if (modules.size >= 200) throw new ConvexError("Der kan højst være 200 moduler");
+    if (modules.size >= MAX_MODULES) {
+      throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+    }
     const moduleId = await ctx.db.insert("mindModules", {
       organizationId: auth.organizationId,
       title: requireText(args.title, "Titel", 100),
@@ -289,6 +372,62 @@ export const createModule = mutation({
   },
 });
 
+/** Copies a module as a draft and puts the copy right after it in the plan. */
+export const duplicateModule = mutation({
+  args: { moduleId: v.id("mindModules") },
+  returns: v.id("mindModules"),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
+    const { stages, modules } = await loadProgram(ctx, auth.organizationId);
+    if (modules.size >= MAX_MODULES) {
+      throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+    }
+    const copyId = await ctx.db.insert("mindModules", {
+      organizationId: auth.organizationId,
+      title: `${row.title.slice(0, 92)} (kopi)`,
+      summary: row.summary,
+      minutes: row.minutes,
+      required: row.required,
+      status: "draft",
+      blocks: row.blocks,
+      updatedAt: Date.now(),
+      updatedByName: auth.userName,
+    });
+    await syncModuleFiles(ctx, auth.organizationId, copyId, row.blocks);
+    if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
+      await writeStages(
+        ctx,
+        auth,
+        stages.map((stage) => ({
+          ...stage,
+          moduleIds: stage.moduleIds.flatMap((id) => (id === row._id ? [id, copyId] : [id])),
+        })),
+      );
+    }
+    return copyId;
+  },
+});
+
+/** Publishes or hides a module without opening it. Saved content is already checked. */
+export const setModuleStatus = mutation({
+  args: { moduleId: v.id("mindModules"), status: moduleStatusValidator },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
+    if (args.status === "published" && !row.blocks.length) {
+      throw new ConvexError("Tilføj indhold, før du udgiver modulet");
+    }
+    await ctx.db.patch("mindModules", row._id, {
+      status: args.status,
+      updatedAt: Date.now(),
+      updatedByName: auth.userName,
+    });
+    return null;
+  },
+});
+
 export const saveModule = mutation({
   args: {
     moduleId: v.id("mindModules"),
@@ -299,10 +438,7 @@ export const saveModule = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
-    const row = await ctx.db.get("mindModules", args.moduleId);
-    if (!row || row.organizationId !== auth.organizationId) {
-      throw new ConvexError("Modulet blev ikke fundet");
-    }
+    const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
     if (row.updatedAt !== args.expectedUpdatedAt) {
       throw new ConvexError(
         `${row.updatedByName} har rettet modulet imens. Genindlæs siden for at se ændringerne`,
@@ -314,12 +450,7 @@ export const saveModule = mutation({
       updatedAt: Date.now(),
       updatedByName: auth.userName,
     });
-    await syncImages(
-      ctx,
-      auth.organizationId,
-      row._id,
-      content.blocks.flatMap((block) => (block.type === "image" ? [block.storageId] : [])),
-    );
+    await syncModuleFiles(ctx, auth.organizationId, row._id, content.blocks);
     return null;
   },
 });
@@ -329,10 +460,7 @@ export const removeModule = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
-    const row = await ctx.db.get("mindModules", args.moduleId);
-    if (!row || row.organizationId !== auth.organizationId) {
-      throw new ConvexError("Modulet blev ikke fundet");
-    }
+    const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
     const { stages } = await loadProgram(ctx, auth.organizationId);
     if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
       await writeStages(
@@ -385,6 +513,22 @@ export const createFromTemplate = mutation({
                 ...block,
                 id,
                 items: block.items.map((text, index) => ({ text, id: `${id}i${index}` })),
+              };
+            }
+            if (block.type === "quiz") {
+              return {
+                ...block,
+                id,
+                items: block.items.map((item, index) => ({
+                  id: `${id}i${index}`,
+                  text: item.text,
+                  choices: item.choices.map((text, choice) => ({
+                    id: `${id}i${index}c${choice}`,
+                    text,
+                  })),
+                  correctId: `${id}i${index}c${item.correct}`,
+                  explanation: item.explanation,
+                })),
               };
             }
             return { ...block, id };

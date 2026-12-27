@@ -25,6 +25,7 @@ type Employee = FunctionReturnType<typeof api.mind.people.list>["employees"][num
 
 const filters = [
   { value: "current", label: "Nuværende og inviterede" },
+  { value: "waiting", label: "Klar til godkendelse" },
   { value: "onboarding", label: "I gang med onboarding" },
   { value: "invited", label: "Inviteret" },
   { value: "ended", label: "Stoppet" },
@@ -32,6 +33,7 @@ const filters = [
 
 function matches(employee: Employee, filter: string) {
   if (filter === "current") return employee.status !== "ended";
+  if (filter === "waiting") return employee.waiting > 0;
   if (filter === "onboarding") {
     return employee.status === "active" && employee.progress.percent < 100;
   }
@@ -118,6 +120,11 @@ export function MindTeam() {
                       {employee.name}
                     </span>
                     <StatusBadges employee={employee} />
+                    {employee.waiting ? (
+                      <Badge>
+                        {employee.waiting} klar til godkendelse
+                      </Badge>
+                    ) : null}
                   </span>
                   <span className="text-sm text-muted-foreground">
                     {employee.title}, {employee.locationName}. Start{" "}

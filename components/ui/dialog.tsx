@@ -78,6 +78,7 @@ const dialogContentAppearance = cva("", {
     appearance: {
       search: "gap-0 p-2",
       flush: "p-0",
+      preview: "flex h-(--spacing-dialog-dynamic) flex-col gap-0 overflow-hidden p-0 sm:max-w-md",
     },
   },
 })

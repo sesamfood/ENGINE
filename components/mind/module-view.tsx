@@ -4,12 +4,20 @@ import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { OptimisticLocalStore } from "convex/browser";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { ArrowLeftIcon, CheckIcon, ExternalLinkIcon, PencilIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  HourglassIcon,
+  PencilIcon,
+  PlayIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { notFound, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Duration, StageTag } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
+import { ModuleBlockView, type ModuleBlock } from "@/components/mind/module-blocks";
 import { useSave } from "@/components/mind/use-save";
 import { LinkButton } from "@/components/mind/link-button";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +32,7 @@ import { updateLoadedQueries } from "@/lib/optimistic";
 import { cn } from "@/lib/utils";
 
 type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>;
-type Block = Training["blocks"][number];
+type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 
 /** With employeeId, the onboarder signs the module off for that person. */
 export function ModuleView({ moduleId, employeeId }: { moduleId: string; employeeId?: string }) {
@@ -38,6 +46,8 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
     ? { href: `/mind/team/${trainee}`, label: training.traineeName ?? "Medarbejder" }
     : { href: "/mind/journey", label: "Mind Camp" };
   const items = signoffItems(training.blocks);
+  // The answers stay hidden from the employee, who meets them in the quiz.
+  const showAnswers = !training.canStudy;
 
   return (
     <div className="flex flex-col gap-4">
@@ -69,8 +79,9 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
             {training.approvedAt ? (
               <p className="flex items-center gap-2 rounded-lg bg-success/10 px-3 py-2 text-sm font-semibold text-success">
                 <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
-                Godkendt {timestampDayText(training.approvedAt, mind.timeZone)} af{" "}
-                {training.approvedByName}
+                {training.selfCompleted ? "Gennemført" : "Godkendt"}{" "}
+                {timestampDayText(training.approvedAt, mind.timeZone)}
+                {training.selfCompleted ? null : ` af ${training.approvedByName}`}
               </p>
             ) : trainee && items.length ? (
               <p className="text-sm text-muted-foreground">
@@ -78,10 +89,33 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
                 gennemgået.
               </p>
             ) : null}
+            {trainee ? <StudyResult training={training} /> : <OwnStatus training={training} />}
           </header>
-          {training.blocks.map((block) => (
-            <BlockView key={block.id} block={block} training={training} employeeId={trainee} />
-          ))}
+          {training.blocks.map((block) =>
+            block.type !== "quiz" ? (
+              <ModuleBlockView
+                key={block.id}
+                block={block}
+                files={training.images}
+                point={(itemId, content) => (
+                  <SignOffPoint
+                    key={itemId}
+                    itemId={itemId}
+                    training={training}
+                    employeeId={trainee}
+                  >
+                    {content}
+                  </SignOffPoint>
+                )}
+              />
+            ) : showAnswers ? (
+              <QuizView
+                key={block.id}
+                items={block.items}
+                missed={training.quiz?.missed ?? []}
+              />
+            ) : null,
+          )}
           {trainee ? (
             <SignOff training={training} employeeId={trainee} itemCount={items.length} />
           ) : null}
@@ -91,114 +125,79 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
   );
 }
 
-function Heading({ children }: { children: ReactNode }) {
-  return <h2 className="text-lg font-semibold">{children}</h2>;
+/** The questions with the right answers, for those who follow or write the training. */
+function QuizView({ items, missed }: { items: Question[]; missed: string[] }) {
+  return (
+    <section className="flex max-w-3xl flex-col gap-2">
+      <h2 className="text-lg font-semibold">Quiz</h2>
+      <ul className="flex flex-col gap-4">
+        {items.map((item) => (
+          <li key={item.id} className="flex flex-col items-start gap-1">
+            <span className="font-medium wrap-break-word">{item.text}</span>
+            <span className="text-muted-foreground">
+              Svar: {item.choices.find((choice) => choice.id === item.correctId)?.text}
+            </span>
+            {missed.includes(item.text) ? (
+              <Badge variant="destructive">Svarede forkert første gang</Badge>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
-function BlockView({
-  block,
-  training,
-  employeeId,
-}: {
-  block: Block;
-  training: Training;
-  employeeId?: Id<"mindEmployees">;
-}) {
-  const point = (itemId: string, content: ReactNode) => (
-    <SignOffPoint key={itemId} itemId={itemId} training={training} employeeId={employeeId}>
-      {content}
-    </SignOffPoint>
-  );
-  switch (block.type) {
-    case "text":
-      return (
-        <section className="flex max-w-3xl flex-col gap-2">
-          {block.heading ? <Heading>{block.heading}</Heading> : null}
-          <p className="text-base leading-relaxed whitespace-pre-line">{block.body}</p>
-        </section>
-      );
-    case "why":
-      return (
-        <section className="flex max-w-3xl flex-col gap-2 rounded-lg bg-muted p-4">
-          <Heading>Why</Heading>
-          <p className="text-base leading-relaxed whitespace-pre-line">{block.body}</p>
-        </section>
-      );
-    case "checklist":
-      return (
-        <section className="flex max-w-3xl flex-col gap-2">
-          {block.heading ? <Heading>{block.heading}</Heading> : null}
-          <ul className="flex flex-col">
-            {block.items.map((item) =>
-              point(
-                item.id,
-                <>
-                  <strong className="font-semibold">{item.term}</strong>
-                  {item.explanation ? (
-                    <span className="text-muted-foreground"> = {item.explanation}</span>
-                  ) : null}
-                </>,
-              ),
-            )}
-          </ul>
-        </section>
-      );
-    case "questions":
-      return (
-        <section className="flex max-w-3xl flex-col gap-2">
-          <Heading>Spørgsmål</Heading>
-          <ul className="flex flex-col">{block.items.map((item) => point(item.id, item.text))}</ul>
-        </section>
-      );
-    case "exercise":
-      return (
-        <section className="flex max-w-3xl flex-col gap-2">
-          <Heading>Øvelse</Heading>
-          <ul>
-            {point(
-              block.id,
-              <span className="flex flex-col gap-2">
-                <strong className="font-semibold">{block.title}</strong>
-                <span className="whitespace-pre-line">{block.instructions}</span>
-                <span className="text-muted-foreground">
-                  <span className="font-semibold text-foreground">Bestået, når:</span>{" "}
-                  {block.criteria}
-                </span>
-              </span>,
-            )}
-          </ul>
-        </section>
-      );
-    case "image": {
-      const url = training.images.find((image) => image.storageId === block.storageId)?.url;
-      return url ? (
-        <figure className="flex flex-col gap-2">
-          {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
-          <img src={url} alt={block.alt} className="w-full rounded-2xl" />
-          {block.caption ? (
-            <figcaption className="text-sm text-muted-foreground">{block.caption}</figcaption>
-          ) : null}
-        </figure>
-      ) : null;
-    }
-    case "link": {
-      const external = !block.url.startsWith("/");
-      return (
-        <LinkButton
-          href={block.url}
-          variant="outline"
-          size="lg"
-          className="self-start"
-          {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-        >
-          {block.label}
-          {external ? (
-            <ExternalLinkIcon data-icon="inline-end" aria-label="Åbner i ny fane" />
-          ) : null}
-        </LinkButton>
-      );
-    }
+/** What the onboarder should know before signing off. */
+function StudyResult({ training }: { training: Training }) {
+  const { timeZone } = useMind();
+  if (!training.studiedAt) {
+    return training.approvedAt ? null : (
+      <p className="text-sm text-muted-foreground">
+        {training.traineeName} har ikke gennemgået modulet i SESAM MIND endnu.
+      </p>
+    );
   }
+  const { quiz } = training;
+  return (
+    <p className="text-sm font-medium">
+      {training.traineeName} gennemgik modulet {timestampDayText(training.studiedAt, timeZone)}
+      {quiz
+        ? ` og havde ${quiz.total - quiz.missed.length} af ${quiz.total} rigtige i quizzen i første forsøg`
+        : null}
+      .
+    </p>
+  );
+}
+
+/** Where the employee is with the module, and what to do next. */
+function OwnStatus({ training }: { training: Training }) {
+  const { timeZone } = useMind();
+  const href = `/mind/modules/${training.id}/start`;
+  if (!training.studiedAt && !training.approvedAt) {
+    return (
+      <LinkButton href={href} size="lg">
+        <PlayIcon data-icon="inline-start" />
+        {training.canStudy ? "Start modulet" : "Prøv som medarbejder"}
+      </LinkButton>
+    );
+  }
+  return (
+    <div className="flex flex-col items-start gap-3">
+      {training.studiedAt && !training.approvedAt ? (
+        <p className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-semibold">
+          <HourglassIcon className="size-4 shrink-0" aria-hidden="true" />
+          Gennemgået {timestampDayText(training.studiedAt, timeZone)}. Venter på{" "}
+          {training.onboarderName ?? "din onboarder"}
+        </p>
+      ) : null}
+      {training.canStudy ? (
+        <LinkButton href={href} size="lg" variant="outline">
+          <RotateCcwIcon data-icon="inline-start" />
+          Gennemgå igen
+        </LinkButton>
+      ) : null}
+    </div>
+  );
 }
 
 function showTick(store: OptimisticLocalStore, args: FunctionArgs<typeof api.mind.people.setTick>) {
@@ -302,7 +301,11 @@ function SignOff({
       <ConfirmButton
         className="self-start"
         title="Vil du trække godkendelsen tilbage?"
-        description="Modulet kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af."
+        description={
+          itemCount
+            ? "Modulet kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af."
+            : "Medarbejderen skal gennemgå modulet igen."
+        }
         confirm="Træk tilbage"
         onConfirm={() =>
           run(() => withdraw(args), {

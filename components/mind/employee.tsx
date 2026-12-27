@@ -14,6 +14,7 @@ import { EmploymentForm } from "@/components/mind/employment-form";
 import { ContactFacts, Facts, PayrollFacts } from "@/components/mind/info-wizard";
 import { Timeline } from "@/components/mind/journey";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
+import { ModuleRow } from "@/components/mind/module-row";
 import { ExportButton } from "@/components/mind/profile";
 import { StatusBadges } from "@/components/mind/team";
 import { useSave } from "@/components/mind/use-save";
@@ -176,10 +177,23 @@ function Plan({ employee }: { employee: Employee }) {
   if (!journey.stages.length) {
     return <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">Der er ikke lavet en onboardingplan endnu.</p>;
   }
+  const moduleHref = (item: { id: string }) => `/mind/team/${employee.id}/modules/${item.id}`;
+  const ready =
+    employee.status === "active"
+      ? journey.stages.flatMap((stage) =>
+          stage.modules
+            .filter((item) => item.approvedAt === null && item.studiedAt !== null)
+            .map((item) => ({ ...item, stageLabel: stage.label })),
+        )
+      : [];
   return (
     <div className="flex flex-col gap-8">
       <section className="grid items-center gap-6 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6 md:grid-cols-2">
-        <JourneyProgress progress={journey.progress} avatar={employee.avatar} />
+        <JourneyProgress
+          progress={journey.progress}
+          waiting={journey.waiting}
+          avatar={employee.avatar}
+        />
         <Facts
           rows={[
             ["Start", longDayText(employee.startDate)],
@@ -189,6 +203,27 @@ function Plan({ employee }: { employee: Employee }) {
           ]}
         />
       </section>
+      {ready.length ? (
+        <MindPanel title="Klar til godkendelse">
+          <p>
+            {employee.name.split(" ")[0]} har gennemgået modulerne her. Tag dem på næste vagt, kryds
+            punkterne af, og godkend.
+          </p>
+          <ul>
+            {ready.map((item) => (
+              <li key={item.id}>
+                <ModuleRow
+                  module={item}
+                  href={moduleHref(item)}
+                  detail={item.stageLabel}
+                  showQuiz
+                  waitingLabel=""
+                />
+              </li>
+            ))}
+          </ul>
+        </MindPanel>
+      ) : null}
       {employee.status === "active" ? (
         <p>
           Sæt dato på vagterne, og åbn et modul for at krydse af og godkende det sammen med
@@ -197,8 +232,8 @@ function Plan({ employee }: { employee: Employee }) {
       ) : null}
       <Timeline
         stages={journey.stages}
-        showVerify
-        moduleHref={(id) => `/mind/team/${employee.id}/modules/${id}`}
+        forOnboarder
+        moduleHref={moduleHref}
         currentLabel={employee.status === "active" ? "Næste trin" : undefined}
         renderDate={
           employee.status === "ended"

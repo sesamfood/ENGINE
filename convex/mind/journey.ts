@@ -11,9 +11,11 @@ import { dateKey } from "../../lib/date";
 import { isAvatar } from "../../lib/mind/avatar";
 import {
   journeyProgress,
+  quizItems,
   signoffItems,
   stageDate,
   stageLabels,
+  waitingModules,
 } from "../../lib/mind/journey";
 import {
   getEmployeeForUser,
@@ -22,6 +24,7 @@ import {
   isSignedInPerson,
   loadAvatar,
   requireMind,
+  requireOwnEmployee,
   requireTrainee,
   setUserAvatar,
   type MindAuth,
@@ -159,6 +162,10 @@ const journeyModuleValidator = v.object({
   // Points ticked off so far, out of all points.
   ticked: v.number(),
   items: v.number(),
+  // Set once the employee has gone through the module.
+  studiedAt: v.union(v.number(), v.null()),
+  // Quiz answers that were right the first time.
+  quiz: v.union(v.object({ correct: v.number(), total: v.number() }), v.null()),
 });
 
 const journeyValidator = v.object({
@@ -177,6 +184,8 @@ const journeyValidator = v.object({
     }),
   ),
   progress: v.object({ done: v.number(), total: v.number(), percent: v.number() }),
+  // Gone through by the employee, but not approved by the onboarder yet.
+  waiting: v.number(),
 });
 
 async function buildJourney(
@@ -216,6 +225,13 @@ async function buildJourney(
             approvedAt: signoff?.approvedAt ?? null,
             ticked: items.filter((item) => ticked.has(item.id)).length,
             items: items.length,
+            studiedAt: signoff?.studiedAt ?? null,
+            quiz: signoff?.quiz
+              ? {
+                  correct: signoff.quiz.total - signoff.quiz.missed.length,
+                  total: signoff.quiz.total,
+                }
+              : null,
           },
         ];
       });
@@ -237,6 +253,7 @@ async function buildJourney(
       };
     }),
     progress: journeyProgress(stages, modules, approved),
+    waiting: employee ? waitingModules(stages, modules, employee).length : 0,
   };
 }
 
@@ -278,11 +295,15 @@ export const forEmployee = query({
   },
 });
 
-const imageUrlsValidator = v.array(
+const fileUrlsValidator = v.array(
   v.object({ storageId: v.id("_storage"), url: v.string() }),
 );
 
-export async function imageUrls(ctx: Ctx, storageIds: Id<"_storage">[]) {
+/** Links to the images and videos in a module. */
+export async function fileUrls(ctx: Ctx, blocks: Doc<"mindModules">["blocks"]) {
+  const storageIds: Id<"_storage">[] = blocks.flatMap((block) =>
+    block.type === "image" || block.type === "video" ? [block.storageId] : [],
+  );
   const urls = await Promise.all(
     [...new Set(storageIds)].map(async (storageId) => {
       const url = await ctx.storage.getUrl(storageId);
@@ -307,15 +328,28 @@ export const getModule = query({
       required: v.boolean(),
       status: moduleStatusValidator,
       blocks: v.array(moduleBlockValidator),
-      images: imageUrlsValidator,
+      images: fileUrlsValidator,
       stageLabel: v.union(v.string(), v.null()),
       ticks: v.array(
         v.object({ itemId: v.string(), byName: v.string(), at: v.number() }),
       ),
       approvedAt: v.union(v.number(), v.null()),
       approvedByName: v.union(v.string(), v.null()),
+      // The employee completed it alone, because there was nothing to sign off.
+      selfCompleted: v.boolean(),
+      studiedAt: v.union(v.number(), v.null()),
+      // Quiz questions that were answered wrong the first time.
+      quiz: v.union(
+        v.object({ total: v.number(), missed: v.array(v.string()) }),
+        v.null(),
+      ),
+      next: v.union(v.object({ id: v.id("mindModules"), title: v.string() }), v.null()),
+      onboarderName: v.union(v.string(), v.null()),
       traineeName: v.union(v.string(), v.null()),
       canSign: v.boolean(),
+      // The employee can go through it. Editors without an onboarding only try it out.
+      canStudy: v.boolean(),
+      updatedAt: v.number(),
     }),
     v.null(),
   ),
@@ -337,7 +371,7 @@ export const getModule = query({
     ) {
       return null;
     }
-    const [{ stages }, signoff, images] = await Promise.all([
+    const [{ stages, modules }, signoff, images, members] = await Promise.all([
       loadProgram(ctx, auth.organizationId),
       employee
         ? ctx.db
@@ -350,13 +384,20 @@ export const getModule = query({
             )
             .unique()
         : null,
-      imageUrls(
-        ctx,
-        training.blocks.flatMap((block) =>
-          block.type === "image" ? [block.storageId] : [],
-        ),
-      ),
+      fileUrls(ctx, training.blocks),
+      employee?.onboarderUserId ? getMembers(ctx, auth.organizationId) : null,
     ]);
+    const finished = new Set([
+      ...(employee?.approvedModuleIds ?? []),
+      ...(employee?.studiedModuleIds ?? []),
+    ]);
+    const plan = stages.flatMap((item) => item.moduleIds);
+    const position = plan.indexOf(training._id);
+    // The one after this, or else the first one that was skipped.
+    const next = [...plan.slice(position + 1), ...plan.slice(0, Math.max(position, 0))]
+      .filter((id) => !finished.has(id))
+      .map((id) => modules.get(id))
+      .find((row) => row?.status === "published");
     const stage = stages.find((item) => item.moduleIds.includes(training._id));
     return {
       id: training._id,
@@ -375,12 +416,86 @@ export const getModule = query({
       })),
       approvedAt: signoff?.approvedAt ?? null,
       approvedByName: signoff?.approvedByName ?? null,
+      selfCompleted:
+        signoff?.approvedAt !== undefined && signoff.approvedByUserId === employee?.userId,
+      studiedAt: signoff?.studiedAt ?? null,
+      quiz: signoff?.quiz ?? null,
+      next: next ? { id: next._id, title: next.title } : null,
+      onboarderName:
+        (employee?.onboarderUserId && members?.get(employee.onboarderUserId)?.name) || null,
       traineeName: args.employeeId ? (employee?.name ?? null) : null,
       canSign:
         args.employeeId !== undefined &&
         employee?.status === "active" &&
         training.status === "published",
+      canStudy:
+        args.employeeId === undefined && employee !== null && training.status === "published",
+      updatedAt: training.updatedAt,
     };
+  },
+});
+
+/** The employee has gone through the module and hands it over to the onboarder. */
+export const completeModule = mutation({
+  args: {
+    moduleId: v.id("mindModules"),
+    // Quiz questions that were answered wrong the first time.
+    missedIds: v.array(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { auth, employee } = await requireOwnEmployee(ctx);
+    const training = await ctx.db.get("mindModules", args.moduleId);
+    if (training?.organizationId !== auth.organizationId || training.status !== "published") {
+      throw new ConvexError("Modulet blev ikke fundet");
+    }
+    const signoff = await ctx.db
+      .query("mindSignoffs")
+      .withIndex("by_organizationId_and_employeeId_and_moduleId", (q) =>
+        q
+          .eq("organizationId", auth.organizationId)
+          .eq("employeeId", employee._id)
+          .eq("moduleId", training._id),
+      )
+      .unique();
+    // Repeating an approved module is practice and changes nothing.
+    if (signoff?.approvedAt) return null;
+    const now = Date.now();
+    const questions = quizItems(training.blocks);
+    const missed = new Set(args.missedIds);
+    const selfCompleted = signoffItems(training.blocks).length === 0;
+    const result = {
+      moduleTitle: training.title,
+      studiedAt: now,
+      quiz: questions.length
+        ? {
+            total: questions.length,
+            missed: questions.filter((item) => missed.has(item.id)).map((item) => item.text),
+          }
+        : undefined,
+      ...(selfCompleted
+        ? { approvedAt: now, approvedByUserId: auth.userId, approvedByName: auth.userName }
+        : {}),
+    };
+    if (signoff) await ctx.db.patch("mindSignoffs", signoff._id, result);
+    else {
+      await ctx.db.insert("mindSignoffs", {
+        organizationId: auth.organizationId,
+        employeeId: employee._id,
+        moduleId: training._id,
+        ticks: [],
+        ...result,
+      });
+    }
+    const add = (ids: Id<"mindModules">[] = []) => [
+      ...ids.filter((id) => id !== training._id),
+      training._id,
+    ];
+    await ctx.db.patch("mindEmployees", employee._id, {
+      studiedModuleIds: add(employee.studiedModuleIds),
+      ...(selfCompleted ? { approvedModuleIds: add(employee.approvedModuleIds) } : {}),
+    });
+    return null;
   },
 });
 
@@ -427,6 +542,7 @@ export const home = query({
           total: v.number(),
           percent: v.number(),
         }),
+        waiting: v.number(),
         next: v.array(
           journeyModuleValidator.extend({
             stageLabel: v.string(),
@@ -471,10 +587,11 @@ export const home = query({
     return {
       journey: journey && {
         progress: journey.progress,
+        waiting: journey.waiting,
         next: journey.stages
           .flatMap((stage) =>
             stage.modules
-              .filter((item) => item.approvedAt === null)
+              .filter((item) => item.approvedAt === null && item.studiedAt === null)
               .map((item) => ({ ...item, stageLabel: stage.label, date: stage.date })),
           )
           .slice(0, 3),
