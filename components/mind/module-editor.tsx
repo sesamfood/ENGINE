@@ -297,19 +297,21 @@ function Editor({ training }: { training: Training }) {
       onChange={setPreview}
       onFinish={() => setPreview({ index: Number.MAX_SAFE_INTEGER, answers: preview.answers })}
     >
-      <h2 className="text-2xl font-semibold">Modulet er slut</h2>
-      <p>
-        Her ser medarbejderen, hvad der skal gennemgås med onboarderen, og kan gå videre til næste
-        modul.
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        className="self-start"
-        onClick={() => setPreview(newPlayerState)}
-      >
-        Start forfra
-      </Button>
+      <div className="m-auto flex flex-col gap-4 p-6">
+        <h2 className="text-2xl font-semibold">Modulet er slut</h2>
+        <p>
+          Her ser medarbejderen, hvad der skal gennemgås med onboarderen, og kan gå videre til næste
+          modul.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          className="self-start"
+          onClick={() => setPreview(newPlayerState)}
+        >
+          Start forfra
+        </Button>
+      </div>
     </ModulePlayer>
   );
 

@@ -53,3 +53,19 @@ export function missedQuestions<Block extends PlayerBlock>(
     return answers[index] === item.correctId ? [] : [item.id];
   });
 }
+
+/** Right answers in a row, up to and including the step. */
+export function answerStreak<Block extends PlayerBlock>(
+  steps: readonly PlayerStep<Block>[],
+  answers: PlayerState["answers"],
+  index: number,
+) {
+  let streak = 0;
+  for (let at = index; at >= 0; at -= 1) {
+    const step = steps[at];
+    if (step?.kind !== "question") continue;
+    if (answers[at] !== (step.item as QuizItem).correctId) break;
+    streak += 1;
+  }
+  return streak;
+}

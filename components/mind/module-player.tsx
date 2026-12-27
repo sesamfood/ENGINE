@@ -2,18 +2,21 @@
 
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, XIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { PixelAvatar } from "@/components/mind/avatar";
 import { Duration, StageTag } from "@/components/mind/brand";
+import { useMind } from "@/components/mind/mind-shell";
 import {
   ModuleBlockView,
   type ModuleBlock,
   type ModuleFiles,
 } from "@/components/mind/module-blocks";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { quizItems, signoffItems } from "@/lib/mind/journey";
-import { missedQuestions, playerSteps, type PlayerState } from "@/lib/mind/player";
+import { answerStreak, missedQuestions, playerSteps, type PlayerState } from "@/lib/mind/player";
 import { cn } from "@/lib/utils";
 
 export type PlayerModule = {
@@ -24,6 +27,8 @@ export type PlayerModule = {
   blocks: ModuleBlock[];
   images: ModuleFiles;
 };
+/** The choices land one after the other. */
+const entryDelays = ["", "delay-75", "delay-150", "delay-200", "delay-250", "delay-300"];
 type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 
 /** What the employee does with the block, shown above it. */
@@ -64,8 +69,18 @@ export function ModulePlayer({
   const choice = answers[index] ?? (picked?.index === index ? picked.id : undefined);
   const answered = answers[index] !== undefined;
   const checking = step?.kind === "question" && !answered;
+  // The question answered just now. Going back to an old answer shows it without animation.
+  const [checked, setChecked] = useState<number>();
+  const fresh = checked === index;
+  const item = step?.kind === "question" ? step.item : undefined;
+  const right = answered && choice === item?.correctId;
+  const last = index === steps.length - 1;
+  const streak = right ? answerStreak(steps, answers, index) : 0;
+  // Every question right in a row, so this was the last one.
+  const perfect = streak > 1 && streak === quizItems(training.blocks).length;
 
   function go(to: number) {
+    setChecked(undefined);
     onChange({ ...state, index: to });
     // Only after a tap here, so the editor's preview never takes the focus.
     requestAnimationFrame(() => {
@@ -76,25 +91,55 @@ export function ModulePlayer({
 
   function next() {
     if (checking) {
-      if (choice) onChange({ ...state, answers: { ...answers, [index]: choice } });
-    } else if (index === steps.length - 1) onFinish(missedQuestions(steps, answers));
+      if (!choice) return;
+      setChecked(index);
+      onChange({ ...state, answers: { ...answers, [index]: choice } });
+      // The explanation takes room from the answers, so keep the chosen one in view.
+      requestAnimationFrame(() =>
+        content.current
+          ?.querySelector("[data-picked]")
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      );
+    } else if (last) onFinish(missedQuestions(steps, answers));
     else go(index + 1);
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <div className="flex min-h-14 shrink-0 items-center gap-3 px-4 pt-2 sm:px-6">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div
+        className={cn(
+          "flex min-h-14 shrink-0 items-center gap-3 px-4 pt-2 sm:px-6",
+          !step && "absolute top-0 left-0 z-20",
+        )}
+      >
         {exit}
-        <Progress
-          value={(index / steps.length) * 100}
-          size="lg"
-          className="flex-1"
-          aria-label="Fremgang i modulet"
-        />
-        <span className="text-sm text-muted-foreground tabular-nums">
-          {Math.min(index + 1, steps.length)}/{steps.length}
-        </span>
+        {step ? (
+          <>
+            <div
+              className={cn(
+                "relative flex flex-1",
+                fresh && right && "bar-pulse motion-reduce:animate-none",
+              )}
+            >
+              <Progress
+                // An answer counts right away, so the bar moves forward even when a question is added.
+                value={((index + (answered ? 1 : 0)) / steps.length) * 100}
+                size="lg"
+                tone={right ? "success" : "default"}
+                className="w-full"
+                aria-label="Fremgang i modulet"
+              />
+            </div>
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {index + 1}/{steps.length}
+            </span>
+          </>
+        ) : null}
       </div>
+      {!step ? (
+        children
+      ) : (
+        <>
       <div
         ref={content}
         tabIndex={-1}
@@ -102,11 +147,13 @@ export function ModulePlayer({
       >
         <div
           key={index}
-          className="m-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6"
+          className={cn(
+            "mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6",
+            // Questions stay put when the explanation takes room below them.
+            step.kind === "question" ? "sm:pt-16" : "my-auto",
+          )}
         >
-          {!step ? (
-            children
-          ) : step.kind === "cover" ? (
+          {step.kind === "cover" ? (
             <Cover training={training} />
           ) : step.kind === "block" ? (
             <>
@@ -132,46 +179,125 @@ export function ModulePlayer({
               retry={step.retry}
               choice={choice}
               answered={answered}
+              animate={fresh}
               onPick={(id) => setPicked({ index, id })}
             />
           )}
         </div>
       </div>
-      {step ? (
-        <div className="shrink-0 border-t bg-background px-4 pt-3 pb-(--spacing-safe-inset) sm:px-6">
-          <div className="mx-auto flex w-full max-w-2xl items-center gap-2">
-            {index > 0 ? (
-              <Button
-                type="button"
-                size="icon-lg"
-                variant="outline"
-                aria-label="Tilbage"
-                disabled={finishing}
-                onClick={() => go(index - 1)}
-              >
-                <ArrowLeftIcon />
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="lg"
-              className="flex-1"
-              disabled={finishing || (checking && !choice)}
-              onClick={next}
+          {fresh && (perfect || streak > 1) ? (
+            <p
+              key={index}
+              aria-hidden="true"
+              className="word-pop pointer-events-none absolute inset-x-0 top-1/3 z-10 text-center font-pixel text-3xl text-primary uppercase motion-reduce:hidden"
             >
-              {finishing ? <Spinner data-icon="inline-start" /> : null}
-              {index === 0
-                ? "Start"
-                : checking
-                  ? "Tjek svar"
-                  : index === steps.length - 1
-                    ? "Afslut modul"
-                    : "Næste"}
-              {finishing || checking ? null : <ArrowRightIcon data-icon="inline-end" />}
-            </Button>
+              {perfect ? "Perfekt" : `${streak} i træk`}
+            </p>
+          ) : null}
+          <div
+            className={cn(
+              "shrink-0 border-t px-4 pt-3 pb-(--spacing-safe-inset) transition-selection duration-200 sm:px-6",
+              !answered ? "bg-background" : right ? "border-success/20 bg-success/15" : "bg-muted",
+            )}
+          >
+            <div className="mx-auto w-full max-w-2xl">
+              <div role="status">
+                {answered ? (
+                  <Feedback
+                    right={right}
+                    title={perfect ? "Perfekt!" : right ? "Rigtigt!" : "Ikke helt"}
+                    streak={streak}
+                    explanation={item?.explanation ?? ""}
+                    animate={fresh}
+                  />
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                {index > 0 ? (
+                  <Button
+                    type="button"
+                    size="icon-lg"
+                    variant="outline"
+                    appearance="raised"
+                    aria-label="Tilbage"
+                    disabled={finishing}
+                    onClick={() => go(index - 1)}
+                  >
+                    <ArrowLeftIcon />
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  size="lg"
+                  variant={right ? "success" : "default"}
+                  appearance="raised"
+                  className="flex-1"
+                  disabled={finishing || (checking && !choice)}
+                  onClick={next}
+                >
+                  {finishing ? <Spinner data-icon="inline-start" /> : null}
+                  {index === 0
+                    ? "Start"
+                    : checking
+                      ? "Tjek svar"
+                      : last
+                        ? "Afslut modul"
+                        : "Næste"}
+                  {finishing || checking ? null : <ArrowRightIcon data-icon="inline-end" />}
+                </Button>
+              </div>
+            </div>
           </div>
-        </div>
-      ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Fills the bottom sheet after an answer. The employee's own avatar reacts along with it. */
+function Feedback({
+  right,
+  title,
+  streak,
+  explanation,
+  animate,
+}: {
+  right: boolean;
+  title: string;
+  streak: number;
+  explanation: string;
+  animate: boolean;
+}) {
+  const mind = useMind();
+  return (
+    <div
+      className={cn(
+        "flex items-end gap-3",
+        animate &&
+          "animate-in duration-300 fade-in-0 slide-in-from-bottom-8 motion-reduce:animate-none",
+      )}
+    >
+      <span className="shrink-0 overflow-hidden">
+        <span
+          className={cn(
+            "flex",
+            animate && "motion-reduce:animate-none",
+            animate && (right ? "peek-up" : "head-shake"),
+          )}
+        >
+          <PixelAvatar config={mind.avatar} cutout className="size-20" />
+        </span>
+      </span>
+      <div className="max-h-48 min-w-0 flex-1 self-center overflow-y-auto pb-3">
+        <p className="flex flex-wrap items-center gap-2">
+          <span className={cn("text-lg font-bold", right && "text-success")}>{title}</span>
+          {streak > 1 ? <Badge variant="success">{streak} i træk</Badge> : null}
+        </p>
+        {explanation ? <p className="wrap-break-word">{explanation}</p> : null}
+        {right ? null : (
+          <p className="text-sm text-muted-foreground">Spørgsmålet kommer igen til sidst.</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -208,12 +334,14 @@ function QuestionStep({
   retry,
   choice,
   answered,
+  animate,
   onPick,
 }: {
   item: Question;
   retry: boolean;
   choice?: string;
   answered: boolean;
+  animate: boolean;
   onPick: (id: string) => void;
 }) {
   const right = choice === item.correctId;
@@ -232,24 +360,45 @@ function QuestionStep({
         disabled={answered}
         onValueChange={(value) => onPick(value as string)}
       >
-        {item.choices.map((option) => {
+        {item.choices.map((option, position) => {
           const picked = choice === option.id;
           const correct = answered && option.id === item.correctId;
           const wrong = answered && picked && !correct;
           return (
             <label
               key={option.id}
+              data-picked={picked || undefined}
               className={cn(
-                "flex min-h-14 items-center gap-3 rounded-xl border p-4 text-base transition-selection",
-                !answered && "cursor-pointer hover:bg-muted",
+                "flex min-h-14 items-center gap-3 rounded-xl border-2 border-b-4 p-4 text-base transition-selection",
+                !answered &&
+                  "animate-in cursor-pointer fill-mode-backwards duration-300 fade-in-0 slide-in-from-bottom-4 hover:bg-muted active:translate-y-0.5 motion-reduce:animate-none",
+                !answered && entryDelays[position],
                 !answered && picked && "border-primary bg-primary/5",
                 correct && "border-success bg-success/10",
                 wrong && "border-destructive bg-destructive/10",
                 answered && !correct && !wrong && "text-muted-foreground",
+                animate && correct && "answer-pop motion-reduce:animate-none",
+                // The right answer follows once the wrong one has shaken.
+                animate && correct && !right && "delay-300",
+                animate && wrong && "answer-shake motion-reduce:animate-none",
               )}
             >
               {correct ? (
-                <CheckIcon className="size-5 shrink-0 text-success" aria-label="Rigtigt svar" />
+                <span className="relative flex shrink-0">
+                  {animate && right ? (
+                    <span
+                      aria-hidden="true"
+                      className="pixel-burst absolute top-1/2 left-1/2 size-1.5 motion-reduce:hidden"
+                    />
+                  ) : null}
+                  <CheckIcon
+                    className={cn(
+                      "size-5 text-success",
+                      animate && "animate-in duration-300 zoom-in-0 motion-reduce:animate-none",
+                    )}
+                    aria-label="Rigtigt svar"
+                  />
+                </span>
               ) : wrong ? (
                 <XIcon className="size-5 shrink-0 text-destructive" aria-label="Dit svar" />
               ) : (
@@ -260,26 +409,6 @@ function QuestionStep({
           );
         })}
       </RadioGroup>
-      <div role="status">
-        {answered ? (
-          <div
-            className={cn(
-              "flex flex-col gap-1 rounded-xl p-4",
-              right ? "bg-success/10" : "bg-muted",
-            )}
-          >
-            <p className={cn("font-semibold", right && "text-success")}>
-              {right ? "Rigtigt" : "Ikke helt"}
-            </p>
-            {item.explanation ? <p>{item.explanation}</p> : null}
-            {right ? null : (
-              <p className="text-sm text-muted-foreground">
-                Spørgsmålet kommer igen til sidst, så du kan prøve en gang til.
-              </p>
-            )}
-          </div>
-        ) : null}
-      </div>
     </>
   );
 }

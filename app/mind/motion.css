@@ -1,0 +1,276 @@
+/* Motion for training modules in SESAM MIND. The global reduced motion rule ends them at once. */
+
+@utility answer-pop {
+  animation: answer-pop 450ms ease-out;
+}
+
+@utility answer-shake {
+  animation: answer-shake 450ms ease-out;
+}
+
+@utility bar-pulse {
+  animation: bar-pulse 500ms ease-out;
+}
+
+@utility peek-up {
+  animation: peek-up 600ms cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+
+@utility head-shake {
+  transform-origin: bottom;
+  animation: head-shake 700ms ease-in-out both;
+}
+
+/* A short word in capitals that lands, holds and leaves. */
+@utility word-pop {
+  -webkit-text-stroke: 0.5em var(--background);
+  paint-order: stroke fill;
+  animation: word-pop 1500ms ease-out both;
+}
+
+@utility pop-in {
+  animation: pop-in 500ms cubic-bezier(0.3, 0.7, 0.4, 1) both;
+}
+
+@utility leap-in {
+  transform-origin: bottom;
+  animation: leap-in 1000ms cubic-bezier(0.3, 0.6, 0.4, 1) both;
+}
+
+@utility cheer {
+  transform-origin: bottom;
+  animation: cheer 900ms cubic-bezier(0.3, 0.6, 0.4, 1) 1300ms 3;
+}
+
+@utility twinkle {
+  animation: twinkle 1600ms ease-in-out infinite both;
+}
+
+@utility sunburst {
+  background: repeating-conic-gradient(currentColor 0deg 10deg, transparent 10deg 20deg);
+  mask-image: radial-gradient(closest-side, black 20%, transparent);
+  animation: sunburst 40s linear infinite;
+}
+
+@utility pixel-star {
+  width: 0.375rem;
+  height: 0.375rem;
+  background: currentColor;
+  box-shadow:
+    0.375rem 0 currentColor,
+    -0.375rem 0 currentColor,
+    0 0.375rem currentColor,
+    0 -0.375rem currentColor;
+}
+
+/* Square shadows act as pixels, so they take no space and never cause scrolling. */
+@utility pixel-burst {
+  animation: pixel-burst 750ms cubic-bezier(0.15, 0.8, 0.4, 1) both;
+}
+
+@utility pixel-rain {
+  box-shadow:
+    4vw -4vh var(--primary),
+    11vw -22vh 0 0.125rem var(--paused),
+    18vw -9vh var(--success),
+    24vw -34vh 0 0.125rem var(--primary),
+    31vw -15vh var(--paused),
+    37vw -2vh 0 0.125rem var(--success),
+    43vw -27vh var(--primary),
+    49vw -12vh 0 0.125rem var(--paused),
+    55vw -38vh var(--success),
+    61vw -6vh 0 0.125rem var(--primary),
+    67vw -19vh var(--paused),
+    73vw -31vh 0 0.125rem var(--success),
+    79vw -10vh var(--primary),
+    85vw -24vh 0 0.125rem var(--paused),
+    91vw -3vh var(--success),
+    97vw -17vh 0 0.125rem var(--primary);
+  animation: pixel-rain 2600ms cubic-bezier(0.3, 0.2, 0.7, 0.8) both;
+}
+
+@keyframes answer-pop {
+  35% {
+    scale: 1.04;
+  }
+  70% {
+    scale: 0.99;
+  }
+}
+
+@keyframes answer-shake {
+  20%,
+  60% {
+    translate: -0.5rem;
+  }
+  40%,
+  80% {
+    translate: 0.5rem;
+  }
+}
+
+@keyframes bar-pulse {
+  40% {
+    scale: 1.01 1.8;
+  }
+}
+
+@keyframes peek-up {
+  from {
+    translate: 0 100%;
+  }
+  55% {
+    translate: 0 0;
+    scale: 0.94 1.08;
+  }
+  75% {
+    scale: 1.05 0.94;
+  }
+}
+
+@keyframes head-shake {
+  20%,
+  60% {
+    rotate: -7deg;
+  }
+  40%,
+  80% {
+    rotate: 7deg;
+  }
+}
+
+@keyframes word-pop {
+  from {
+    opacity: 0;
+    scale: 0.2;
+    rotate: -16deg;
+  }
+  18% {
+    opacity: 1;
+    scale: 1.2;
+    rotate: 3deg;
+  }
+  28%,
+  75% {
+    opacity: 1;
+    scale: 1;
+    rotate: -4deg;
+  }
+  to {
+    opacity: 0;
+    scale: 1.1;
+    translate: 0 -2rem;
+    rotate: -4deg;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+  60% {
+    opacity: 1;
+    scale: 1.1;
+  }
+}
+
+@keyframes leap-in {
+  from {
+    opacity: 0;
+    translate: 0 60%;
+    scale: 0.9 1.1;
+  }
+  35% {
+    opacity: 1;
+    translate: 0 -16%;
+    scale: 0.94 1.08;
+  }
+  55% {
+    translate: 0;
+    scale: 1.12 0.86;
+  }
+  72% {
+    translate: 0 -5%;
+    scale: 0.97 1.04;
+  }
+  86% {
+    translate: 0;
+    scale: 1.03 0.97;
+  }
+}
+
+@keyframes cheer {
+  20% {
+    scale: 1.08 0.9;
+  }
+  48% {
+    translate: 0 -14%;
+    scale: 0.96 1.06;
+  }
+  72% {
+    translate: 0;
+    scale: 1.07 0.92;
+  }
+}
+
+@keyframes twinkle {
+  from,
+  to {
+    opacity: 0;
+    scale: 0;
+  }
+  50% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes sunburst {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@keyframes pixel-rain {
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 140vh;
+  }
+}
+
+@keyframes pixel-burst {
+  from {
+    box-shadow:
+      0 0 var(--primary),
+      0 0 0 0.125rem var(--paused),
+      0 0 var(--primary),
+      0 0 var(--success),
+      0 0 0 0.125rem var(--primary),
+      0 0 var(--paused),
+      0 0 0 0.125rem var(--success),
+      0 0 var(--success),
+      0 0 0 0.125rem var(--primary),
+      0 0 var(--paused);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    box-shadow:
+      -1.5rem -2.5rem var(--primary),
+      0.75rem -3.75rem 0 0.125rem var(--paused),
+      2.5rem -2rem var(--primary),
+      5.5rem -2.75rem var(--success),
+      7rem 0.5rem 0 0.125rem var(--primary),
+      4.25rem 2.5rem var(--paused),
+      1.75rem 3.5rem 0 0.125rem var(--success),
+      -0.75rem 2.25rem var(--success),
+      -2.25rem 1.5rem 0 0.125rem var(--primary),
+      -2.5rem -0.75rem var(--paused);
+  }
+}

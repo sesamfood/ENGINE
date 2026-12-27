@@ -26,10 +26,13 @@ function parseColor(css: string) {
 export function PixelAvatar({
   config,
   view = "bust",
+  cutout = false,
   className,
 }: {
   config: StoredAvatar | null;
   view?: AvatarView;
+  /** Only the person, without the backdrop. */
+  cutout?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -47,17 +50,18 @@ export function PixelAvatar({
     const pixels = drawAvatar(avatar, view, brand);
     context.globalCompositeOperation = "source-over";
     context.putImageData(new ImageData(pixels, avatarViews.full.width), -x, -y);
+    if (cutout) return;
     context.globalCompositeOperation = "destination-over";
     context.fillStyle = `rgb(${(backdrop === "brand" ? brand : hexToRgb(backdrop)).join(" ")})`;
     context.fillRect(0, 0, width, height);
-  }, [key, view]);
+  }, [key, view, cutout]);
 
   return (
     <canvas
       ref={ref}
       width={area.width}
       height={area.height}
-      className={cn("pixelated shrink-0 rounded-xl text-primary", className)}
+      className={cn("pixelated shrink-0 text-primary", !cutout && "rounded-xl", className)}
       aria-hidden="true"
     />
   );
