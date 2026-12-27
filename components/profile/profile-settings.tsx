@@ -30,12 +30,14 @@ import { Input } from "@/components/ui/input";
 import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
 import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
+import { ProfileDetailFields, useProfileDetails } from "@/components/profile/profile-details";
 import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { useKiosk } from "@/components/app-shell";
 import { authClient } from "@/lib/auth-client";
 import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
 import { useShellBoot } from "@/lib/shell-boot";
+import { getUserErrorMessage } from "@/lib/user-errors";
 
 function deletionError(error?: { message?: string }) {
   const message = error?.message;
@@ -64,6 +66,7 @@ export function ProfileSettings() {
   const [signaturePrompt, setSignaturePrompt] = useState(false);
 
   const organization = useShellBoot()?.data?.organization;
+  const details = useProfileDetails(Boolean(organization));
   const isKioskAccount = Boolean(useKiosk()?.isKioskAccount);
   const sessionUser = session.data?.user;
   const sessionUserId = sessionUser?.id;
@@ -75,22 +78,32 @@ export function ProfileSettings() {
     window.setTimeout(() => setNameDraft(sessionUserName));
   }, [sessionUserId, sessionUserName]);
 
-  async function saveName() {
+  const nameChanged = nameDraft.trim() !== sessionUserName;
+
+  async function saveProfile() {
     const name = nameDraft.trim();
     if (!name) return;
     setNamePending(true);
     setNameError(undefined);
     try {
-      const result = await authClient.updateUser({ name });
-      if (result.error) {
-        setNameError("Navnet kunne ikke gemmes. Prøv igen.");
-        return;
+      if (nameChanged) {
+        const result = await authClient.updateUser({ name });
+        if (result.error) {
+          setNameError("Navnet kunne ikke gemmes. Prøv igen.");
+          return;
+        }
       }
-      toast.success("Navnet er gemt");
+      if (details.changed) await details.save();
+      toast.success("Oplysningerne er gemt");
       setSignaturePrompt(true);
       router.refresh();
-    } catch {
-      setNameError("Navnet kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.");
+    } catch (error) {
+      setNameError(
+        getUserErrorMessage(
+          error,
+          "Oplysningerne kunne ikke gemmes. Kontrollér forbindelsen og prøv igen.",
+        ),
+      );
     } finally {
       setNamePending(false);
     }
@@ -177,7 +190,7 @@ export function ProfileSettings() {
             className="flex w-full min-w-0 flex-1 flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              void saveName();
+              void saveProfile();
             }}
           >
           <Field data-invalid={Boolean(nameError)}>
@@ -196,6 +209,9 @@ export function ProfileSettings() {
             <p className="text-sm text-muted-foreground">E-mail</p>
             <p className="truncate font-medium">{session.data.user.email}</p>
           </div>
+          {details.available ? (
+            <ProfileDetailFields details={details} disabled={namePending} />
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="submit"
@@ -204,17 +220,18 @@ export function ProfileSettings() {
               disabled={
                 namePending ||
                 !nameDraft.trim() ||
-                nameDraft.trim() === session.data.user.name
+                details.invalidPhone ||
+                (!nameChanged && !details.changed)
               }
             >
               {namePending ? <Spinner data-icon="inline-start" /> : null}
-              Gem navn
+              Gem oplysninger
             </Button>
             {!nameDraft.trim() ? (
               <p id="profile-name-hint" className="text-sm text-muted-foreground">
                 Skriv et navn for at gemme.
               </p>
-            ) : nameDraft.trim() === session.data.user.name ? (
+            ) : !nameChanged && !details.changed ? (
               <p id="profile-name-hint" className="text-sm text-muted-foreground">
                 Ingen ændringer at gemme.
               </p>

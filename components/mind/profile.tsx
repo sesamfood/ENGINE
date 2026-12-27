@@ -14,6 +14,7 @@ import { PrivacyNotice } from "@/components/mind/privacy-notice";
 import { useSave } from "@/components/mind/use-save";
 import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
+import { ProfileDetailsPanel } from "@/components/profile/profile-details";
 import { LinkButton } from "@/components/mind/link-button";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -89,6 +90,7 @@ export function MindProfile() {
           Du er ikke oprettet som medarbejder i SESAM MIND, så her er ingen personoplysninger.
         </p>
       )}
+      <ProfileDetailsPanel onSaved={() => setSignaturePrompt(true)} />
       <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
       <MindPanel title="Login">
         <div className="max-w-md">

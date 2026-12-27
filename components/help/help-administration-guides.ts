@@ -514,15 +514,15 @@ export const administrationFeatures: HelpFeature[] = [
             id: "profil",
             title: "Profil",
             paragraphs: [
-              "Profil i kontomenuen viser din avatar, dit navn og din e-mail. Vælg Redigér ved avataren for at ændre den. Den bruges både her og i SESAM MIND. Fra kontomenuen åbner du også Hjælp, Administration og Log ud.",
+              "Profil i kontomenuen viser din avatar, dit navn, din e-mail, din titel og dit telefonnummer. Vælg Redigér ved avataren for at ændre den. Den bruges både her og i SESAM MIND. Fra kontomenuen åbner du også Hjælp, Administration og Log ud.",
             ],
           },
           {
             id: "e-mailsignatur",
             title: "E-mailsignatur",
             steps: [
-              "Åbn Profil, udfyld Titel og Telefon under E-mailsignatur, og vælg Gem titel og telefon.",
-              "Vælg Kopiér signatur, og indsæt den under signaturer i dit mailprogram.",
+              "Åbn Profil, udfyld Titel og Telefon under Profiloplysninger, og vælg Gem oplysninger.",
+              "Vælg Kopiér signatur under E-mailsignatur, og indsæt den under signaturer i dit mailprogram.",
             ],
             bullets: [
               "Når du ændrer navn, avatar, titel eller telefon, bliver du bedt om at kopiere signaturen igen.",
