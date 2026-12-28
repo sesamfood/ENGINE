@@ -1035,9 +1035,8 @@ export function useMediaUpload() {
   const addMedia = useMutation(api.screens.addMedia);
   const [uploading, setUploading] = useState(0);
 
-  // Returns how many files were added. Each failed file gets its own error message.
   async function upload(files: File[], onAdded?: (mediaId: Media["id"]) => void) {
-    setUploading(files.length);
+    setUploading((value) => value + files.length);
     let added = 0;
     for (const file of files) {
       try {
@@ -1054,7 +1053,7 @@ export function useMediaUpload() {
       }
       setUploading((value) => value - 1);
     }
-    return added;
+    if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
   }
 
   return { uploading, upload };
@@ -1075,9 +1074,8 @@ export function MediaUploadButton({
       <input
         ref={fileInput}
         type="file"
-        className="sr-only"
-        tabIndex={-1}
-        aria-label="Upload medier"
+        hidden
+        disabled={disabled || uploading > 0}
         multiple
         accept={[...SCREEN_IMAGE_TYPES, ...SCREEN_VIDEO_TYPES].join(",")}
         onChange={(event) => {
@@ -1118,11 +1116,6 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
   // Drag events in the dialogs bubble here through their React portals.
   const canDrop = uploading === 0 && !editing && !deleting;
 
-  async function uploadFiles(files: File[]) {
-    const added = await upload(files);
-    if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
-  }
-
   async function confirmDelete() {
     if (!deleting) return;
     setBusy(true);
@@ -1154,7 +1147,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
         event.preventDefault();
         setDragging(false);
         const files = [...event.dataTransfer.files];
-        if (canDrop && files.length) void uploadFiles(files);
+        if (canDrop && files.length) void upload(files);
       }}
     >
       <CardHeader>
@@ -1172,7 +1165,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
           <span className="pointer-coarse:hidden"> Træk filer hertil for at uploade.</span>
         </CardDescription>
         <CardAction>
-          <MediaUploadButton uploading={uploading} onFiles={(files) => void uploadFiles(files)} />
+          <MediaUploadButton uploading={uploading} onFiles={(files) => void upload(files)} />
         </CardAction>
       </CardHeader>
       <CardContent>

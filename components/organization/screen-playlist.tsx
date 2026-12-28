@@ -83,27 +83,25 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
   // Files being uploaded have a reserved place.
   const freeSlots = MAX_PLAYLIST_ITEMS - items.length - uploading;
 
+  // Always from the latest draft: an upload can add to it at any time.
+  function edit(change: (items: DraftItem[]) => DraftItem[]) {
+    setDraft((current) => change(current ?? items));
+  }
+
   function update(id: string, change: Partial<DraftItem>) {
-    setDraft(items.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
+    edit((entries) => entries.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
   }
 
   function add(mediaId: Id<"screenMedia">) {
-    // From the latest draft: it can change while a file uploads.
-    setDraft((current) => [
-      ...(current ?? items),
-      { id: crypto.randomUUID(), mediaId, seconds: "", fit: "contain" },
-    ]);
+    edit((entries) => [...entries, { id: crypto.randomUUID(), mediaId, seconds: "", fit: "contain" }]);
   }
 
-  async function uploadFiles(files: File[]) {
+  function uploadFiles(files: File[]) {
     if (files.length > freeSlots) {
-      toast.error(`Der er kun plads til ${freeSlots} mere i playlisten. Vælg færre filer.`);
+      toast.error(`Playlisten kan højst have ${MAX_PLAYLIST_ITEMS} medier. Vælg færre filer.`);
       return;
     }
-    const added = await upload(files, add);
-    if (added) {
-      toast.success(added === 1 ? "Mediet er uploadet og tilføjet" : `${added} medier er uploadet og tilføjet`);
-    }
+    void upload(files, add);
   }
 
   async function save() {
@@ -161,7 +159,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                 size="lg"
                 variant="outline"
                 className="min-h-11"
-                disabled={saving || (freeSlots <= 0 && uploading === 0)}
+                disabled={saving || freeSlots <= 0}
                 onClick={() => setPicking(true)}
               >
                 {uploading > 0 ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
@@ -193,9 +191,11 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                 sensors={sensors}
                 onDragEnd={({ active, over }) => {
                   if (saving || !over || active.id === over.id) return;
-                  const from = items.findIndex((item) => item.id === active.id);
-                  const to = items.findIndex((item) => item.id === over.id);
-                  if (from >= 0 && to >= 0) setDraft(arrayMove(items, from, to));
+                  edit((entries) => {
+                    const from = entries.findIndex((item) => item.id === active.id);
+                    const to = entries.findIndex((item) => item.id === over.id);
+                    return from >= 0 && to >= 0 ? arrayMove(entries, from, to) : entries;
+                  });
                 }}
               >
                 <SortableContext items={items} strategy={verticalListSortingStrategy}>
@@ -220,7 +220,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                               className="size-11"
                               aria-label={`Fjern ${media.name}`}
                               disabled={saving}
-                              onClick={() => setDraft(items.filter((entry) => entry.id !== item.id))}
+                              onClick={() => edit((entries) => entries.filter((entry) => entry.id !== item.id))}
                             >
                               <Trash2Icon />
                             </Button>
@@ -334,17 +334,19 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
           <DialogHeader>
             <DialogTitle>Tilføj medier</DialogTitle>
             <DialogDescription>
-              Upload nye medier, eller tryk på et medie nedenfor. De føjes til slutningen af playlisten.
+              {overview.media.length === 0
+                ? "Upload nye medier. De føjes til slutningen af playlisten."
+                : "Upload nye medier, eller tryk på et medie nedenfor. De føjes til slutningen af playlisten."}
             </DialogDescription>
           </DialogHeader>
           <div>
             <MediaUploadButton
               uploading={uploading}
               disabled={saving || freeSlots <= 0}
-              onFiles={(files) => void uploadFiles(files)}
+              onFiles={uploadFiles}
             />
           </div>
-          <ul className="grid max-h-96 grid-cols-2 gap-3 overflow-y-auto min-[640px]:grid-cols-3">
+          <ul className="grid max-h-96 grid-cols-2 gap-3 overflow-y-auto empty:hidden min-[640px]:grid-cols-3">
             {overview.media.map((media) => (
               <li key={media.id}>
                 <button
