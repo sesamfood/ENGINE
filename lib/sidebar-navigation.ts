@@ -25,6 +25,10 @@ export const defaultSidebarOrder = sidebarItems.map((item) => item.id);
 
 const sidebarItemIds = new Set<string>(defaultSidebarOrder);
 
+export function normalizeHiddenSidebarItems(hidden: readonly string[] = []) {
+  return defaultSidebarOrder.filter((id) => hidden.includes(id));
+}
+
 export function normalizeSidebarOrder(order?: readonly string[]) {
   const configured = order?.filter(
     (id): id is SidebarItemId => sidebarItemIds.has(id),

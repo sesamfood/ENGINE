@@ -17,13 +17,16 @@ import { getCountConfiguration } from "./lib/countWindow";
 import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
 import { avatarValidator } from "./mind/schema";
 import { isMindOnly } from "../lib/auth-permissions";
-import { normalizeSidebarOrder } from "../lib/sidebar-navigation";
+import {
+  normalizeHiddenSidebarItems,
+  normalizeSidebarOrder,
+} from "../lib/sidebar-navigation";
 import {
   getTestOrganization,
   getTestOrganizationForSource,
 } from "./lib/testOrganizations";
 import { resolveTimeZone } from "./lib/timeZone";
-import { sidebarOrderValidator } from "./navigation";
+import { hiddenSidebarItemsValidator, sidebarOrderValidator } from "./navigation";
 import { loadBranding, organizationBrandingValidator } from "./organization";
 import { requirePlatformOrganization } from "./platform/organizations";
 
@@ -57,6 +60,7 @@ const organizationShellValidator = v.object({
   runtimeContext: runtimeContextValidator,
   integrations: integrationStateValidator,
   sidebarOrder: sidebarOrderValidator,
+  hiddenSidebarItems: hiddenSidebarItemsValidator,
   feedbackEnabled: v.boolean(),
   countLockEnabled: v.boolean(),
   timeZone: v.string(),
@@ -67,7 +71,7 @@ const organizationShellValidator = v.object({
 // Everything AppShell needs before it can render, in one subscription. It mirrors
 // platform.members.me, platform.support.current, organization.getActive,
 // testOrganizations.current, access.getRuntimeContext, integrations.getState,
-// organization.getBranding, navigation.getOrder, feedback.isEnabled and
+// organization.getBranding, navigation.getSettings, feedback.isEnabled and
 // count.getOtherFeaturesLockEnabled, which stay for callers outside AppShell.
 // Time-dependent state (count lock state, kiosk day) stays in separate queries.
 export const getBootContext = query({
@@ -224,6 +228,9 @@ export const getBootContext = query({
         runtimeContext,
         integrations: { organizationId, ...integrationState, unavailable },
         sidebarOrder: normalizeSidebarOrder(sidebarSettings?.itemOrder),
+        hiddenSidebarItems: normalizeHiddenSidebarItems(
+          sidebarSettings?.hiddenItems,
+        ),
         feedbackEnabled: feedbackSettings?.enabled ?? false,
         countLockEnabled: countSettings?.lockOtherFeaturesDuringCount ?? false,
         timeZone,

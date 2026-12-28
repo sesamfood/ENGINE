@@ -24,7 +24,7 @@ import {
 
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
-import { GripVerticalIcon, ListOrderedIcon } from "lucide-react";
+import { GripVerticalIcon, SaveIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/card";
 import { CardSkeleton, RowsSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useAccess, usePermission } from "@/components/app-shell";
 import { sidebarItems, type SidebarItemId } from "@/lib/sidebar-navigation";
 import { cn } from "@/lib/utils";
@@ -82,10 +83,17 @@ function SidebarDragPreview({ id }: { id: SidebarItemId }) {
   );
 }
 
-function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
+function SidebarSettingsForm({
+  initialOrder,
+  initialHidden,
+}: {
+  initialOrder: SidebarItemId[];
+  initialHidden: SidebarItemId[];
+}) {
   const integrations = useIntegrations();
   const saveOrder = useMutation(api.navigation.saveOrder);
   const [itemOrder, setItemOrder] = useState(initialOrder);
+  const [hiddenItems, setHiddenItems] = useState(initialHidden);
   const [activeId, setActiveId] = useState<SidebarItemId | null>(null);
   const [saving, setSaving] = useState(false);
   const sensors = useSensors(
@@ -100,13 +108,13 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
   async function save() {
     setSaving(true);
     try {
-      await saveOrder({ itemOrder });
-      toast.success("Rækkefølgen i sidemenuen er gemt");
+      await saveOrder({ itemOrder, hiddenItems });
+      toast.success("Sidemenuen er gemt");
     } catch (error) {
       toast.error(
         getUserErrorMessage(
           error,
-          "Rækkefølgen kunne ikke gemmes. Prøv igen.",
+          "Sidemenuen kunne ikke gemmes. Prøv igen.",
         ),
       );
     } finally {
@@ -117,9 +125,9 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
   return (
     <Card className="max-w-3xl">
       <CardHeader>
-        <CardTitle>Rækkefølge i sidemenuen</CardTitle>
+        <CardTitle>Sidemenu</CardTitle>
         <CardDescription>
-          Træk menupunkterne for at ændre rækkefølgen for hele organisationen. Ændringen gælder i både normal- og kiosktilstand. Brugere ser stadig kun de menupunkter, de har adgang til.
+          Træk menupunkterne for at ændre rækkefølgen, og slå dem fra, der skal skjules. Ændringen gælder for hele organisationen i både normal- og kiosktilstand. Skjulte sider kan stadig åbnes via links, og brugernes adgang ændres ikke.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -148,7 +156,7 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
                 "flex flex-col gap-2",
                 activeId && "cursor-grabbing",
               )}
-              aria-label="Rækkefølge i sidemenuen"
+              aria-label="Menupunkter i sidemenuen"
             >
               {visibleOrder.map((id) => (
                 <SortableListRow
@@ -157,6 +165,22 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
                   label={labels[id]}
                   roleDescription="menupunkt, der kan flyttes"
                   className="min-h-16 rounded-xl p-2 shadow-sm"
+                  description={hiddenItems.includes(id) ? "Skjult" : undefined}
+                  actions={
+                    <label className="flex size-12 shrink-0 cursor-pointer items-center justify-center">
+                      <Switch
+                        aria-label={`Vis ${labels[id]} i sidemenuen`}
+                        checked={!hiddenItems.includes(id)}
+                        onCheckedChange={(visible) =>
+                          setHiddenItems((current) =>
+                            visible
+                              ? current.filter((item) => item !== id)
+                              : [...current, id],
+                          )
+                        }
+                      />
+                    </label>
+                  }
                 />
               ))}
             </ol>
@@ -181,9 +205,9 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
           {saving ? (
             <Spinner data-icon="inline-start" />
           ) : (
-            <ListOrderedIcon data-icon="inline-start" />
+            <SaveIcon data-icon="inline-start" />
           )}
-          Gem rækkefølge
+          Gem sidemenu
         </Button>
       </CardFooter>
     </Card>
@@ -193,7 +217,7 @@ function SidebarOrderForm({ initialOrder }: { initialOrder: SidebarItemId[] }) {
 export function SidebarSettings() {
   const access = useAccess();
   const canManage = usePermission("organization.settings");
-  const itemOrder = useQuery(api.navigation.getOrder, canManage ? {} : "skip");
+  const settings = useQuery(api.navigation.getSettings, canManage ? {} : "skip");
 
   if (!access) {
     return (
@@ -208,13 +232,13 @@ export function SidebarSettings() {
       <Alert variant="destructive" className="max-w-xl">
         <AlertTitle>Ingen adgang</AlertTitle>
         <AlertDescription>
-          Du har ikke adgang til at ændre sidemenuens rækkefølge.
+          Du har ikke adgang til at ændre sidemenuen.
         </AlertDescription>
       </Alert>
     );
   }
 
-  if (itemOrder === undefined) {
+  if (settings === undefined) {
     return (
       <CardSkeleton className="max-w-3xl">
         <RowsSkeleton rows={10} rowClassName="h-16" />
@@ -223,9 +247,10 @@ export function SidebarSettings() {
   }
 
   return (
-    <SidebarOrderForm
-      key={itemOrder.join(":")}
-      initialOrder={itemOrder as SidebarItemId[]}
+    <SidebarSettingsForm
+      key={JSON.stringify(settings)}
+      initialOrder={settings.itemOrder}
+      initialHidden={settings.hiddenItems}
     />
   );
 }

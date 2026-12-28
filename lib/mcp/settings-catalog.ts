@@ -256,18 +256,21 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
     category: "app",
     scope: "organization",
     requiredPermissions: ["organization.settings"],
-    summary: "Bestemmer rækkefølgen af menupunkterne i organisationens sidemenu.",
+    summary: 
+      "Bestemmer rækkefølgen af menupunkterne i organisationens sidemenu, og hvilke der er skjult.",
     guidance: {
       whenToUse:
-        "Når organisationen ønsker at placere de vigtigste daglige arbejdsgange øverst i navigationen.",
+        "Når organisationen ønsker at placere de vigtigste daglige arbejdsgange øverst i navigationen eller skjule menupunkter, den ikke bruger.",
       questionsToAsk: [
         "Hvilke 3–5 funktioner bruger medarbejderne oftest i hverdagen?",
         "Skal Dashboard og daglige opgaver ligge øverst, og Administration nederst?",
+        "Er der menupunkter, som skal skjules for hele organisationen?",
       ],
       recommendedDefaults:
         "Placér de mest brugte driftsmoduler (fx Dashboard, Bestilling, Count, Waste, Food safety) øverst og Administration nederst.",
       caveats: [
         "itemOrder skal indeholde alle sidemenupunkter præcis én gang (brug list_reference_options med kind='sidebarItems' for den komplette liste).",
+        "hiddenItems skjuler kun menupunkter. Det ændrer ikke adgang, og siderne kan stadig åbnes via links. Brug sektionen features til at slå en funktion helt fra.",
       ],
     },
     fields: [
@@ -279,6 +282,16 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         allowedValues: defaultSidebarOrder,
         constraints: `Skal indeholde alle ${defaultSidebarOrder.length} punkter præcis én gang.`,
         guidance: "Sæt de hyppigst brugte funktioner først.",
+      },
+      {
+        name: "hiddenItems",
+        type: "string[]",
+        description:
+          "Menupunkter, der er skjult i sidemenuen for hele organisationen, også i kiosktilstand.",
+        defaultValue: [],
+        allowedValues: defaultSidebarOrder,
+        constraints: "Listen erstatter de nuværende skjulte punkter. En tom liste viser alle.",
+        guidance: "Skjul kun punkter, som ingen i organisationen skal finde via menuen.",
       },
     ],
   },

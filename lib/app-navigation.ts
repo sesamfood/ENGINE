@@ -168,6 +168,7 @@ export function resolveAppNavigation({
 
 export function homeDestination(
   navigation: ReturnType<typeof resolveAppNavigation>,
+  hiddenItems: readonly SidebarItemId[] = [],
 ) {
   const order: SidebarItemId[] = [
     "dashboard",
@@ -189,7 +190,11 @@ export function homeDestination(
     "mind",
     "organization",
   ];
-  for (const id of order) {
+  // Hidden pages stay reachable, so they are only the start page as a last resort.
+  for (const id of [
+    ...order.filter((id) => !hiddenItems.includes(id)),
+    ...hiddenItems,
+  ]) {
     const item = navigation.find((candidate) => candidate.id === id);
     if (item) return item.href;
   }
