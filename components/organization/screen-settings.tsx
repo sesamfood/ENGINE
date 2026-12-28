@@ -1030,6 +1030,76 @@ export function MediaThumbnail({
   );
 }
 
+export function useMediaUpload() {
+  const generateUploadUrl = useMutation(api.screens.generateMediaUploadUrl);
+  const addMedia = useMutation(api.screens.addMedia);
+  const [uploading, setUploading] = useState(0);
+
+  // Returns how many files were added. Each failed file gets its own error message.
+  async function upload(files: File[], onAdded?: (mediaId: Media["id"]) => void) {
+    setUploading(files.length);
+    let added = 0;
+    for (const file of files) {
+      try {
+        const blob = await prepareUpload(file);
+        const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file: blob });
+        const mediaId = await addMedia({
+          storageId,
+          name: (file.name.replace(/\.[^.]+$/, "") || file.name).trim().slice(0, 100),
+        });
+        onAdded?.(mediaId);
+        added += 1;
+      } catch (error) {
+        toast.error(`${file.name}: ${getUserErrorMessage(error, "Filen kunne ikke uploades")}`);
+      }
+      setUploading((value) => value - 1);
+    }
+    return added;
+  }
+
+  return { uploading, upload };
+}
+
+export function MediaUploadButton({
+  uploading,
+  disabled,
+  onFiles,
+}: {
+  uploading: number;
+  disabled?: boolean;
+  onFiles: (files: File[]) => void;
+}) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={fileInput}
+        type="file"
+        className="sr-only"
+        tabIndex={-1}
+        aria-label="Upload medier"
+        multiple
+        accept={[...SCREEN_IMAGE_TYPES, ...SCREEN_VIDEO_TYPES].join(",")}
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+      <Button
+        size="lg"
+        variant="outline"
+        className="min-h-11"
+        disabled={disabled || uploading > 0}
+        onClick={() => fileInput.current?.click()}
+      >
+        {uploading > 0 ? <Spinner data-icon="inline-start" /> : <UploadIcon data-icon="inline-start" />}
+        {uploading > 0 ? `Uploader (${uploading})` : "Upload"}
+      </Button>
+    </>
+  );
+}
+
 export function ScreenMedia() {
   const screenAccess = useScreenAccess();
   const overview = useQuery(api.screens.overview, screenAccess.allowed ? {} : "skip");
@@ -1039,11 +1109,8 @@ export function ScreenMedia() {
 }
 
 function MediaLibrary({ media }: { media: Media[] | undefined }) {
-  const generateUploadUrl = useMutation(api.screens.generateMediaUploadUrl);
-  const addMedia = useMutation(api.screens.addMedia);
+  const { uploading, upload } = useMediaUpload();
   const deleteMedia = useMutation(api.screens.deleteMedia);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(0);
   const [editing, setEditing] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1051,23 +1118,8 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
   // Drag events in the dialogs bubble here through their React portals.
   const canDrop = uploading === 0 && !editing && !deleting;
 
-  async function upload(files: File[]) {
-    setUploading(files.length);
-    let added = 0;
-    for (const file of files) {
-      try {
-        const blob = await prepareUpload(file);
-        const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file: blob });
-        await addMedia({
-          storageId,
-          name: (file.name.replace(/\.[^.]+$/, "") || file.name).trim().slice(0, 100),
-        });
-        added += 1;
-      } catch (error) {
-        toast.error(`${file.name}: ${getUserErrorMessage(error, "Filen kunne ikke uploades")}`);
-      }
-      setUploading((value) => value - 1);
-    }
+  async function uploadFiles(files: File[]) {
+    const added = await upload(files);
     if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
   }
 
@@ -1102,7 +1154,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
         event.preventDefault();
         setDragging(false);
         const files = [...event.dataTransfer.files];
-        if (canDrop && files.length) void upload(files);
+        if (canDrop && files.length) void uploadFiles(files);
       }}
     >
       <CardHeader>
@@ -1120,31 +1172,7 @@ function MediaLibrary({ media }: { media: Media[] | undefined }) {
           <span className="pointer-coarse:hidden"> Træk filer hertil for at uploade.</span>
         </CardDescription>
         <CardAction>
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              className="sr-only"
-              tabIndex={-1}
-              multiple
-              accept={[...SCREEN_IMAGE_TYPES, ...SCREEN_VIDEO_TYPES].join(",")}
-              onChange={(event) => {
-                const files = [...(event.target.files ?? [])];
-                event.target.value = "";
-                if (files.length) void upload(files);
-              }}
-            />
-            <Button
-              size="lg"
-              variant="outline"
-              className="min-h-11"
-              disabled={uploading > 0}
-              onClick={() => fileInput.current?.click()}
-            >
-              {uploading > 0 ? <Spinner data-icon="inline-start" /> : <UploadIcon data-icon="inline-start" />}
-              {uploading > 0 ? `Uploader (${uploading})` : "Upload"}
-            </Button>
-          </>
+          <MediaUploadButton uploading={uploading} onFiles={(files) => void uploadFiles(files)} />
         </CardAction>
       </CardHeader>
       <CardContent>
