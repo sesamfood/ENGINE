@@ -210,7 +210,7 @@ export const administrationFeatures: HelpFeature[] = [
         slug: "udseende-og-sidemenu",
         label: "Udseende, sidemenu og feedback",
         summary:
-          "Vælg farver og logoer, sortér sidemenuen, og bestem, hvor Brugernes feedback lander.",
+          "Vælg farver og logoer, tilpas sidemenuen, og bestem, hvor Brugernes feedback lander.",
         appHref: "/administration/appearance",
         appLinkLabel: "Åbn Udseende",
         sections: [
@@ -240,13 +240,16 @@ export const administrationFeatures: HelpFeature[] = [
           },
           {
             id: "sidemenu",
-            title: "Sidemenuens rækkefølge",
+            title: "Sortér og skjul menupunkter",
             steps: [
               "Åbn Administration → Sidemenu, og træk menupunkterne i den ønskede rækkefølge. Med tastatur vælger du med mellemrum, flytter med piletasterne og placerer med mellemrum.",
-              "Vælg Gem rækkefølge. Den gælder hele organisationen, også kiosker.",
+              "Slå kontakten fra ud for de menupunkter, der skal skjules. Slå den til igen for at vise dem.",
+              "Vælg Gem sidemenu. Ændringen gælder hele organisationen, også kiosker.",
             ],
             bullets: [
               "Brugerne ser stadig kun de menupunkter, de har adgang til.",
+              "Et skjult menupunkt ændrer ikke Brugernes adgang. Siden kan stadig åbnes via links. Slå funktionen fra på dens egen side under Administration, hvis den slet ikke må bruges.",
+              "Administration kan altid åbnes fra profilmenuen, også når menupunktet er skjult.",
             ],
           },
           {
@@ -489,7 +492,7 @@ export const administrationFeatures: HelpFeature[] = [
           },
         ],
         relatedLinks: [
-          { href: "/help/administration/udseende-og-sidemenu", label: "Rækkefølge i sidemenuen" },
+          { href: "/help/administration/udseende-og-sidemenu", label: "Sortér og skjul menupunkter" },
           { href: "/help/adgang-og-profil/brugere-og-roller", label: "Roller" },
         ],
       },

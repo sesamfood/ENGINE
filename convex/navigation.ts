@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import {
   defaultSidebarOrder,
+  normalizeHiddenSidebarItems,
   normalizeSidebarOrder,
 } from "../lib/sidebar-navigation";
 import { mutation, query } from "./_generated/server";
@@ -27,6 +28,7 @@ const sidebarItemValidator = v.union(
   v.literal("organization"),
 );
 export const sidebarOrderValidator = v.array(sidebarItemValidator);
+export const hiddenSidebarItemsValidator = v.array(sidebarItemValidator);
 
 function validateOrder(itemOrder: string[]) {
   if (
@@ -38,6 +40,28 @@ function validateOrder(itemOrder: string[]) {
   }
 }
 
+export const getSettings = query({
+  args: {},
+  returns: v.object({
+    itemOrder: sidebarOrderValidator,
+    hiddenItems: hiddenSidebarItemsValidator,
+  }),
+  handler: async (ctx) => {
+    const { organizationId } = await requireOrganization(ctx);
+    const settings = await ctx.db
+      .query("sidebarSettings")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", organizationId),
+      )
+      .unique();
+    return {
+      itemOrder: normalizeSidebarOrder(settings?.itemOrder),
+      hiddenItems: normalizeHiddenSidebarItems(settings?.hiddenItems),
+    };
+  },
+});
+
+// Kept for clients deployed before getSettings.
 export const getOrder = query({
   args: {},
   returns: sidebarOrderValidator,
@@ -54,7 +78,11 @@ export const getOrder = query({
 });
 
 export const saveOrder = mutation({
-  args: { itemOrder: sidebarOrderValidator },
+  args: {
+    itemOrder: sidebarOrderValidator,
+    // Omitted by older clients, which leaves the hidden items unchanged.
+    hiddenItems: v.optional(hiddenSidebarItemsValidator),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { organizationId } = await requireOrganizationAdmin(ctx);
@@ -65,7 +93,13 @@ export const saveOrder = mutation({
         q.eq("organizationId", organizationId),
       )
       .unique();
-    const data = { itemOrder: args.itemOrder, updatedAt: Date.now() };
+    const data = {
+      itemOrder: args.itemOrder,
+      ...(args.hiddenItems && {
+        hiddenItems: normalizeHiddenSidebarItems(args.hiddenItems),
+      }),
+      updatedAt: Date.now(),
+    };
     if (current) await ctx.db.patch("sidebarSettings", current._id, data);
     else await ctx.db.insert("sidebarSettings", { organizationId, ...data });
     return null;

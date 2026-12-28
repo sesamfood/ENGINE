@@ -592,14 +592,14 @@ async function readSettingsSectionWithRuntime(
       }
 
       case "sidebar": {
-        const itemOrder = await client.query(api.navigation.getOrder, {});
+        const sidebar = await client.query(api.navigation.getSettings, {});
         return {
           ok: true,
           section: sectionId,
           title: section.title,
           scope: section.scope,
           availability,
-          values: { itemOrder },
+          values: sidebar,
           options: { validItems: SETTINGS_REFERENCE_OPTIONS.sidebarItems },
         };
       }
@@ -1366,21 +1366,26 @@ async function updateSettingsSectionWithRuntime(
       }
 
       case "sidebar": {
-        const itemOrder = changes.itemOrder as Parameters<
-          typeof client.mutation<typeof api.navigation.saveOrder>
-        >[1]["itemOrder"];
-        if (!Array.isArray(itemOrder)) {
+        const proposed = {
+          itemOrder: changes.itemOrder ?? before.itemOrder,
+          hiddenItems: changes.hiddenItems ?? before.hiddenItems,
+        } as Required<FunctionArgs<typeof api.navigation.saveOrder>>;
+        if (
+          (changes.itemOrder === undefined && changes.hiddenItems === undefined) ||
+          !Array.isArray(proposed.itemOrder) ||
+          !Array.isArray(proposed.hiddenItems)
+        ) {
           return {
             ok: false,
             applied: false,
             dryRun,
             section: sectionId,
             errorCode: "invalid_field_type",
-            message: "itemOrder skal være en liste over alle sidemenupunkter.",
+            message: 
+              "Angiv itemOrder som en liste over alle sidemenupunkter, hiddenItems som en liste over de skjulte, eller begge.",
             availability,
           };
         }
-        const proposed = { itemOrder };
         if (dryRun) {
           return {
             ok: true,
@@ -1393,7 +1398,7 @@ async function updateSettingsSectionWithRuntime(
             after: proposed,
           };
         }
-        await client.mutation(api.navigation.saveOrder, { itemOrder });
+        await client.mutation(api.navigation.saveOrder, proposed);
         return {
           ok: true,
           applied: true,

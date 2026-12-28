@@ -2704,6 +2704,7 @@ export default defineSchema({
   sidebarSettings: defineTable({
     organizationId: v.string(),
     itemOrder: v.array(v.string()),
+    hiddenItems: v.optional(v.array(v.string())),
     updatedAt: v.number(),
   }).index("by_organizationId", ["organizationId"]),
 

@@ -259,7 +259,7 @@ const categories: AdministrationCategory[] = [
       },
       {
         title: "Sidemenu",
-        description: "Bestem rækkefølgen af organisationens menupunkter.",
+        description: "Sortér og skjul organisationens menupunkter.",
         href: "/administration/sidebar",
         icon: ListOrderedIcon,
         permissions: ["organization.settings"],

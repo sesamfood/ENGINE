@@ -430,16 +430,33 @@ function useAppNavigation() {
   };
 }
 
+function useSidebarSettings() {
+  const boot = useShellBoot();
+  const organization = useActiveOrganization();
+  const { isAuthenticated } = useConvexAuth();
+  const standalone = useQuery(
+    api.navigation.getSettings,
+    !boot && organization.data && isAuthenticated ? {} : "skip",
+  );
+  const shell = boot?.data?.organization;
+  return {
+    itemOrder: boot ? shell?.sidebarOrder : standalone?.itemOrder,
+    hiddenItems:
+      (boot ? shell?.hiddenSidebarItems : standalone?.hiddenItems) ?? [],
+  };
+}
+
 export function useHomeDestination() {
   const access = useAccess();
   const kiosk = useKiosk();
   const countLocked = useContext(FeatureLockContext);
   const { navigation, ready } = useAppNavigation();
+  const { hiddenItems } = useSidebarSettings();
   if (!ready) return null;
   if (countLocked) return "/count";
   return kiosk?.kioskModeEnabled
     ? kioskHome(kiosk, countLocked, access?.disabledFeatures)
-    : homeDestination(navigation);
+    : homeDestination(navigation, hiddenItems);
 }
 
 function AccessBoundary({ children }: { children: React.ReactNode }) {
@@ -1092,19 +1109,13 @@ function OrganizationHome() {
 }
 
 function NavigationList() {
-  const boot = useShellBoot();
-  const organization = useActiveOrganization();
   const navRef = useRef<HTMLElement>(null);
-  const { isAuthenticated } = useConvexAuth();
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
   const { navigation: visibleNavigation } = useAppNavigation();
-  const standaloneOrder = useQuery(
-    api.navigation.getOrder,
-    !boot && organization.data && isAuthenticated ? {} : "skip",
-  );
-  const itemOrder = boot ? boot.data?.organization?.sidebarOrder : standaloneOrder;
+  const { itemOrder, hiddenItems } = useSidebarSettings();
   const navigation = normalizeSidebarOrder(itemOrder).flatMap((id) => {
+    if (hiddenItems.includes(id)) return [];
     const item = visibleNavigation.find((candidate) => candidate.id === id);
     return item ? [item] : [];
   });
