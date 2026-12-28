@@ -12,8 +12,10 @@ import { SortableListRow, sortableListInstructions } from "@/components/organiza
 import {
   AllLocationsNotice,
   MediaThumbnail,
+  MediaUploadButton,
   orientationLabels,
   screenLink,
+  useMediaUpload,
   useScreenAccess,
 } from "@/components/organization/screen-settings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -48,6 +50,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
   const [draft, setDraft] = useState<DraftItem[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { uploading, upload } = useMediaUpload();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -77,13 +80,28 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
       fit: item.fit,
     }));
   const dirty = draft !== null;
+  // Files being uploaded have a reserved place.
+  const freeSlots = MAX_PLAYLIST_ITEMS - items.length - uploading;
+
+  // Always from the latest draft: an upload can add to it at any time.
+  function edit(change: (items: DraftItem[]) => DraftItem[]) {
+    setDraft((current) => change(current ?? items));
+  }
 
   function update(id: string, change: Partial<DraftItem>) {
-    setDraft(items.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
+    edit((entries) => entries.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)));
   }
 
   function add(mediaId: Id<"screenMedia">) {
-    setDraft([...items, { id: crypto.randomUUID(), mediaId, seconds: "", fit: "contain" }]);
+    edit((entries) => [...entries, { id: crypto.randomUUID(), mediaId, seconds: "", fit: "contain" }]);
+  }
+
+  function uploadFiles(files: File[]) {
+    if (files.length > freeSlots) {
+      toast.error(`Playlisten kan højst have ${MAX_PLAYLIST_ITEMS} medier. Vælg færre filer.`);
+      return;
+    }
+    void upload(files, add);
   }
 
   async function save() {
@@ -141,11 +159,11 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                 size="lg"
                 variant="outline"
                 className="min-h-11"
-                disabled={saving || items.length >= MAX_PLAYLIST_ITEMS || overview.media.length === 0}
+                disabled={saving || freeSlots <= 0}
                 onClick={() => setPicking(true)}
               >
-                <PlusIcon data-icon="inline-start" />
-                Tilføj
+                {uploading > 0 ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
+                {uploading > 0 ? `Uploader (${uploading})` : "Tilføj"}
               </Button>
             </CardAction>
           </CardHeader>
@@ -154,11 +172,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
               <Empty>
                 <EmptyHeader>
                   <EmptyTitle>Playlisten er tom</EmptyTitle>
-                  <EmptyDescription>
-                    {overview.media.length === 0
-                      ? "Upload medier under fanen Medier først."
-                      : "Tilføj de billeder og videoer, skærmen skal vise."}
-                  </EmptyDescription>
+                  <EmptyDescription>Tilføj de billeder og videoer, skærmen skal vise.</EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (
@@ -177,9 +191,11 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                 sensors={sensors}
                 onDragEnd={({ active, over }) => {
                   if (saving || !over || active.id === over.id) return;
-                  const from = items.findIndex((item) => item.id === active.id);
-                  const to = items.findIndex((item) => item.id === over.id);
-                  if (from >= 0 && to >= 0) setDraft(arrayMove(items, from, to));
+                  edit((entries) => {
+                    const from = entries.findIndex((item) => item.id === active.id);
+                    const to = entries.findIndex((item) => item.id === over.id);
+                    return from >= 0 && to >= 0 ? arrayMove(entries, from, to) : entries;
+                  });
                 }}
               >
                 <SortableContext items={items} strategy={verticalListSortingStrategy}>
@@ -204,7 +220,7 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
                               className="size-11"
                               aria-label={`Fjern ${media.name}`}
                               disabled={saving}
-                              onClick={() => setDraft(items.filter((entry) => entry.id !== item.id))}
+                              onClick={() => edit((entries) => entries.filter((entry) => entry.id !== item.id))}
                             >
                               <Trash2Icon />
                             </Button>
@@ -274,10 +290,10 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
           </CardContent>
           <CardFooter>
             <div className="ml-auto flex gap-2">
-              <Button variant="outline" size="lg" disabled={!dirty || saving} onClick={() => setDraft(null)}>
+              <Button variant="outline" size="lg" disabled={!dirty || saving || uploading > 0} onClick={() => setDraft(null)}>
                 Fortryd
               </Button>
-              <Button size="lg" disabled={!dirty || saving} onClick={() => void save()}>
+              <Button size="lg" disabled={!dirty || saving || uploading > 0} onClick={() => void save()}>
                 {saving ? <Spinner data-icon="inline-start" /> : null}
                 Gem playliste
               </Button>
@@ -317,15 +333,26 @@ export function ScreenPlaylist({ screenId }: { screenId: string }) {
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Tilføj medier</DialogTitle>
-            <DialogDescription>Tryk på et medie for at føje det til slutningen af playlisten.</DialogDescription>
+            <DialogDescription>
+              {overview.media.length === 0
+                ? "Upload nye medier. De føjes til slutningen af playlisten."
+                : "Upload nye medier, eller tryk på et medie nedenfor. De føjes til slutningen af playlisten."}
+            </DialogDescription>
           </DialogHeader>
-          <ul className="grid max-h-96 grid-cols-2 gap-3 overflow-y-auto min-[640px]:grid-cols-3">
+          <div>
+            <MediaUploadButton
+              uploading={uploading}
+              disabled={saving || freeSlots <= 0}
+              onFiles={uploadFiles}
+            />
+          </div>
+          <ul className="grid max-h-96 grid-cols-2 gap-3 overflow-y-auto empty:hidden min-[640px]:grid-cols-3">
             {overview.media.map((media) => (
               <li key={media.id}>
                 <button
                   type="button"
                   className="flex w-full flex-col overflow-hidden rounded-lg border text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
-                  disabled={items.length >= MAX_PLAYLIST_ITEMS}
+                  disabled={freeSlots <= 0}
                   onClick={() => {
                     add(media.id);
                     toast.success(`${media.name} er tilføjet`);
