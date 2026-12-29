@@ -14,7 +14,7 @@ export default async function SignupPage({
       title="Opret konto"
       description="Du skal bekræfte din e-mail, før du kan logge ind."
     >
-      <SignupForm redirectTo={safeRedirect(params.redirect)} />
+      <SignupForm redirectTo={safeRedirect(params.redirect, "/onboarding")} />
     </AuthCard>
   );
 }

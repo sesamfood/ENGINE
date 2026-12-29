@@ -3,9 +3,9 @@ import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { avatarFrom } from "@/lib/mind/avatar";
-import { drawAvatar } from "@/lib/mind/avatar-art";
-import { avatarViews, hexToRgb } from "@/lib/mind/avatar-canvas";
+import { avatarFrom } from "@/lib/family/avatar";
+import { drawAvatar } from "@/lib/family/avatar-art";
+import { avatarViews, hexToRgb } from "@/lib/family/avatar-canvas";
 import {
   canDrawSignatureText,
   signatureBackground,

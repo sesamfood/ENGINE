@@ -67,6 +67,12 @@
         "next": "16.2.12",
       },
     },
+    "apps/family": {
+      "name": "@sesam/family",
+      "dependencies": {
+        "next": "16.2.12",
+      },
+    },
   },
   "trustedDependencies": [
     "sharp",
@@ -551,6 +557,8 @@
     "@sec-ant/readable-stream": ["@sec-ant/readable-stream@0.4.1", "", {}, "sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg=="],
 
     "@sesam/engine": ["@sesam/engine@workspace:apps/engine"],
+
+    "@sesam/family": ["@sesam/family@workspace:apps/family"],
 
     "@shadcn/lint": ["@shadcn/lint@0.1.5", "", { "dependencies": { "@eslint/core": "^0.17.0", "cn": "0.3.2" }, "optionalDependencies": { "oxc-parser": "^0.148.0" }, "peerDependencies": { "@typescript-eslint/parser": ">=8.40.0", "eslint": ">=9.30.0" }, "optionalPeers": ["@typescript-eslint/parser", "eslint"] }, "sha512-EkKJfJqSrx8lHgsxw9m304//l2cc/bHLH1vjZz1KwPBEv5uU+TQY1UHuzs03+/FiydNtAb5NX9sW4VrV/udNfQ=="],
 

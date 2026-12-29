@@ -3,7 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { syncImages } from "../mind/images";
 import { moduleStatusValidator, recipeBlockValidator } from "../mind/schema";
-import { applyOrder } from "../../lib/mind/recipes";
+import { applyOrder } from "../../lib/family/recipes";
 
 type Ctx = QueryCtx | MutationCtx;
 

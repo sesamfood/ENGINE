@@ -6,7 +6,7 @@ import {
   claimVideo,
   preserveStorageOwnership,
 } from "../lib/storageOwnership";
-import { lessonMediaProblem } from "../../lib/mind/media";
+import { lessonMediaProblem } from "../../lib/family/media";
 import { requireMind } from "./access";
 
 export const generateUploadUrl = mutation({

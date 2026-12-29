@@ -7,7 +7,7 @@ import { internalMutation, type MutationCtx } from "../_generated/server";
 import { MAX_SIGNOFFS } from "../lib/courses";
 import { revokeOAuthGrants } from "../mcpOAuth";
 import { getSettings } from "./access";
-import { addMonths, defaultRetention } from "../../lib/mind/privacy";
+import { addMonths, defaultRetention } from "../../lib/family/privacy";
 
 export const STAFF_ROLE = "mind-staff";
 const DAY_MS = 86_400_000;
@@ -31,7 +31,7 @@ async function deleteRecord(
   if (record) await ctx.db.delete("mindRecords", record._id);
 }
 
-/** Location access for staff who only use SESAM MIND. Other users keep their own. */
+/** Location access for staff who only use SESAM FAMILY. Other users keep their own. */
 export async function setStaffLocation(
   ctx: MutationCtx,
   organizationId: string,
@@ -110,7 +110,7 @@ export async function endEmploymentForUser(
   for (const employee of employees) await endEmployment(ctx, employee);
 }
 
-/** Removes the login of staff who only use SESAM MIND. */
+/** Removes the login of staff who only use SESAM FAMILY. */
 export async function removeStaffMembership(
   ctx: MutationCtx,
   organizationId: string,

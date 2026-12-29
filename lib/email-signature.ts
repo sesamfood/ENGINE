@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import { avatarFrom } from "@/lib/mind/avatar";
+import { avatarFrom } from "@/lib/family/avatar";
 import {
   canDrawSignatureText,
   signatureBackground,

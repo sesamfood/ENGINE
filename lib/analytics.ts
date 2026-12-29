@@ -1,4 +1,5 @@
 import {
+  errorsOnly,
   isAnalyticsEventAllowed,
   redactAnalyticsProperties,
   redactAnalyticsUrl,
@@ -111,7 +112,7 @@ async function loadPostHog(): Promise<PostHogInstance | null> {
             capture_exceptions: true,
             // Tablets stay on all day, so end a session after a short pause in use.
             session_idle_timeout_seconds: 10 * 60,
-            disable_session_recording: process.env.NODE_ENV === "development",
+            disable_session_recording: errorsOnly || process.env.NODE_ENV === "development",
             // Flag requests bypass before_send and include unredacted initial URLs.
             advanced_disable_feature_flags: true,
             before_send(event) {
@@ -291,14 +292,6 @@ export function startSessionRecording(
   enqueue((client) => {
     client.startSessionRecording(override);
   }, true);
-}
-
-/** Stops session recording on pages with staff data. Returns a function that resumes it. */
-export function pauseSessionRecording(): () => void {
-  enqueue((client) => client.stopSessionRecording(), false);
-  return () => {
-    if (process.env.NODE_ENV !== "development") startSessionRecording();
-  };
 }
 
 export function getSessionReplayUrl(

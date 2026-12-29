@@ -517,7 +517,7 @@ export const administrationFeatures: HelpFeature[] = [
             id: "profil",
             title: "Profil",
             paragraphs: [
-              "Profil i kontomenuen viser din avatar, dit navn, din e-mail, din titel og dit telefonnummer. Vælg Redigér ved avataren for at ændre den. Den bruges både her og i SESAM MIND. Fra kontomenuen åbner du også Hjælp, Administration og Log ud.",
+              "Profil i kontomenuen viser din avatar, dit navn, din e-mail, din titel og dit telefonnummer. Vælg Redigér ved avataren for at ændre den. Den bruges både her og i SESAM FAMILY. Fra kontomenuen åbner du også Hjælp, Administration og Log ud.",
             ],
           },
           {

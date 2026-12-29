@@ -32,7 +32,7 @@ import { sendResendEmail } from "../lib/resend";
 import { requireOrganizationLocation } from "../lib/locations";
 import { getTestOrganization } from "../lib/testOrganizations";
 import { listScopedLocationOptions } from "../locations";
-import { journeyProgress, signoffItems, waitingModules } from "../../lib/mind/journey";
+import { journeyProgress, signoffItems, waitingModules } from "../../lib/family/journey";
 import {
   auditEmployee,
   canManage,
@@ -61,7 +61,7 @@ import {
 } from "./lifecycle";
 import { avatarValidator } from "./schema";
 
-const STAFF_ROLE_NAME = "Medarbejder (kun SESAM MIND)";
+const STAFF_ROLE_NAME = "Medarbejder (kun SESAM FAMILY)";
 const STAFF_PERMISSIONS = ["mind.use"];
 const MAX_EMPLOYEES = 1_000;
 
@@ -361,7 +361,7 @@ async function ensureStaffRole(ctx: MutationCtx, organizationId: string) {
   // Managers may invite to this role without access to roles, so it must stay narrow.
   if (permissions?.permissions.some((id) => !STAFF_PERMISSIONS.includes(id))) {
     throw new ConvexError(
-      `Rollen ${role?.name ?? STAFF_ROLE_NAME} giver adgang til mere end SESAM MIND. Ret rollen under Administration, før du inviterer`,
+      `Rollen ${role?.name ?? STAFF_ROLE_NAME} giver adgang til mere end SESAM FAMILY. Ret rollen under Administration, før du inviterer`,
     );
   }
   if (role) return;
@@ -611,7 +611,8 @@ export const sendInvitation = internalAction({
     const branding = await ctx.runQuery(internal.organization.getBrandingForEmail, {
       organizationId: data.organizationId,
     });
-    const siteUrl = process.env.SITE_URL!;
+    // ENGINE forwards /mind to SESAM FAMILY.
+    const siteUrl = process.env.FAMILY_SITE_URL ?? `${process.env.SITE_URL}/mind`;
     await sendResendEmail(
       {
         to: data.email,
@@ -622,7 +623,7 @@ export const sendInvitation = internalAction({
             locationName: data.locationName,
             url: data.invitationId
               ? `${siteUrl}/invitation/${data.invitationId}`
-              : `${siteUrl}/mind`,
+              : siteUrl,
             existingUser: data.invitationId === null,
           },
           branding,

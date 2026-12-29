@@ -2,10 +2,8 @@
 
 import { ConvexBetterAuthProvider } from "@convex-dev/better-auth/react";
 import { ConvexQueryCacheProvider } from "convex-helpers/react/cache/provider";
-import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { AppShellSkeleton } from "@/components/app-shell-skeleton";
 import { authClient } from "@/lib/auth-client";
 import { openPage, PageQueryClient, preparePage } from "@/lib/page-queries";
 import { isPublicPath } from "@/lib/public-paths";
@@ -21,13 +19,6 @@ if (!convexUrl) {
 const convex = new PageQueryClient(convexUrl, {
   initialAuthTokenReuse: true,
 });
-
-// Rendered from the shell's own chunk, so the static HTML preloads the shell
-// while the token below is still on its way.
-const ShellSkeleton = dynamic(
-  () => import("@/components/app-shell").then((module) => module.AppShellSkeleton),
-  { loading: () => <AppShellSkeleton label="Indlæser program" /> },
-);
 
 function tokenSessionId(token: string | null) {
   try {
@@ -105,7 +96,14 @@ function PageQueries({ sessionId }: { sessionId: string | null }) {
   return null;
 }
 
-export function ConvexClientProvider({ children }: { children: ReactNode }) {
+export function ConvexClientProvider({
+  children,
+  loading,
+}: {
+  children: ReactNode;
+  /** Shown on signed-in routes until the token arrives. */
+  loading: ReactNode;
+}) {
   const pathname = usePathname();
   // The provider only accepts a token on its first render, so signed-in routes
   // wait for the one requested in the document head.
@@ -134,7 +132,7 @@ export function ConvexClientProvider({ children }: { children: ReactNode }) {
     };
   }, [boot.ready]);
 
-  if (!boot.ready) return <ShellSkeleton label="Indlæser program" />;
+  if (!boot.ready) return loading;
 
   return (
     <ConvexBetterAuthProvider

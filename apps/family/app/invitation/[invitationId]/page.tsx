@@ -1,0 +1,57 @@
+import { fetchAction } from "convex/nextjs";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { AuthCard } from "@/components/auth/auth-card";
+import { InvitationCard } from "@/components/auth/invitation-card";
+import { FamilyLogo } from "@/components/family/brand";
+import { buttonVariants } from "@/components/ui/button";
+import { api } from "@/convex/_generated/api";
+import { siteUrls } from "@/lib/sites";
+
+export const metadata: Metadata = { title: "Invitation" };
+
+export default async function InvitationPage({
+  params,
+}: PageProps<"/invitation/[invitationId]">) {
+  const { invitationId } = await params;
+  const linkStatus = await fetchAction(api.invitations.getLinkStatus, {
+    invitationId,
+  });
+
+  if (linkStatus.status === "unavailable") redirect("/login");
+  if (!linkStatus.isMind) redirect(`${siteUrls.engine}/invitation/${invitationId}`);
+
+  if (linkStatus.status === "expired") {
+    return (
+      <AuthCard
+        logo={<FamilyLogo />}
+        title="Invitationen er udløbet"
+        description="Bed din leder om at sende en ny invitation."
+      >
+        <Link href="/login" className={buttonVariants({ size: "lg" })}>
+          Gå til login
+        </Link>
+      </AuthCard>
+    );
+  }
+
+  return (
+    <AuthCard
+      logo={<FamilyLogo />}
+      title="Velkommen til SESAM FAMILY"
+      description={
+        linkStatus.hasAccount
+          ? `Log ind med ${linkStatus.email} for at komme i gang med din onboarding.`
+          : `Opret en konto med ${linkStatus.email} for at komme i gang med din onboarding.`
+      }
+    >
+      <InvitationCard
+        invitationId={invitationId}
+        email={linkStatus.email}
+        hasAccount={linkStatus.hasAccount}
+        redirectTo="/welcome"
+      />
+    </AuthCard>
+  );
+}

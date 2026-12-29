@@ -1,7 +1,8 @@
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type Site, urlVariable } from "../lib/site-config";
 import {
   type ConvexDeployment,
   createDeployKey,
@@ -18,12 +19,12 @@ import {
 } from "./lib/convex-branch-ref";
 
 // `bun run build` already type checks convex/, so the deploy skips its own check.
-const CONVEX_DEPLOY_ARGS = [
+const convexDeployArgs = (site: string) => [
   "convex",
   "deploy",
   "--typecheck=disable",
   "--cmd",
-  "bun run build",
+  `bun run build:${site}`,
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -32,11 +33,13 @@ const REFRESH_THRESHOLD_DAYS = 4;
 const TEMP_DEPLOY_KEY_TTL_MS = 60 * 60 * 1000;
 
 function printHelp() {
-  console.log(`Usage: bun run vercel:build
+  console.log(`Usage: bun run vercel:build <site>
 
-Vercel build entrypoint that deploys Convex and builds Next.js.
+Vercel build entrypoint that deploys Convex and builds the site in apps/<site>.
+Every site deploys the backend of its own commit, so a site never goes live before
+the functions it calls, whichever project Vercel builds first.
 
-- In Production (or non-preview builds), runs \`bunx convex deploy --typecheck=disable --cmd "bun run build"\`.
+- In Production (or non-preview builds), runs \`bunx convex deploy --typecheck=disable --cmd "bun run build:<site>"\`.
 - In Preview builds with CONVEX_ACCESS_TOKEN and CONVEX_PROJECT_ID set, targets
   (or creates and seeds) the isolated per-branch Convex dev deployment \`dev/<branch>\`
   so concurrent Vercel preview deployments never collide on a shared dev deployment.
@@ -213,6 +216,7 @@ function cloneSnapshotByDeployKey(
 }
 
 async function runIsolatedPreviewBuild(
+  site: string,
   token: string,
   projectId: string,
 ): Promise<void> {
@@ -391,7 +395,7 @@ async function runIsolatedPreviewBuild(
     console.log(
       `Deploying Convex and building Next.js against "${target.name}" (${target.reference})...`,
     );
-    runInherit("bunx", CONVEX_DEPLOY_ARGS, {
+    runInherit("bunx", convexDeployArgs(site), {
       env: buildConvexChildEnv(targetDeployKey),
     });
   } finally {
@@ -417,11 +421,25 @@ async function main() {
     return;
   }
 
+  const site = args[0];
+  if (!site || !existsSync(path.resolve("apps", site))) {
+    throw new Error(`Expected the name of a folder in apps/, got "${site ?? ""}".`);
+  }
+
   const vercelEnv = (process.env.VERCEL_ENV ?? "").trim().toLowerCase();
+  const branch = process.env.VERCEL_GIT_COMMIT_REF;
+  // Vercel builds any branch as production until a new project has a production deployment.
+  if (vercelEnv === "production" && branch !== "main") {
+    throw new Error(`Refusing to deploy "${branch ?? ""}" to production, only main may.`);
+  }
+
   if (vercelEnv !== "preview") {
-    runInherit("bunx", CONVEX_DEPLOY_ARGS);
+    runInherit("bunx", convexDeployArgs(site));
     return;
   }
+
+  // The build type checks every site, and each one's config needs all the addresses.
+  process.env[urlVariable(site as Site)] ??= `https://${process.env.VERCEL_BRANCH_URL}`;
 
   // The `dev` branch mirrors main onto the default dev deployment via its branch-scoped CONVEX_DEPLOY_KEY.
   const existingDeployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();
@@ -429,7 +447,7 @@ async function main() {
     process.env.VERCEL_GIT_COMMIT_REF === "dev" ||
     existingDeployKey.startsWith("preview:")
   ) {
-    runInherit("bunx", CONVEX_DEPLOY_ARGS);
+    runInherit("bunx", convexDeployArgs(site));
     return;
   }
 
@@ -440,11 +458,11 @@ async function main() {
       "Warning: CONVEX_ACCESS_TOKEN and/or CONVEX_PROJECT_ID are not configured for Vercel Preview. " +
         "Falling back to CONVEX_DEPLOY_KEY, which targets a single shared deployment and can fail when multiple preview deployments run concurrently.",
     );
-    runInherit("bunx", CONVEX_DEPLOY_ARGS);
+    runInherit("bunx", convexDeployArgs(site));
     return;
   }
 
-  await runIsolatedPreviewBuild(token, projectId);
+  await runIsolatedPreviewBuild(site, token, projectId);
 }
 
 main().catch((error) => {

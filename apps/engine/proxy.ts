@@ -1,9 +1,5 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { getSessionCookie } from "better-auth/cookies";
-import { getToken, isAuthenticated } from "@/lib/auth-server";
-import { BOOT_TOKEN_PATH } from "@/lib/boot-script";
-import { isPublicPath } from "@/lib/public-paths";
 import { apiV1RouteMethods } from "@/lib/api/v1/route-methods";
 import {
   ApiProblem,
@@ -11,6 +7,7 @@ import {
   problemResponse,
 } from "@/lib/api/v1/problems";
 import { logApiRequest } from "@/lib/api/v1/rest-request-logging";
+import { sessionProxy } from "@/lib/session-proxy";
 
 const methodOrder = ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"];
 
@@ -117,57 +114,15 @@ async function apiRoutingResponse(request: NextRequest) {
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname === "/ingest" || pathname.startsWith("/ingest/")) {
-    return NextResponse.next();
-  }
-
   if (pathname === "/api/v1" || pathname.startsWith("/api/v1/")) {
     return (await apiRoutingResponse(request)) ?? NextResponse.next();
   }
 
-  if (
-    pathname.startsWith("/api/auth") ||
-    pathname === "/api/mcp" ||
-    pathname.startsWith("/.well-known/")
-  ) {
+  if (pathname === "/api/mcp" || pathname.startsWith("/.well-known/")) {
     return NextResponse.next();
   }
 
-  const publicPath = isPublicPath(pathname);
-  const hasSessionCookie = Boolean(getSessionCookie(request));
-
-  // Pages are static, so the browser asks for its Convex token here instead.
-  if (pathname === BOOT_TOKEN_PATH) {
-    const token = hasSessionCookie
-      ? await getToken().catch(() => null)
-      : null;
-    return NextResponse.json(
-      { token: token ?? null },
-      { headers: { "Cache-Control": "private, no-store" } },
-    );
-  }
-
-  if (!hasSessionCookie && !publicPath) {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set(
-      "redirect",
-      `${pathname}${request.nextUrl.search}`,
-    );
-    return NextResponse.redirect(loginUrl);
-  }
-
-  // A signed OAuth query on /login means the assistant asked for a fresh login.
-  const oauthLogin = pathname === "/login" && request.nextUrl.searchParams.has("sig");
-  if (
-    hasSessionCookie &&
-    !oauthLogin &&
-    (pathname === "/login" || pathname === "/signup") &&
-    (await isAuthenticated())
-  ) {
-    return NextResponse.redirect(new URL("/onboarding", request.url));
-  }
-
-  return NextResponse.next();
+  return await sessionProxy(request, "/onboarding");
 }
 
 export const config = {

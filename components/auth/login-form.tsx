@@ -45,6 +45,7 @@ export function LoginForm({
   reset,
   deleted,
   email,
+  canSignUp = true,
 }: {
   redirectTo: string;
   verified: boolean;
@@ -52,6 +53,7 @@ export function LoginForm({
   deleted: boolean;
   /** Locks the form to this e-mail, e.g. for an invitation. */
   email?: string;
+  canSignUp?: boolean;
 }) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState(email ?? "");
@@ -173,7 +175,7 @@ export function LoginForm({
       >
         Glemt adgangskode?
       </Link>
-      {email ? null : (
+      {email || !canSignUp ? null : (
         <p className="text-center text-sm text-muted-foreground">
           Har du ikke en konto?{" "}
           <Link

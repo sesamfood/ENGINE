@@ -12,8 +12,8 @@ import {
   programName,
 } from "../lib/programs";
 import { listScopedLocationOptions } from "../locations";
-import { quizItems, signoffItems, stageLabels, stageProblem, stageShifts } from "../../lib/mind/journey";
-import { programTemplate, STANDARD_TEMPLATE_NAME } from "../../lib/mind/template";
+import { quizItems, signoffItems, stageLabels, stageProblem, stageShifts } from "../../lib/family/journey";
+import { programTemplate, STANDARD_TEMPLATE_NAME } from "../../lib/family/template";
 import { requireMind, requireText } from "./access";
 import { syncImages } from "./images";
 import { fileUrls } from "./journey";
@@ -462,7 +462,7 @@ export function cleanBlock(block: Block): Block {
       };
     case "link": {
       const url = requireText(block.url, "Link", 500);
-      if (!/^https:\/\/[^\s]+$/i.test(url) && !/^\/mind(\/[^\s]*)?$/.test(url)) {
+      if (!/^https:\/\/[^\s]+$/i.test(url) && !/^\/(?![/\\])[^\s]*$/.test(url)) {
         throw new ConvexError("Et link skal starte med https://");
       }
       return { id, type: block.type, label: requireText(block.label, "Linktekst", 120), url };

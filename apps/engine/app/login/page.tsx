@@ -1,30 +1,5 @@
-import { AuthCard } from "@/components/auth/auth-card";
-import { LoginForm } from "@/components/auth/login-form";
-import { safeRedirect } from "@/lib/safe-redirect";
+import { LoginPage } from "@/components/auth/auth-pages";
 
-export default async function LoginPage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    redirect?: string;
-    verified?: string;
-    reset?: string;
-    deleted?: string;
-  }>;
-}) {
-  const params = await searchParams;
-
-  return (
-    <AuthCard
-      title="Log ind"
-      description="Brug din e-mail eller dit brugernavn og adgangskode for at fortsætte."
-    >
-      <LoginForm
-        redirectTo={safeRedirect(params.redirect)}
-        verified={params.verified === "1"}
-        reset={params.reset === "1"}
-        deleted={params.deleted === "1"}
-      />
-    </AuthCard>
-  );
+export default function Page({ searchParams }: PageProps<"/login">) {
+  return <LoginPage searchParams={searchParams} home="/onboarding" />;
 }

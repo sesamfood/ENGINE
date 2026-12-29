@@ -9,8 +9,11 @@ Each folder in `apps/` is a Next.js site with its own Vercel project. They share
 | Site | Folder | Local address |
 | --- | --- | --- |
 | ENGINE | `apps/engine` | http://localhost:3000 |
+| SESAM FAMILY | `apps/family` | http://localhost:3001 |
 
-Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. The `engine` project deploys Convex, so leave "Skip deployments when there are no changes" off for it.
+Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. Every project deploys Convex with its own commit before its site goes live.
+
+The sites link to each other, so set `NEXT_PUBLIC_ENGINE_URL` and `NEXT_PUBLIC_FAMILY_URL` for Production in every project. Previews find each other through `relatedProjects` in `vercel.json`. Set `FAMILY_SITE_URL` on the Convex deployment for links in e-mails and to let the site sign in.
 
 ## Local development
 
@@ -19,6 +22,7 @@ Copy `.env.example` to `.env.local`, start Convex, and then start Next.js:
 ```bash
 bunx convex dev
 bun dev
+bun dev:family
 ```
 
 Set the Better Auth backend variables on the relevant Convex deployment:
@@ -26,13 +30,14 @@ Set the Better Auth backend variables on the relevant Convex deployment:
 ```bash
 bunx convex env set BETTER_AUTH_SECRET "$(openssl rand -base64 32)"
 bunx convex env set SITE_URL http://localhost:3000
+bunx convex env set FAMILY_SITE_URL http://localhost:3001
 bunx convex env set BETTER_AUTH_TRUSTED_ORIGINS "http://localhost:3000,https://admin.example.com"
 bunx convex env set RESEND_API_KEY re_...
 bunx convex env set RESEND_FROM_EMAIL "System <noreply@example.com>"
 bunx convex env set MIND_DATA_KEY "$(openssl rand -base64 48)"
 ```
 
-`MIND_DATA_KEY` encrypts staff data in SESAM MIND. Use a separate key for production and keep a backup of it in a password manager. Changing or losing the key makes stored staff data unreadable.
+`MIND_DATA_KEY` encrypts staff data in SESAM FAMILY. Use a separate key for production and keep a backup of it in a password manager. Changing or losing the key makes stored staff data unreadable.
 
 Set `BETTER_AUTH_TRUSTED_ORIGINS` to a comma-separated list when the app should accept requests from more than one frontend URL. Keep `SITE_URL` set to the canonical URL used in generated links and emails.
 
@@ -48,9 +53,9 @@ bun run convex:branch
 
 By default, the deployment name is derived from the current git branch (as `dev/<branch>`), matches your `dev` deployment's region, expires in 5 days, updates `.env.local` (including `NEXT_PUBLIC_CONVEX_SITE_URL`), pushes the backend, and imports a snapshot from `dev`. When started in a newly created worktree on a temporary `t3/<id>` branch, it waits briefly for the branch rename (and updates the Convex deployment reference if the rename happens during setup) so local worktrees, Vercel previews, and cleanup all target the same `dev/<branch>` reference. Run `bun run convex:branch --help` for options (`--name`, `--region`, `--expiration`, `--no-files`, `--no-data`, `--reseed`).
 
-Vercel builds run `bun run vercel:build` (configured in `apps/engine/vercel.json`):
+Vercel builds run `bun run vercel:build <site>` (configured in `apps/<site>/vercel.json`):
 
-- **Production** runs `bunx convex deploy --typecheck=disable --cmd "bun run build"` with your Production `CONVEX_DEPLOY_KEY`.
+- **Production** runs `bunx convex deploy --typecheck=disable --cmd "bun run build:<site>"` with your Production `CONVEX_DEPLOY_KEY`.
 - **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists, or creating and seeding it from `dev` on demand) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
 - **`dev` branch** deploys to the default `dev` Convex deployment instead. `.github/workflows/sync-dev-branch.yml` force-resets `dev` to `main` on every push to `main`, so the `dev` preview always runs `main` against the shared dev database. Do not push to `dev` directly; the next sync discards it. Set a Preview `CONVEX_DEPLOY_KEY` scoped to the `dev` branch to a deploy key for the default dev deployment, and add the branch's Vercel URL to `BETTER_AUTH_TRUSTED_ORIGINS` on that deployment.
 

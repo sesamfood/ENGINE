@@ -490,7 +490,7 @@ export default defineSchema({
     .index("by_queuedAt", ["queuedAt"]),
 
   // What a user adds to their e-mail signature. It goes out with every e-mail they send, so it
-  // is not encrypted like the staff file in SESAM MIND.
+  // is not encrypted like the staff file in SESAM FAMILY.
   emailSignatures: defineTable({
     organizationId: v.string(),
     userId: v.string(),

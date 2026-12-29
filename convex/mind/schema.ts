@@ -154,7 +154,7 @@ export const stageValidator = v.object({
   moduleIds: v.array(v.id("mindModules")),
 });
 
-// The chosen option for each part. saveAvatar checks them against lib/mind/avatar.ts, so new
+// The chosen option for each part. saveAvatar checks them against lib/family/avatar.ts, so new
 // parts and options need no migration.
 export const avatarValidator = v.record(v.string(), v.string());
 
@@ -358,7 +358,7 @@ export const mindTables = {
     "moduleId",
   ]),
 
-  // For users without an employment, in both SESAM MIND and ENGINE. Employees have theirs above.
+  // For users without an employment, in both SESAM FAMILY and ENGINE. Employees have theirs above.
   mindAvatars: defineTable({
     organizationId: v.string(),
     userId: v.string(),

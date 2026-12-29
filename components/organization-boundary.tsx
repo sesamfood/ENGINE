@@ -17,10 +17,13 @@ export function OrganizationBoundary({
   children,
   required,
   fallback,
+  withoutOrganization,
 }: {
   children: ReactNode;
   required: boolean;
   fallback: ReactNode;
+  /** Shown to users without an organization. Otherwise they are sent to create one. */
+  withoutOrganization?: ReactNode;
 }) {
   const boot = useShellBoot();
   const router = useRouter();
@@ -36,6 +39,7 @@ export function OrganizationBoundary({
   // organization is active.
   const [organizations, setOrganizations] = useState<{ firstId: string | null } | "error">();
   const activeOrganizationId = activeOrganization.data?.id;
+  const staysWithoutOrganization = withoutOrganization !== undefined;
   const needsOrganization = required && !activeOrganization.isPending && !activeOrganizationId;
   const firstOrganizationId =
     organizations && organizations !== "error" ? organizations.firstId : undefined;
@@ -60,6 +64,7 @@ export function OrganizationBoundary({
     if (!needsOrganization || firstOrganizationId === undefined) return;
 
     if (!firstOrganizationId) {
+      if (staysWithoutOrganization) return;
       // Platform staff usually have no organization of their own.
       if (platformMember === undefined) return;
       router.replace(platformMember ? "/platform" : "/onboarding");
@@ -77,7 +82,7 @@ export function OrganizationBoundary({
         router.refresh();
       })
       .catch(() => setActivationError(true));
-  }, [firstOrganizationId, needsOrganization, platformMember, router]);
+  }, [firstOrganizationId, needsOrganization, platformMember, router, staysWithoutOrganization]);
 
   if (!required) return children;
 
@@ -99,6 +104,7 @@ export function OrganizationBoundary({
   }
 
   if (!activeOrganizationId) {
+    if (staysWithoutOrganization && firstOrganizationId === null) return withoutOrganization;
     return fallback;
   }
 

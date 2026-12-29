@@ -10,7 +10,7 @@ const invitationLinkStatusValidator = v.union(
     status: v.literal("pending"),
     email: v.string(),
     hasAccount: v.boolean(),
-    // Invites to SESAM MIND alone, without ENGINE.
+    // Invites to SESAM FAMILY alone, without ENGINE.
     isMind: v.boolean(),
   }),
   v.object({ status: v.literal("expired"), isMind: v.boolean() }),

@@ -4,7 +4,7 @@ import { ChefHatIcon, PencilIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ProductCardMedia } from "@/components/catalog/product-card-media";
-import { LinkButton } from "@/components/mind/link-button";
+import { LinkButton } from "@/components/family/link-button";
 import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -14,7 +14,7 @@ import { searchProducts } from "@/lib/product-search";
 
 export type RecipeSummary = FunctionReturnType<typeof api.recipes.list>[number];
 
-/** The recipes, in both ENGINE and SESAM MIND. */
+/** The recipes, in both ENGINE and SESAM FAMILY. */
 export function RecipeList({
   recipes,
   baseHref,
@@ -34,7 +34,7 @@ export function RecipeList({
           <EmptyDescription>
             {canEdit
               ? "Vælg Ny opskrift, og find det produkt, den hører til."
-              : "Opskrifterne vises her, når de er udgivet i SESAM MIND."}
+              : "Opskrifterne vises her, når de er udgivet i SESAM FAMILY."}
           </EmptyDescription>
         </EmptyHeader>
       </Empty>

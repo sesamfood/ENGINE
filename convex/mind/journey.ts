@@ -20,9 +20,9 @@ import {
   programName,
 } from "../lib/programs";
 import { resolveTimeZone } from "../lib/timeZone";
-import { isMindOnly } from "../../lib/auth-permissions";
+import { isFamilyOnly } from "../../lib/auth-permissions";
 import { dateKey, zonedStart } from "../../lib/date";
-import { isAvatar } from "../../lib/mind/avatar";
+import { isAvatar } from "../../lib/family/avatar";
 import {
   journeyProgress,
   numberedShiftDays,
@@ -31,7 +31,7 @@ import {
   signoffItems,
   stageLabels,
   waitingModules,
-} from "../../lib/mind/journey";
+} from "../../lib/family/journey";
 import {
   getEmployeeForUser,
   getMembers,
@@ -63,7 +63,7 @@ const mindPermissionsValidator = v.object({
   settings: v.boolean(),
 });
 
-/** What the SESAM MIND frame needs. Never throws, so the page can explain itself. */
+/** What the SESAM FAMILY frame needs. Never throws, so the page can explain itself. */
 export const getContext = query({
   args: {},
   returns: v.union(
@@ -122,7 +122,7 @@ export const getContext = query({
       organizationName: organization?.name ?? "",
       branding,
       isTestOrganization: test !== null,
-      hasEngine: !isMindOnly(auth.permissions),
+      hasEngine: !isFamilyOnly(auth.permissions),
       permissions: {
         announce: auth.permissions.has("mind.announce"),
         content: auth.permissions.has("mind.content"),
@@ -727,7 +727,7 @@ export const home = query({
   },
 });
 
-/** The avatar is also used in ENGINE, so it needs no access to SESAM MIND. */
+/** The avatar is also used in ENGINE, so it needs no access to SESAM FAMILY. */
 export const saveAvatar = mutation({
   args: { avatar: avatarValidator },
   returns: v.null(),

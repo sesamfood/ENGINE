@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { UserIdentity } from "convex/server";
 import {
   hasPermission,
-  isMindOnly,
+  isFamilyOnly,
   isPermissionId,
   permissionsForRole,
   systemRoleKeys,
@@ -314,7 +314,7 @@ async function getSupportOrganization(
     organizationId: grant.organizationId,
     role: "support",
     granularity: "detail" as const,
-    // Staff data in SESAM MIND stays closed to support.
+    // Staff data in SESAM FAMILY stays closed to support.
     permissions: new Set<string>(
       grant.permissions.filter((id) => isPermissionId(id) && !id.startsWith("mind.")),
     ),
@@ -680,8 +680,8 @@ export async function requireOrganization(
     };
   }
   const auth = await getOrganizationFromDatabase(ctx);
-  // SESAM MIND has its own guard in mind/access.ts. Everything else is ENGINE.
-  if (isMindOnly(auth.permissions)) throw new ConvexError("Du har ikke adgang");
+  // SESAM FAMILY has its own guard in mind/access.ts. Everything else is ENGINE.
+  if (isFamilyOnly(auth.permissions)) throw new ConvexError("Du har ikke adgang");
   return auth;
 }
 

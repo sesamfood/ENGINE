@@ -308,7 +308,7 @@ export const get = query({
         )
         .order("desc")
         .take(50)
-        // Who handles staff data in SESAM MIND is the organization's own matter.
+        // Who handles staff data in SESAM FAMILY is the organization's own matter.
         .then((rows) => rows.filter((row) => row.entityTable !== "mindEmployees")),
       ctx.db
         .query("supportGrants")

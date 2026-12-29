@@ -5145,18 +5145,18 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
   {
     ref: "api.mind.people.getDataSettings",
     category: "out_of_scope",
-    title: "Vis databeskyttelse i SESAM MIND",
+    title: "Vis databeskyttelse i SESAM FAMILY",
     pagePath: "/mind/settings",
-    instruction: "Åbn Databeskyttelse i SESAM MIND (/mind/settings) i browseren.",
-    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
+    instruction: "Åbn Databeskyttelse i SESAM FAMILY (/mind/settings) i browseren.",
+    reason: "Personaledata i SESAM FAMILY er forbeholdt menneskelige brugere.",
   },
   {
     ref: "api.mind.people.saveDataSettings",
     category: "out_of_scope",
-    title: "Ret databeskyttelse i SESAM MIND",
+    title: "Ret databeskyttelse i SESAM FAMILY",
     pagePath: "/mind/settings",
     instruction:
-      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM MIND (/mind/settings).",
-    reason: "Personaledata i SESAM MIND er forbeholdt menneskelige brugere.",
+      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM FAMILY (/mind/settings).",
+    reason: "Personaledata i SESAM FAMILY er forbeholdt menneskelige brugere.",
   },
 ];

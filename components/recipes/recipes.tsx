@@ -5,13 +5,14 @@ import { PencilIcon } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { useAccess, useKiosk, usePermission } from "@/components/app-shell";
-import { LinkButton } from "@/components/mind/link-button";
+import { LinkButton } from "@/components/family/link-button";
 import { CardGridSkeleton } from "@/components/page-skeletons";
 import { RecipeList } from "@/components/recipes/recipe-list";
 import { RecipePlayer } from "@/components/recipes/recipe-player";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
+import { siteUrls } from "@/lib/sites";
 
 function NoAccess() {
   return (
@@ -26,10 +27,10 @@ export function Recipes() {
   const access = useAccess();
   const kiosk = useKiosk();
   const canView = usePermission("recipes.view", "recipes.view");
-  const canUseMind = usePermission("mind.use");
+  const canUseFamily = usePermission("mind.use");
   const canEditContent = usePermission("mind.content");
   const canEdit =
-    canUseMind &&
+    canUseFamily &&
     canEditContent &&
     access?.locationScope.all &&
     !kiosk?.kioskModeEnabled &&
@@ -42,9 +43,9 @@ export function Recipes() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <PageTitle>Opskrifter</PageTitle>
           {canEdit ? (
-            <LinkButton href="/mind/recipes" variant="outline" size="lg">
+            <LinkButton href={`${siteUrls.family}/recipes`} variant="outline" size="lg">
               <PencilIcon data-icon="inline-start" />
-              Redigér i SESAM MIND
+              Redigér i SESAM FAMILY
             </LinkButton>
           ) : null}
         </div>

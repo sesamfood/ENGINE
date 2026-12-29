@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { AvatarPanel, ProfileAvatar } from "@/components/mind/profile-avatar";
+import { AvatarPanel, ProfileAvatar } from "@/components/family/profile-avatar";
 import { EmailSignature } from "@/components/profile/email-signature";
 import { PasswordForm } from "@/components/profile/password-form";
 import { ProfileDetailFields, useProfileDetails } from "@/components/profile/profile-details";
@@ -35,7 +35,7 @@ import { FormCardSkeleton } from "@/components/page-skeletons";
 import { Spinner } from "@/components/ui/spinner";
 import { useKiosk } from "@/components/app-shell";
 import { authClient } from "@/lib/auth-client";
-import { avatarFrom, type AvatarConfig } from "@/lib/mind/avatar";
+import { avatarFrom, type AvatarConfig } from "@/lib/family/avatar";
 import { useShellBoot } from "@/lib/shell-boot";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
