@@ -178,7 +178,9 @@ function RecipeEditor({
             block.type === "video",
         );
         const ids = steps.flatMap((step) => (step.type === "ingredient" ? [step.productId] : []));
-        const moved = applyOrder(order, (id) => id, ids).some((id, index) => id !== order[index]);
+        // With the ingredients the product got since.
+        const base = applyOrder(productOrder, (id) => id, order);
+        const moved = applyOrder(base, (id) => id, ids).some((id, index) => id !== base[index]);
         await save({
           recipeId: recipe.id,
           expectedUpdatedAt,

@@ -264,7 +264,10 @@ export function ContentEditor({
   }
 
   async function submit(status: Saved["status"], success: string) {
-    const cleaned = blocks.map(withoutEmptyRows);
+    // Ingredients removed from the product meanwhile are not saved.
+    const cleaned = blocks
+      .filter((block) => block.type !== "ingredient" || ingredientOf(block))
+      .map(withoutEmptyRows);
     const problem = cleaned.find((block) => blockProblem(block, recipe));
     if (cover?.problem || problem) {
       const id = cover?.problem || !problem ? COVER : problem.id;
@@ -463,6 +466,15 @@ export function ContentEditor({
                                           onClick: () => {
                                             setDirty(true);
                                             setBlocks((current) => {
+                                              const back = current.some(
+                                                (item) =>
+                                                  item.type === "ingredient" &&
+                                                  block.type === "ingredient" &&
+                                                  item.productId === block.productId,
+                                              );
+                                              if (back || current.length >= MAX_BLOCKS) {
+                                                return current;
+                                              }
                                               const next = [...current];
                                               next.splice(index, 0, block);
                                               return next;
