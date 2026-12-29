@@ -8,7 +8,7 @@ export function minutesText(minutes: number) {
   return rest ? `${hours} t ${rest} min` : `${hours} t`;
 }
 
-/** "1 modul" or "2 moduler". */
+/** "1 lektion" or "2 lektioner". */
 export const countText = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
@@ -41,9 +41,15 @@ export function timestampDayText(at: number, timeZone: string) {
   return dateTimeFormatter("da-DK", { timeZone, dateStyle: "medium" }).format(at);
 }
 
-/** A module is called a lesson when it belongs to a course. */
-export function moduleWords(course: unknown) {
-  return course
-    ? { one: "lektion", many: "lektioner", the: "lektionen", The: "Lektionen" }
-    : { one: "modul", many: "moduler", the: "modulet", The: "Modulet" };
+/** "Frist: man. 4. jan.", or "Frist: vagt 5" while the shift has no date. */
+export function deadlineText(
+  deadline: { unit: "shift" | "day"; count: number; date?: string | null },
+  overdue = false,
+) {
+  if (overdue && deadline.date) return `Fristen var ${dayText(deadline.date)}`;
+  return `Frist: ${
+    deadline.date
+      ? dayText(deadline.date)
+      : `${deadline.unit === "shift" ? "vagt" : "dag"} ${deadline.count}`
+  }`;
 }

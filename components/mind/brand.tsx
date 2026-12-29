@@ -114,7 +114,7 @@ export function JourneyProgress({
       <Progress value={progress.percent} size="lg" aria-label="Fremgang i onboarding" />
       <p className="flex justify-between gap-3 text-sm text-muted-foreground">
         <span>
-          {progress.done} af {progress.total} moduler gennemført
+          {progress.done} af {progress.total} lektioner gennemført
           {waiting ? `, ${waiting} venter på onboarder` : null}
         </span>
         <span className="tabular-nums">{progress.percent}%</span>

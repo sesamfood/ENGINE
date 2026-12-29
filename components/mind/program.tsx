@@ -26,7 +26,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowLeftIcon, ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AddByTitle } from "@/components/mind/add-by-title";
 import { MindPanel, MindTitle, StageTag } from "@/components/mind/brand";
@@ -62,14 +62,15 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { countText, minutesText } from "@/lib/mind/format";
-import { stageLabels } from "@/lib/mind/journey";
+import { countText, deadlineText, minutesText } from "@/lib/mind/format";
+import { MAX_SHIFT, stageLabels, stageProblem } from "@/lib/mind/journey";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 
@@ -82,9 +83,27 @@ type Lists = Record<string, ModuleId[]>;
 
 const LOOSE = "loose";
 const kinds = [
-  { value: "introduction", label: "Introduktion" },
-  { value: "shift", label: "Vagt" },
-  { value: "checkin", label: "Check-in på en bestemt dag" },
+  {
+    value: "introduction",
+    label: "Introduktion",
+    help: "Den første dag. Modulet får automatisk medarbejderens startdato.",
+  },
+  {
+    value: "shift",
+    label: "Vagt",
+    help: "Oplæring på en bestemt vagt sammen med onboarderen.",
+  },
+  {
+    value: "checkin",
+    label: "Check-in på en bestemt dag",
+    help: "En samtale på en bestemt dag i ansættelsen, for eksempel efter 30 dage.",
+  },
+];
+const NO_DEADLINE = "none";
+const deadlines = [
+  { value: NO_DEADLINE, label: "Ingen frist" },
+  { value: "shift", label: "Inden for et antal vagter" },
+  { value: "day", label: "Inden for et antal dage" },
 ];
 
 /** The module under the pointer, else the stage under it. */
@@ -103,14 +122,16 @@ const underPointer: CollisionDetection = (args) => {
   });
 };
 
-function newStage(): Stage {
+function newStage(stages: Stage[]): Stage {
   return {
     id: crypto.randomUUID(),
     kind: "shift",
     title: "",
     goal: "",
     verify: "",
+    shift: Math.min(MAX_SHIFT, Math.max(0, ...stages.map((stage) => stage.shift ?? 0)) + 1),
     day: null,
+    deadline: null,
     moduleIds: [],
   };
 }
@@ -134,7 +155,11 @@ function Builder({ program }: { program: Program }) {
         key,
         {
           ...current,
-          stages: args.stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
+          stages: args.stages.map((stage) => ({
+            ...stage,
+            shift: stage.shift ?? null,
+            label: labels.get(stage.id) ?? "",
+          })),
         },
       );
     },
@@ -171,7 +196,9 @@ function Builder({ program }: { program: Program }) {
     title: stage.title,
     goal: stage.goal,
     verify: stage.verify,
+    shift: stage.shift,
     day: stage.day,
+    deadline: stage.deadline,
     moduleIds: stage.moduleIds,
   }));
   const used = new Set(stages.flatMap((stage) => stage.moduleIds));
@@ -253,7 +280,7 @@ function Builder({ program }: { program: Program }) {
         key={id}
         id={id}
         label={training.title}
-        roleDescription="modul, der kan flyttes"
+        roleDescription="lektion, der kan flyttes"
         actions={
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -276,8 +303,8 @@ function Builder({ program }: { program: Program }) {
                   disabled={pending}
                   onClick={() =>
                     void run(() => duplicate({ moduleId: id, programId }), {
-                      success: "Modulet er kopieret som kladde",
-                      failure: "Modulet kunne ikke kopieres. Prøv igen.",
+                      success: "Lektionen er kopieret som kladde",
+                      failure: "Lektionen kunne ikke kopieres. Prøv igen.",
                     })
                   }
                 >
@@ -290,8 +317,8 @@ function Builder({ program }: { program: Program }) {
                     void run(
                       () => setStatus({ moduleId: id, status: published ? "draft" : "published" }),
                       {
-                        success: published ? "Modulet er gjort til kladde" : "Modulet er udgivet",
-                        failure: "Modulet kunne ikke ændres. Prøv igen.",
+                        success: published ? "Lektionen er gjort til kladde" : "Lektionen er udgivet",
+                        failure: "Lektionen kunne ikke ændres. Prøv igen.",
                       },
                     )
                   }
@@ -335,7 +362,7 @@ function Builder({ program }: { program: Program }) {
                   variant="destructive"
                   onClick={() => setRemovingModule(training)}
                 >
-                  Slet modul
+                  Slet lektion
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
@@ -369,9 +396,9 @@ function Builder({ program }: { program: Program }) {
                   Se som medarbejder
                 </LinkButton>
                 {canEdit ? (
-                  <Button type="button" size="lg" onClick={() => setEditing(newStage())}>
+                  <Button type="button" size="lg" onClick={() => setEditing(newStage(stages))}>
                     <PlusIcon data-icon="inline-start" />
-                    Nyt trin
+                    Nyt modul
                   </Button>
                 ) : null}
               </>
@@ -398,12 +425,12 @@ function Builder({ program }: { program: Program }) {
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <p className="text-muted-foreground">
                   {[
-                    `${stages.length} trin`,
-                    countText(used.size, "modul", "moduler"),
+                    countText(stages.length, "modul", "moduler"),
+                    countText(used.size, "lektion", "lektioner"),
                     minutesText(minutes),
                   ].join(" · ")}
                   {drafts
-                    ? `. ${countText(drafts, "modul er en kladde", "moduler er kladder")}, som medarbejderne ikke kan se endnu.`
+                    ? `. ${countText(drafts, "lektion er en kladde", "lektioner er kladder")}, som medarbejderne ikke kan se endnu.`
                     : null}
                 </p>
                 {stages.length > 1 ? (
@@ -414,15 +441,15 @@ function Builder({ program }: { program: Program }) {
                       setOpen(new Set(allOpen ? [] : stages.map((stage) => stage.id)))
                     }
                   >
-                    {allOpen ? "Skjul alle moduler" : "Vis alle moduler"}
+                    {allOpen ? "Skjul alle lektioner" : "Vis alle lektioner"}
                   </Button>
                 ) : null}
               </div>
               {stages.length ? null : (
                 <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
                   {canEdit
-                    ? "Der er ingen trin endnu. Vælg Nyt trin, og læg derefter moduler i det."
-                    : "Der er ingen trin endnu."}
+                    ? "Der er ingen moduler endnu. Vælg Nyt modul, og læg derefter lektioner i det."
+                    : "Der er ingen moduler endnu."}
                 </p>
               )}
               <ol className="flex flex-col gap-3">
@@ -458,7 +485,7 @@ function Builder({ program }: { program: Program }) {
                                 className="min-h-11"
                                 onClick={() => setEditing(stages[index])}
                               >
-                                Redigér trin
+                                Redigér modul
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 className="min-h-11"
@@ -482,7 +509,7 @@ function Builder({ program }: { program: Program }) {
                                 variant="destructive"
                                 onClick={() => setRemovingStage(stages[index])}
                               >
-                                Slet trin
+                                Slet modul
                               </DropdownMenuItem>
                             </DropdownMenuGroup>
                           </DropdownMenuContent>
@@ -500,9 +527,9 @@ function Builder({ program }: { program: Program }) {
                     </SortableContext>
                     {canEdit ? (
                       <AddByTitle
-                        label={`Titel på nyt modul i ${stage.title}`}
-                        placeholder="Titel på nyt modul"
-                        failure="Modulet kunne ikke oprettes. Prøv igen."
+                        label={`Titel på ny lektion i ${stage.title}`}
+                        placeholder="Titel på ny lektion"
+                        failure="Lektionen kunne ikke oprettes. Prøv igen."
                         onAdd={(title) => createModule({ programId, title, stageId: stage.id })}
                       />
                     ) : null}
@@ -542,7 +569,7 @@ function Builder({ program }: { program: Program }) {
                     item.id === stage.id ? { ...stage, moduleIds: item.moduleIds } : item,
                   )
                 : [...stages, stage],
-              "Trinnet er gemt",
+              "Modulet er gemt",
             );
             if (!done) return;
             setOpen(new Set([...open, stage.id]));
@@ -561,8 +588,8 @@ function Builder({ program }: { program: Program }) {
           onClose={() => setRemovingStage(undefined)}
           onConfirm={(removeModules) =>
             run(() => removeStage({ programId, stageId: removingStage.id, removeModules }), {
-              success: "Trinnet er slettet",
-              failure: "Trinnet kunne ikke slettes. Prøv igen.",
+              success: "Modulet er slettet",
+              failure: "Modulet kunne ikke slettes. Prøv igen.",
             })
           }
         />
@@ -573,11 +600,11 @@ function Builder({ program }: { program: Program }) {
           onClose={() => setRemovingModule(undefined)}
           title={`Vil du slette ${removingModule.title}?`}
           description={moduleRemovalText(removingModule.usedIn)}
-          confirm="Slet modul"
+          confirm="Slet lektion"
           onConfirm={() =>
             run(() => removeModule({ moduleId: removingModule.id }), {
-              success: "Modulet er slettet",
-              failure: "Modulet kunne ikke slettes. Prøv igen.",
+              success: "Lektionen er slettet",
+              failure: "Lektionen kunne ikke slettes. Prøv igen.",
             })
           }
         />
@@ -589,8 +616,8 @@ function Builder({ program }: { program: Program }) {
 /** What deleting a module does, with the other plans it disappears from. */
 export function moduleRemovalText(usedIn: string[]) {
   return `${
-    usedIn.length ? `Det forsvinder også fra ${usedIn.join(", ")}. ` : ""
-  }Modulet tæller ikke længere med i medarbejdernes fremgang. Tidligere godkendelser er stadig gemt.`;
+    usedIn.length ? `Den forsvinder også fra ${usedIn.join(", ")}. ` : ""
+  }Lektionen tæller ikke længere med i medarbejdernes fremgang. Tidligere godkendelser er stadig gemt.`;
 }
 
 function RemoveStage({
@@ -614,12 +641,12 @@ function RemoveStage({
       title={`Vil du slette ${stage.title}?`}
       description={
         !modules.length
-          ? "Der er ingen moduler i trinnet."
+          ? "Der er ingen lektioner i modulet."
           : own
-            ? "Modulerne bliver liggende uden for planen, medmindre du også sletter dem."
-            : "Modulerne bliver ikke slettet. De ligger bagefter uden for planen."
+            ? "Lektionerne bliver liggende uden for planen, medmindre du også sletter dem."
+            : "Lektionerne bliver ikke slettet. De ligger bagefter uden for planen."
       }
-      confirm="Slet trin"
+      confirm="Slet modul"
       onConfirm={() => onConfirm(removeModules)}
     >
       {own ? (
@@ -630,14 +657,14 @@ function RemoveStage({
             onCheckedChange={setRemoveModules}
           />
           <FieldLabel htmlFor="remove-modules" appearance="regular">
-            Slet også {countText(own, "modul", "moduler")}
+            Slet også {countText(own, "lektion", "lektioner")}
           </FieldLabel>
         </Field>
       ) : null}
       {shared ? (
         <p className="text-sm text-muted-foreground">
-          {countText(shared, "modul", "moduler")} bliver ikke slettet, fordi andre planer eller
-          skabeloner bruger {shared === 1 ? "det" : "dem"}.
+          {countText(shared, "lektion", "lektioner")} bliver ikke slettet, fordi andre planer eller
+          skabeloner bruger {shared === 1 ? "den" : "dem"}.
         </p>
       ) : null}
     </ConfirmDialog>
@@ -690,9 +717,10 @@ function StageCard({
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-normal text-muted-foreground">
                 <StageTag>{stage.label}</StageTag>
                 {[
-                  countText(modules.length, "modul", "moduler"),
+                  countText(modules.length, "lektion", "lektioner"),
                   minutes && minutesText(minutes),
                   drafts && countText(drafts, "kladde", "kladder"),
+                  stage.deadline && deadlineText(stage.deadline),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -718,8 +746,8 @@ function LoosePanel({ template, children }: { template: boolean; children: React
     <div ref={setNodeRef} className="min-w-0 xl:sticky xl:top-24">
       <MindPanel title={template ? "Uden for skabelonen" : "Uden for planen"}>
         <p className="text-sm text-muted-foreground">
-          Modulerne her er ikke med i {template ? "skabelonen" : "planen"}, men kan være brugt i
-          andre. Træk dem til et trin for at bruge dem.
+          Lektionerne her er ikke med i {template ? "skabelonen" : "planen"}, men kan være brugt i
+          andre. Træk dem til et modul for at bruge dem.
         </p>
         {children}
       </MindPanel>
@@ -743,37 +771,62 @@ function StageDialog({
   onDelete: () => void;
 }) {
   const [draft, setDraft] = useState(stage);
+  const [shift, setShift] = useState(String(stage.shift ?? 1));
   const [day, setDay] = useState(String(stage.day ?? 30));
-  const validDay = Number.isInteger(Number(day)) && Number(day) >= 1 && Number(day) <= 730;
+  const [unit, setUnit] = useState<string>(stage.deadline?.unit ?? NO_DEADLINE);
+  const [count, setCount] = useState(String(stage.deadline?.count ?? ""));
+  const next: Stage = {
+    ...draft,
+    shift: draft.kind === "shift" ? Number(shift) : null,
+    day: draft.kind === "checkin" ? Number(day) : null,
+    deadline: unit === "shift" || unit === "day" ? { unit, count: Number(count) } : null,
+  };
+  const problem = stageProblem(next);
+  const startProblem = problem?.field === "start" ? problem.message : null;
+  // An empty field is not called wrong before something is written in it.
+  const deadlineProblem = problem?.field === "deadline" && count ? problem.message : null;
+  const title = useRef<HTMLInputElement>(null);
   const set = (patch: Partial<Stage>) => setDraft({ ...draft, ...patch });
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto">
+      <DialogContent initialFocus={title} className="max-h-(--spacing-dialog-dynamic) overflow-y-auto sm:max-w-2xl">
         <form
           className="flex flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
-            void onSave({ ...draft, day: draft.kind === "checkin" ? Number(day) : null });
+            void onSave(next);
           }}
         >
           <DialogHeader>
-            <DialogTitle>{exists ? "Redigér trin" : "Nyt trin"}</DialogTitle>
+            <DialogTitle>{exists ? "Redigér modul" : "Nyt modul"}</DialogTitle>
             <DialogDescription>
-              Et trin er en vagt eller en samtale. Det samler de moduler, der hører til.
+              Et modul er en vagt eller en samtale. Det samler de lektioner, der hører til.
             </DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="stage-title">Titel</FieldLabel>
+          <FieldGroup className="sm:grid sm:grid-cols-2 sm:items-start">
+            <Field className="sm:col-span-full">
+              <HelpLabel htmlFor="stage-title" label="Titel">
+                Navnet, medarbejderen ser i Mind Camp.
+              </HelpLabel>
               <Input
+                ref={title}
                 id="stage-title"
                 value={draft.title}
                 maxLength={80}
+                placeholder="For eksempel Åbning og morgenvagt"
                 onChange={(event) => set({ title: event.target.value })}
               />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="stage-kind">Type</FieldLabel>
+            <Field className={cn(draft.kind === "introduction" && "sm:col-span-full")}>
+              <HelpLabel htmlFor="stage-kind" label="Type">
+                <span className="flex flex-col gap-1">
+                  {kinds.map(({ value, label, help }) => (
+                    <span key={value}>
+                      <strong>{label}:</strong> {help}
+                    </span>
+                  ))}
+                </span>
+              </HelpLabel>
               <OptionSelect
                 id="stage-kind"
                 options={kinds}
@@ -781,41 +834,113 @@ function StageDialog({
                 onChange={(kind) => set({ kind: kind as Stage["kind"] })}
               />
             </Field>
+            {draft.kind === "shift" ? (
+              <Field data-invalid={Boolean(startProblem)}>
+                <HelpLabel htmlFor="stage-shift" label="Vagt nummer">
+                  Den vagt, modulet er planlagt til. Vagt 1 er den første vagt efter
+                  introduktionsdagen. Datoen kommer fra vagtplanen, eller onboarderen sætter den.
+                  Lektionerne kan læses før vagten.
+                </HelpLabel>
+                <Input
+                  id="stage-shift"
+                  inputMode="numeric"
+                  value={shift}
+                  maxLength={3}
+                  aria-invalid={Boolean(startProblem)}
+                  onChange={(event) => setShift(event.target.value)}
+                />
+                <FieldError>{startProblem}</FieldError>
+              </Field>
+            ) : null}
             {draft.kind === "checkin" ? (
-              <Field data-invalid={!validDay}>
-                <FieldLabel htmlFor="stage-day">Dag i ansættelsen</FieldLabel>
+              <Field data-invalid={Boolean(startProblem)}>
+                <HelpLabel htmlFor="stage-day" label="Dag i ansættelsen">
+                  Den dag, samtalen er planlagt til. Startdatoen er dag 1. Lektionerne kan læses før
+                  dagen.
+                </HelpLabel>
                 <Input
                   id="stage-day"
                   inputMode="numeric"
                   value={day}
                   maxLength={3}
-                  aria-invalid={!validDay}
+                  aria-invalid={Boolean(startProblem)}
                   onChange={(event) => setDay(event.target.value)}
                 />
-                <FieldDescription>
-                  Startdatoen er dag 1. Skriv et tal fra 1 til 730.
-                </FieldDescription>
+                <FieldError>{startProblem}</FieldError>
               </Field>
             ) : null}
+            <Field className="sm:col-span-full" data-invalid={Boolean(deadlineProblem)}>
+              <HelpLabel htmlFor="stage-deadline" label="Frist">
+                Den sidste vagt eller dag, hvor alle lektioner, der skal gennemføres, skal være
+                godkendt. Efter fristen bliver modulet markeret med rødt hos medarbejderen og
+                onboarderen. Lektionerne kan stadig åbnes.
+              </HelpLabel>
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-5">
+                <OptionSelect
+                  id="stage-deadline"
+                  options={deadlines}
+                  value={unit}
+                  onChange={(value) => {
+                    setUnit(value);
+                    // Starts no earlier than the module itself.
+                    setCount(
+                      String(
+                        value === "shift"
+                          ? Math.max(5, next.shift || 0)
+                          : Math.max(30, next.day || 0),
+                      ),
+                    );
+                  }}
+                />
+                {unit === NO_DEADLINE ? null : (
+                  <div className="relative">
+                    <Input
+                      aria-label={unit === "shift" ? "Frist, antal vagter" : "Frist, antal dage"}
+                      aria-invalid={Boolean(deadlineProblem)}
+                      inputMode="numeric"
+                      value={count}
+                      maxLength={3}
+                      onChange={(event) => setCount(event.target.value)}
+                    />
+                    {count ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-3 flex items-center border-l border-transparent text-base whitespace-pre text-muted-foreground md:text-sm"
+                      >
+                        {/* Takes up the width of the number, so the text sits right after it. */}
+                        <span className="invisible">{count}</span>
+                        {unit === "shift"
+                          ? count === "1" ? " vagt" : " vagter"
+                          : count === "1" ? " dag" : " dage"}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+              <FieldError>{deadlineProblem}</FieldError>
+            </Field>
             <Field>
-              <FieldLabel htmlFor="stage-goal">Mål</FieldLabel>
+              <HelpLabel htmlFor="stage-goal" label="Mål">
+                Det, medarbejderen skal kunne bagefter. Vises til medarbejderen under titlen.
+              </HelpLabel>
               <Textarea
                 id="stage-goal"
                 value={draft.goal}
                 maxLength={600}
                 onChange={(event) => set({ goal: event.target.value })}
               />
-              <FieldDescription>Vises til medarbejderen.</FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="stage-verify">Det skal onboarderen se</FieldLabel>
+              <HelpLabel htmlFor="stage-verify" label="Det skal onboarderen se">
+                Det, onboarderen skal se medarbejderen gøre, før modulet er lært. Vises til
+                onboarderen på medarbejderens side under Medarbejdere, ikke til medarbejderen.
+              </HelpLabel>
               <Textarea
                 id="stage-verify"
                 value={draft.verify}
                 maxLength={600}
                 onChange={(event) => set({ verify: event.target.value })}
               />
-              <FieldDescription>Vises på medarbejderens side under Medarbejdere.</FieldDescription>
             </Field>
           </FieldGroup>
           <DialogFooter>
@@ -827,20 +952,37 @@ function StageDialog({
                 disabled={pending}
                 onClick={onDelete}
               >
-                Slet trin
+                Slet modul
               </Button>
             ) : null}
             <Button
               type="submit"
               size="lg"
-              disabled={pending || !draft.title.trim() || (draft.kind === "checkin" && !validDay)}
+              disabled={pending || !draft.title.trim() || problem !== null}
             >
               {pending ? <Spinner data-icon="inline-start" /> : null}
-              Gem trin
+              Gem modul
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function HelpLabel({
+  htmlFor,
+  label,
+  children,
+}: {
+  htmlFor: string;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel>
+      <HelpTooltip label={label} content={children} />
+    </div>
   );
 }

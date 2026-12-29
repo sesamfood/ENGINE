@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ModuleView } from "@/components/mind/module-view";
 
-export const metadata: Metadata = { title: "Modul" };
+export const metadata: Metadata = { title: "Lektion" };
 
 export default async function Page({
   params,

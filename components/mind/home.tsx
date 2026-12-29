@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { AnnouncementCard } from "@/components/mind/announcement-card";
 import { JourneyProgress, MindPanel, MindTitle } from "@/components/mind/brand";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
-import { NextModule, ownModuleHref } from "@/components/mind/journey";
+import { DeadlineLine, NextModule, ownModuleHref } from "@/components/mind/journey";
 import { ModuleRow } from "@/components/mind/module-row";
 import { PixelAvatar } from "@/components/mind/avatar";
 import { RecipesPanel } from "@/components/mind/recipes";
@@ -72,10 +72,15 @@ export function MindHome() {
                     avatar={mind.avatar}
                   />
                   {next ? (
-                    <NextModule
-                      module={next}
-                      started={home.journey.waiting > 0 || home.journey.progress.done > 0}
-                    />
+                    <div className="flex flex-col items-start gap-2">
+                      <NextModule
+                        module={next}
+                        started={home.journey.waiting > 0 || home.journey.progress.done > 0}
+                      />
+                      {next.required ? (
+                        <DeadlineLine deadline={next.deadline} today={home.today} />
+                      ) : null}
+                    </div>
                   ) : null}
                   <div className="flex flex-col gap-1">
                     {later.length ? <h3 className="text-sm font-semibold">Derefter</h3> : null}
@@ -87,13 +92,18 @@ export function MindHome() {
                         detail={
                           item.date ? `${item.stageLabel}, ${dayText(item.date)}` : item.stageLabel
                         }
+                        deadline={
+                          item.required ? (
+                            <DeadlineLine deadline={item.deadline} today={home.today} />
+                          ) : null
+                        }
                       />
                     ))}
                     {next ? null : (
                       <p className="text-sm">
                         {home.journey.waiting
-                          ? "Du er igennem alle moduler. Nu mangler din onboarder bare at godkende de sidste."
-                          : "Du er igennem alle moduler. Godt gået."}
+                          ? "Du er igennem alle lektioner. Nu mangler din onboarder bare at godkende de sidste."
+                          : "Du er igennem alle lektioner. Godt gået."}
                       </p>
                     )}
                   </div>
@@ -158,7 +168,7 @@ function TeamPanel() {
           ))}
         </ul>
       ) : (
-        <p>Følg onboardingen, godkend moduler, og invitér nye medarbejdere.</p>
+        <p>Følg onboardingen, godkend lektioner, og invitér nye medarbejdere.</p>
       )}
       <LinkButton href="/mind/team" variant={waiting.length ? "outline" : "default"}>
         Se medarbejdere

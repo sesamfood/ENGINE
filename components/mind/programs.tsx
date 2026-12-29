@@ -84,8 +84,8 @@ export function MindPrograms() {
           )}
           <span className="text-sm text-muted-foreground">
             {[
-              `${program.stages} trin`,
-              countText(program.modules, "modul", "moduler"),
+              countText(program.stages, "modul", "moduler"),
+              countText(program.modules, "lektion", "lektioner"),
               program.employees && countText(program.employees, "medarbejder", "medarbejdere"),
             ]
               .filter(Boolean)
@@ -216,7 +216,7 @@ export function MindPrograms() {
         <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:p-6">
           <h2 className="text-xl font-semibold">Kom i gang</h2>
           <p className="max-w-2xl">
-            Skabelonen har Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage. Moduler
+            Skabelonen har Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage. Lektioner
             om Food safety, maskiner og opskrifter er kladder, så du kan rette dem til jeres egne
             regler, før de bliver udgivet.
           </p>
@@ -267,8 +267,8 @@ export function MindPrograms() {
           title={`Vil du slette ${removing.name}?`}
           description={
             removing.template
-              ? "Planer, der er lavet ud fra skabelonen, og modulerne bliver ikke slettet."
-              : "Trinnene bliver slettet. Modulerne bliver ikke slettet og kan bruges i andre planer."
+              ? "Planer, der er lavet ud fra skabelonen, og lektionerne bliver ikke slettet."
+              : "Modulerne bliver slettet. Lektionerne bliver ikke slettet og kan bruges i andre planer."
           }
           confirm={removing.template ? "Slet skabelon" : "Slet plan"}
           onConfirm={() =>
@@ -408,7 +408,7 @@ function ProgramDialog({
                 ? template
                   ? "Navnet vises, når du laver en ny plan."
                   : "Medarbejdere, der allerede er på planen, bliver på den."
-                : "Du kan ændre trin og moduler på næste side."}
+                : "Du kan ændre moduler og lektioner på næste side."}
             </DialogDescription>
           </DialogHeader>
           <FieldGroup>
@@ -432,8 +432,8 @@ function ProgramDialog({
                   onChange={setSource}
                 />
                 <FieldDescription>
-                  Trinnene bliver kopieret. Modulerne er fælles, så en rettelse i et modul gælder
-                  alle planer, der bruger det.
+                  Modulerne bliver kopieret. Lektionerne er fælles, så en rettelse i en lektion gælder
+                  alle planer, der bruger den.
                 </FieldDescription>
               </Field>
             )}

@@ -46,6 +46,7 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 | Built-in roles          | `Administrator`, `Manager`, `Medlem`              |
 | Restaurant site         | `Lokation`                                        |
 | Personal areas          | `Profil` and `Indstillinger` as separate siblings |
+| Onboarding plans        | A plan has `Moduler`, and each has `Lektioner`. In code they are `stages` and `mindModules` |
 | Staff platform          | `SESAM MIND`; its onboarding is `Mind Camp`       |
 
 - Treat `Transfer`, `Waste`, `Count`, `Staff food`, and `Food safety` as fixed product terms inside Danish copy. Write `Transferhistorik`, `transferdato`, and `transferlinje`. Use a hyphen after the other product terms, for example `Waste-rapport`, `Count-vindue`, `Staff food-regel`, and `Food safety-indstillinger`. Use `transferen` and `transfers` when Danish grammar requires inflection.

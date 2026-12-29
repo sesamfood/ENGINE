@@ -13,7 +13,6 @@ import { ModulePlayer } from "@/components/mind/module-player";
 import { usePlanLink } from "@/components/mind/plan-link";
 import { useSave } from "@/components/mind/use-save";
 import { api } from "@/convex/_generated/api";
-import { moduleWords } from "@/lib/mind/format";
 import { readLocalDraft, removeLocalDraft, writeLocalDraft } from "@/lib/local-draft";
 import { newPlayerState, type PlayerState } from "@/lib/mind/player";
 
@@ -42,7 +41,6 @@ function Study({ training: latest }: { training: Training }) {
   );
   // Read from the start, so the numbers are ready for the celebration.
   const { course: lessonOf } = training;
-  const words = moduleWords(lessonOf);
   const journey = useQuery(
     api.mind.journey.mine,
     training.canStudy && !lessonOf ? {} : "skip",
@@ -65,7 +63,7 @@ function Study({ training: latest }: { training: Training }) {
     const done =
       !training.canStudy ||
       (await run(() => complete({ moduleId: training.id, missedIds }), {
-        failure: `${words.The} kunne ikke afsluttes. Prøv igen.`,
+        failure: "Lektionen kunne ikke afsluttes. Prøv igen.",
       }));
     if (!done) return;
     removeLocalDraft(draftKey);
@@ -80,14 +78,14 @@ function Study({ training: latest }: { training: Training }) {
         state={state}
         onChange={change}
         onFinish={(missedIds) => void finish(missedIds)}
-        finishLabel={`Afslut ${words.one}`}
+        finishLabel="Afslut lektion"
         finishing={pending}
         exit={
           <LinkButton
             href={lessonOf ? `/mind/courses/${lessonOf.id}` : planHref("/mind/journey")}
             variant="ghost"
             size="icon"
-            aria-label={`Luk ${words.the}`}
+            aria-label="Luk lektionen"
           >
             <XIcon />
           </LinkButton>

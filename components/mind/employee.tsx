@@ -236,11 +236,12 @@ function Plan({ employee }: { employee: Employee }) {
       ) : null}
       {!journey.stages.length ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          Medarbejderen har ingen onboardingplan med trin endnu.
+          Medarbejderen har ingen onboardingplan med moduler endnu.
         </p>
       ) : employee.status === "active" ? (
         <p>
-          Sæt dato på vagterne, og åbn et modul for at krydse af og godkende det sammen med
+          Datoerne på vagterne kommer fra vagtplanen, når medarbejderen er koblet til den. Du kan
+          også selv sætte dem. Åbn en lektion for at krydse af og godkende den sammen med
           medarbejderen.
         </p>
       ) : null}
@@ -249,7 +250,7 @@ function Plan({ employee }: { employee: Employee }) {
           stages={journey.stages}
           forOnboarder
           moduleHref={moduleHref}
-          currentLabel={employee.status === "active" ? "Næste trin" : undefined}
+          currentLabel={employee.status === "active" ? "Næste modul" : undefined}
           renderDate={
             employee.status === "ended"
               ? undefined

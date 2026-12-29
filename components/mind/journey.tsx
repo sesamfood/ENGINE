@@ -4,7 +4,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import { CheckIcon, ChevronDownIcon, PlayIcon } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Duration, JourneyProgress, MindTitle, StageTag } from "@/components/mind/brand";
 import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
@@ -13,7 +13,9 @@ import { OptionSelect } from "@/components/mind/option-select";
 import { planHref, usePlanLink } from "@/components/mind/plan-link";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { api } from "@/convex/_generated/api";
-import { dayText, minutesText } from "@/lib/mind/format";
+import { dateKey } from "@/lib/date";
+import { dayText, deadlineText, minutesText } from "@/lib/mind/format";
+import { isOverdue } from "@/lib/mind/journey";
 import { cn } from "@/lib/utils";
 
 type JourneyModule = Stage["modules"][number];
@@ -48,9 +50,9 @@ export function MindJourney() {
             ? "Din onboarding er ikke klar endnu. Den kommer her."
             : mind.permissions.content
               ? journey.programId
-                ? "Der er ingen trin i planen endnu."
+                ? "Der er ingen moduler i planen endnu."
                 : "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplaner."
-              : "Der er ingen moduler endnu. De kommer her."}
+              : "Der er ingen lektioner endnu. De kommer her."}
         </p>
       </>
     );
@@ -76,8 +78,8 @@ export function MindJourney() {
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {mind.permissions.content
-            ? "Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at prøve det. Der bliver ikke gemt noget."
-            : "Åbn et modul for at gå i gang. Din fremgang bliver ikke gemt."}
+            ? "Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn en lektion for at prøve den. Der bliver ikke gemt noget."
+            : "Åbn en lektion for at gå i gang. Din fremgang bliver ikke gemt."}
         </p>
       ) : (
         <section className="grid items-center gap-6 rounded-xl bg-card p-4 ring-1 ring-foreground/10 md:grid-cols-2">
@@ -90,11 +92,11 @@ export function MindJourney() {
             <div className="flex flex-col gap-1">
               <p className="text-lg font-semibold">
                 {remaining.length
-                  ? `${remaining.length} ${remaining.length === 1 ? "modul" : "moduler"} tilbage, cirka ${minutesText(minutes)}`
-                  : "Alle moduler er gennemført"}
+                  ? `${remaining.length} ${remaining.length === 1 ? "lektion" : "lektioner"} tilbage, cirka ${minutesText(minutes)}`
+                  : "Alle lektioner er gennemført"}
               </p>
               <p className="text-sm text-muted-foreground">
-                {people.join(" ")} Læs modulerne før vagten. Så er du klar, når din onboarder
+                {people.join(" ")} Læs lektionerne før vagten. Så er du klar, når din onboarder
                 gennemgår dem med dig.
               </p>
             </div>
@@ -138,6 +140,25 @@ export function NextModule({
   );
 }
 
+/** When a stage must be finished, in red once it is too late. */
+export function DeadlineLine({
+  deadline,
+  today,
+}: {
+  deadline: Stage["deadline"];
+  today: string;
+}) {
+  if (!deadline) return null;
+  const overdue = isOverdue(deadline, today);
+  return (
+    <span
+      className={cn("text-sm", overdue ? "font-medium text-destructive" : "text-muted-foreground")}
+    >
+      {deadlineText(deadline, overdue)}
+    </span>
+  );
+}
+
 /** The onboarding sheet: one column on phones, alternating sides on larger screens. */
 export function Timeline({
   stages,
@@ -154,6 +175,8 @@ export function Timeline({
   /** Adds quiz results and what to see before the stage counts as learned. */
   forOnboarder?: boolean;
 }) {
+  const { timeZone } = useMind();
+  const [today] = useState(() => dateKey(Date.now(), timeZone));
   const current =
     currentLabel && stages.find((stage) => stage.modules.length && !stage.completed)?.id;
   const firstCheckIn = stages.findIndex((stage) => stage.kind === "checkin");
@@ -173,6 +196,7 @@ export function Timeline({
               <StageItem
                 key={stage.id}
                 stage={stage}
+                today={today}
                 number={number}
                 currentLabel={stage.id === current ? currentLabel : undefined}
                 open={stage.id === (current ?? stages[0].id)}
@@ -190,6 +214,7 @@ export function Timeline({
 
 function StageItem({
   stage,
+  today,
   number,
   currentLabel,
   open,
@@ -198,6 +223,7 @@ function StageItem({
   date,
 }: {
   stage: Stage;
+  today: string;
   number: number;
   currentLabel?: string;
   open: boolean;
@@ -207,6 +233,11 @@ function StageItem({
 }) {
   const verify = forOnboarder ? stage.verify : "";
   const done = stage.modules.filter((item) => item.approvedAt !== null).length;
+  // The employee has done their part once the lessons are read. The onboarder must also approve.
+  const unfinished = stage.modules.some(
+    (item) =>
+      item.required && item.approvedAt === null && (forOnboarder || item.studiedAt === null),
+  );
   const waiting = stage.modules.filter(
     (item) => item.approvedAt === null && item.studiedAt !== null,
   ).length;
@@ -239,6 +270,7 @@ function StageItem({
               (stage.date ? (
                 <span className="text-sm text-muted-foreground">{dayText(stage.date)}</span>
               ) : null)}
+            {unfinished ? <DeadlineLine deadline={stage.deadline} today={today} /> : null}
             {stage.completed ? (
               <span className="text-sm font-medium text-success">Færdig</span>
             ) : currentLabel ? (
@@ -254,7 +286,7 @@ function StageItem({
         </p>
       ) : null}
       {!stage.modules.length ? (
-        <p className="text-sm text-muted-foreground">Modulerne er ikke klar endnu.</p>
+        <p className="text-sm text-muted-foreground">Lektionerne er ikke klar endnu.</p>
       ) : (
         <details open={open} className="group/modules">
           <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
@@ -262,7 +294,7 @@ function StageItem({
               className="size-4 -rotate-90 group-open/modules:rotate-0"
               aria-hidden="true"
             />
-            {stage.modules.length} {stage.modules.length === 1 ? "modul" : "moduler"}
+            {stage.modules.length} {stage.modules.length === 1 ? "lektion" : "lektioner"}
             {done && !stage.completed ? `, ${done} gennemført` : null}
             {waiting ? (
               <span className="text-primary">

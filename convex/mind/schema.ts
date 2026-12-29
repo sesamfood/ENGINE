@@ -131,6 +131,13 @@ export const stageKindValidator = v.union(
   v.literal("checkin"),
 );
 
+/** The last shift or day in the employment to finish a stage on. */
+export const deadlineValidator = v.object({
+  unit: v.union(v.literal("shift"), v.literal("day")),
+  count: v.number(),
+});
+
+// Called a module in the interface, where the modules in it are called lessons.
 export const stageValidator = v.object({
   id: v.string(),
   kind: stageKindValidator,
@@ -138,8 +145,12 @@ export const stageValidator = v.object({
   goal: v.string(),
   // What the onboarder must see before the stage counts as learned.
   verify: v.string(),
+  // Shifts only: which of the employee's shifts it is planned for. Without a number, it follows
+  // the shift before it in the plan.
+  shift: v.optional(v.union(v.number(), v.null())),
   // Check-ins only: day in the employment, where the start date is day 1.
   day: v.union(v.number(), v.null()),
+  deadline: v.optional(v.union(deadlineValidator, v.null())),
   moduleIds: v.array(v.id("mindModules")),
 });
 

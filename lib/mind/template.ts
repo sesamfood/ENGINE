@@ -314,7 +314,7 @@ export const programTemplate: TemplateStage[] = [
             "Køl er højst 5 grader, og frost er minus 18 grader eller koldere. Vi måler med en temperaturpistol.",
           ],
           ["Optøning", "Vi tør kun op på køl i en lukket beholder med én slags råvare."],
-          ["3-timers-reglen", "Skriv den gældende regel her, før modulet udgives."],
+          ["3-timers-reglen", "Skriv den gældende regel her, før lektionen udgives."],
         ]),
         why("Fejl kan gøre gæster syge og give en anmærkning fra Fødevarestyrelsen."),
         quiz(
@@ -609,7 +609,7 @@ export const programTemplate: TemplateStage[] = [
         ]),
         text(
           "Mangler",
-          "Tilføj billedet af Juice Flow, og beskriv Spill Cup, før modulet udgives.",
+          "Tilføj billedet af Juice Flow, og beskriv Spill Cup, før lektionen udgives.",
         ),
       ),
       draft(
@@ -908,7 +908,7 @@ export const programTemplate: TemplateStage[] = [
     title: "90 Days Check-in",
     goal: "I runder onboardingen af og aftaler, hvordan du udvikler dig videre.",
     verify:
-      "Alle krævede moduler er godkendt. Frister for prøvetid følger kontrakten, ikke denne plan.",
+      "Alle krævede lektioner er godkendt. Frister for prøvetid følger kontrakten, ikke denne plan.",
     day: 90,
     modules: [
       ready(
