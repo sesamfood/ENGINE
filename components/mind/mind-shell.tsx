@@ -254,23 +254,25 @@ function useNavigation() {
     active: href === "/mind" ? pathname === href : pathname.startsWith(href),
   });
   const recipes = item("/mind/recipes", "Opskrifter", BookOpenTextIcon);
-  const media = item("/mind/media", "Medier", ImagesIcon);
-  if (mindLimited) {
-    return { main: [recipes], manage: mind.permissions.content ? [media] : [] };
-  }
+  const journey = item("/mind/journey", "Mind Camp", MapIcon);
+  const content = mind.permissions.content
+    ? [
+        item("/mind/program", "Onboardingplan", NotebookPenIcon),
+        item("/mind/media", "Medier", ImagesIcon),
+      ]
+    : [];
+  if (mindLimited) return { main: [journey, recipes], manage: content };
   return {
     main: [
       item("/mind", "Hjem", HouseIcon),
-      item("/mind/journey", "Mind Camp", MapIcon),
+      journey,
       recipes,
       item("/mind/profile", "Profil", UserRoundIcon),
     ],
     manage: [
       ...(mind.showTeam ? [item("/mind/team", "Medarbejdere", UsersRoundIcon)] : []),
       ...(mind.permissions.announce ? [item("/mind/announcements", "Nyheder", MegaphoneIcon)] : []),
-      ...(mind.permissions.content
-        ? [item("/mind/program", "Onboardingplan", NotebookPenIcon), media]
-        : []),
+      ...content,
       ...(mind.permissions.settings
         ? [item("/mind/settings", "Databeskyttelse", ShieldCheckIcon)]
         : []),

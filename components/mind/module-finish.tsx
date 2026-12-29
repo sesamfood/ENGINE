@@ -35,6 +35,7 @@ export function ModuleFinish({
   /** The employee had not been through the module before. */
   first: boolean;
 }) {
+  const { permissions } = useMind();
   const [milestone, setMilestone] = useState(false);
   const stage = stages.find((item) => item.modules.some(({ id }) => id === training.id));
   const next = training.next ? (
@@ -82,13 +83,16 @@ export function ModuleFinish({
   const modules = stages.flatMap(requiredIn);
   const stats = [
     questions && { label: "Quiz", value: `${questions - missed}/${questions}`, tone: "success" },
-    stage &&
+    // Without an onboarding nothing is saved, so these would stay at zero.
+    training.canStudy &&
+      stage &&
       inStage.length && {
         label: stage.label,
         value: `${inStage.filter(isGone).length}/${inStage.length}`,
         tone: "primary",
       },
-    modules.length && {
+    training.canStudy &&
+      modules.length && {
       label: "Mind Camp",
       value: `${modules.filter(isGone).length}/${modules.length}`,
       tone: "paused",
@@ -140,7 +144,11 @@ export function ModuleFinish({
         </dl>
       ) : null}
       {!training.canStudy ? (
-        <p>Det her var en prøve. Der er ikke gemt noget.</p>
+        <p>
+          {permissions.content
+            ? "Det her var en prøve. Der er ikke gemt noget."
+            : "Din fremgang bliver ikke gemt."}
+        </p>
       ) : training.approvedAt ? (
         <p>Modulet er gennemført.</p>
       ) : (

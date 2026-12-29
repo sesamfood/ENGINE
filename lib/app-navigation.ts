@@ -83,9 +83,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees/directory", permission: "employees.directory" },
   ],
   mind: [
-    mindLimited
-      ? { href: "/mind/recipes", permission: "mind.content" }
-      : { href: "/mind", permission: "mind.use" },
+    { href: mindLimited ? "/mind/recipes" : "/mind", permission: "mind.use" },
   ],
   organization: administrationPermissions.map((permission) => ({
     href: "/administration",

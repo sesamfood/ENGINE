@@ -259,19 +259,15 @@ async function buildJourney(
 
 export const mine = query({
   args: {},
-  returns: v.union(
-    journeyValidator.extend({
-      // Editors without an onboarding of their own see the plan as staff do.
-      preview: v.boolean(),
-      onboarderName: v.union(v.string(), v.null()),
-      storeLeadName: v.union(v.string(), v.null()),
-    }),
-    v.null(),
-  ),
+  returns: journeyValidator.extend({
+    // Without an onboarding of their own, people can read the plan, but nothing is saved.
+    preview: v.boolean(),
+    onboarderName: v.union(v.string(), v.null()),
+    storeLeadName: v.union(v.string(), v.null()),
+  }),
   handler: async (ctx) => {
     const auth = await requireMind(ctx);
     const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);
-    if (!employee && !auth.permissions.has("mind.content")) return null;
     const [journey, members] = await Promise.all([
       buildJourney(ctx, auth.organizationId, employee),
       employee ? getMembers(ctx, auth.organizationId) : null,
@@ -347,7 +343,7 @@ export const getModule = query({
       onboarderName: v.union(v.string(), v.null()),
       traineeName: v.union(v.string(), v.null()),
       canSign: v.boolean(),
-      // The employee can go through it. Editors without an onboarding only try it out.
+      // The employee can go through it. Others only read it, and nothing is saved.
       canStudy: v.boolean(),
       updatedAt: v.number(),
     }),
