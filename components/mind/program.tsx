@@ -893,14 +893,26 @@ function StageDialog({
                   }}
                 />
                 {unit === NO_DEADLINE ? null : (
-                  <Input
-                    aria-label={unit === "shift" ? "Frist, vagt nummer" : "Frist, dag i ansættelsen"}
-                    aria-invalid={Boolean(deadlineProblem)}
-                    inputMode="numeric"
-                    value={count}
-                    maxLength={3}
-                    onChange={(event) => setCount(event.target.value)}
-                  />
+                  <div className="relative">
+                    <Input
+                      aria-label={unit === "shift" ? "Frist, vagt nummer" : "Frist, dag i ansættelsen"}
+                      aria-invalid={Boolean(deadlineProblem)}
+                      inputMode="numeric"
+                      value={count}
+                      maxLength={3}
+                      onChange={(event) => setCount(event.target.value)}
+                    />
+                    {count ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-3 flex items-center border-l border-transparent text-base whitespace-pre text-muted-foreground md:text-sm"
+                      >
+                        {/* Takes up the width of the number, so the text sits right after it. */}
+                        <span className="invisible">{count}</span>
+                        {unit === "shift" ? ". vagt" : ". dag"}
+                      </span>
+                    ) : null}
+                  </div>
                 )}
               </div>
               <FieldError>{deadlineProblem}</FieldError>
