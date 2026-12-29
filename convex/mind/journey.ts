@@ -409,8 +409,15 @@ export const getModule = query({
       (course !== null &&
         (employee ? isOpenAt(course, employee.locationId) : isOpenFor(auth, course)));
     if (!open && !auth.permissions.has("mind.content")) return null;
-    const [programs, modules, signoff, images, members] = await Promise.all([
-      course ? [] : loadPrograms(ctx, auth.organizationId),
+    const programs = course ? [] : await loadPrograms(ctx, auth.organizationId);
+    const readable = readablePrograms(auth, programs);
+    const asked =
+      !employee || (!args.employeeId && auth.permissions.has("mind.content"))
+        ? readable.find((row) => row._id === args.programId)
+        : undefined;
+    // Reading a plan as in mine, so nothing is saved on the editor's own onboarding.
+    if (asked) employee = null;
+    const [modules, signoff, images, members] = await Promise.all([
       course
         ? loadLessons(ctx, course).then(
             (lessons) => new Map(lessons.map((row) => [row._id, row])),
@@ -430,15 +437,13 @@ export const getModule = query({
       fileUrls(ctx, training.blocks),
       employee?.onboarderUserId ? getMembers(ctx, auth.organizationId) : null,
     ]);
-    const containing = readablePrograms(auth, programs).filter((row) =>
-      row.stages.some((item) => item.moduleIds.includes(training._id)),
-    );
-    const asked =
-      !employee || (!args.employeeId && auth.permissions.has("mind.content"))
-        ? containing.find((row) => row._id === args.programId)
-        : undefined;
     const program =
-      asked ?? (employee ? employeeProgram(programs, employee) : containing[0]);
+      asked ??
+      (employee
+        ? employeeProgram(programs, employee)
+        : readable.find((row) =>
+            row.stages.some((item) => item.moduleIds.includes(training._id)),
+          ));
     const stages = program?.stages ?? [];
     const finished = new Set([
       ...(employee?.approvedModuleIds ?? []),

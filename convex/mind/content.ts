@@ -69,12 +69,17 @@ export async function readLocationIds(
 
 /** Everyone who follows a plan now or has been invited to it. */
 async function currentEmployees(ctx: QueryCtx | MutationCtx, organizationId: string) {
-  const rows = await ctx.db
-    .query("mindEmployees")
-    .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
-    .order("desc")
-    .take(1_000);
-  return rows.filter((row) => row.status !== "ended");
+  const rows = await Promise.all(
+    (["invited", "active"] as const).map((status) =>
+      ctx.db
+        .query("mindEmployees")
+        .withIndex("by_organizationId_and_status", (q) =>
+          q.eq("organizationId", organizationId).eq("status", status),
+        )
+        .take(1_000),
+    ),
+  );
+  return rows.flat();
 }
 
 export const listPrograms = query({
@@ -236,6 +241,17 @@ export const updateProgram = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const { auth, program } = await requireProgram(ctx, args.programId);
+    if (args.locationIds && !program.template) {
+      // Those who follow the plan without having chosen it stay on it as well.
+      const [programs, employees] = await Promise.all([
+        loadPrograms(ctx, auth.organizationId),
+        currentEmployees(ctx, auth.organizationId),
+      ]);
+      for (const row of employees) {
+        if (row.programId || employeeProgram(programs, row)?._id !== program._id) continue;
+        await ctx.db.patch("mindEmployees", row._id, { programId: program._id });
+      }
+    }
     await ctx.db.patch("mindPrograms", program._id, {
       name: requireText(args.name, "Navn", 80),
       locationIds: program.template

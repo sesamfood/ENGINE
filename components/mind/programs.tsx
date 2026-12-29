@@ -335,7 +335,7 @@ function ProgramDialog({
   const from = editing.kind === "create" ? editing.from : undefined;
   const template = editing.kind === "create" ? editing.template : editing.program.template;
   const [name, setName] = useState(
-    current?.name ?? (from && from.template === template ? `${from.name} (kopi)` : (from?.name ?? "")),
+    current?.name ?? (from && from.template === template ? `${from.name.slice(0, 73)} (kopi)` : (from?.name ?? "")),
   );
   const [locationIds, setLocationIds] = useState<Id<"locations">[] | null>(
     current?.locationIds ?? from?.locationIds ?? null,
@@ -380,6 +380,7 @@ function ProgramDialog({
                 : (source as Id<"mindPrograms">),
         });
         router.push(`/mind/program/${id}`);
+        onClose();
       },
       {
         success: template ? "Skabelonen er oprettet" : "Planen er oprettet",

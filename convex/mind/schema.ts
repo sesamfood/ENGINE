@@ -284,6 +284,7 @@ export const mindTables = {
     endedAt: v.optional(v.number()),
   })
     .index("by_organizationId", ["organizationId"])
+    .index("by_organizationId_and_status", ["organizationId", "status"])
     .index("by_organizationId_and_userId", ["organizationId", "userId"])
     .index("by_organizationId_and_locationId", ["organizationId", "locationId"])
     .index("by_invitationId", ["invitationId"])

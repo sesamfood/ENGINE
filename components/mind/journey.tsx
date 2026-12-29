@@ -76,7 +76,7 @@ export function MindJourney() {
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {mind.permissions.content
-            ? `Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at prøve det.${mind.employee ? "" : " Der bliver ikke gemt noget."}`
+            ? "Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at prøve det. Der bliver ikke gemt noget."
             : "Åbn et modul for at gå i gang. Din fremgang bliver ikke gemt."}
         </p>
       ) : (
