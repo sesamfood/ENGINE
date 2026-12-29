@@ -27,13 +27,18 @@ async function shrinkImage(file: File) {
   ) {
     return file;
   }
-  const image = await compressImage(file, {
-    maxWidth: 2000,
-    maxHeight: 2000,
-    // Safari cannot write WebP and would turn a photo into a large PNG.
-    type: file.type === "image/jpeg" ? "image/jpeg" : "image/webp",
-  });
-  return image.size < file.size ? withType(file, image) : file;
+  try {
+    const image = await compressImage(file, {
+      maxWidth: 2000,
+      maxHeight: 2000,
+      // Safari cannot write WebP and would turn a photo into a large PNG.
+      type: file.type === "image/jpeg" ? "image/jpeg" : "image/webp",
+    });
+    return image.size < file.size ? withType(file, image) : file;
+  } catch {
+    // The original still works when this browser cannot redraw it.
+    return file;
+  }
 }
 
 /** The smaller version under the original name. */

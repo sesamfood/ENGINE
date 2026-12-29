@@ -190,13 +190,15 @@ export function BlockFields({
   onFile: (storageId: Id<"_storage">, url: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  // The picker opens first. The cursor goes to the text once there is a file.
+  const needsFile = "storageId" in block && !block.storageId;
   useEffect(() => {
-    if (!focus) return;
+    if (!focus || needsFile) return;
     root.current?.querySelector<HTMLElement>("input:not([type=file]), textarea")?.focus({
       preventScroll: true,
     });
     root.current?.closest("li")?.scrollIntoView({ block: "center" });
-  }, [focus]);
+  }, [focus, needsFile]);
 
   const line = (key: string, label: string, value: string, maxLength: number, help?: string) => (
     <Field>
