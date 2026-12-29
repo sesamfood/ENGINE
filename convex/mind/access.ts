@@ -27,14 +27,14 @@ export function isSignedInPerson(auth: OrganizationAuth): auth is MindAuth {
   );
 }
 
-// SESAM MIND holds staff data, so it only answers a person signed in to the app.
+// SESAM FAMILY holds staff data, so it only answers a person signed in to the app.
 export async function requireMind(
   ctx: Ctx,
   permission: MindPermission = "mind.use",
 ): Promise<MindAuth> {
   const auth = await getOrganizationFromDatabase(ctx);
   if (!isSignedInPerson(auth)) {
-    throw new ConvexError("Du har ikke adgang til SESAM MIND");
+    throw new ConvexError("Du har ikke adgang til SESAM FAMILY");
   }
   requireFeatureEnabled(auth, "mind");
   if (!auth.permissions.has("mind.use") || !auth.permissions.has(permission)) {
@@ -69,7 +69,7 @@ export async function getUserAvatar(ctx: Ctx, organizationId: string, userId: st
     .unique();
 }
 
-/** The user's avatar in both SESAM MIND and ENGINE. */
+/** The user's avatar in both SESAM FAMILY and ENGINE. */
 export async function loadAvatar(
   ctx: Ctx,
   organizationId: string,

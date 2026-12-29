@@ -11,7 +11,7 @@ import {
   requireRoomForLesson,
 } from "../lib/courses";
 import { listScopedLocationOptions } from "../locations";
-import { quizItems, signoffItems } from "../../lib/mind/journey";
+import { quizItems, signoffItems } from "../../lib/family/journey";
 import { getEmployeeForUser, requireMind, requireText, requireTrainee } from "./access";
 import { deleteModule, insertModule, readLocationIds, requireEditor } from "./content";
 import { journeyModuleValidator, moduleRow } from "./journey";

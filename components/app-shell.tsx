@@ -137,6 +137,7 @@ import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 import { setRegistrationLocation } from "@/lib/waste-prefs";
 import { featureForPath, featureLabels, type FeatureId } from "@/lib/features";
+import { siteUrls } from "@/lib/sites";
 import { OrganizationBoundary } from "@/components/organization-boundary";
 import { UserAvatar } from "@/components/user-avatar";
 import { OrganizationTheme } from "@/components/organization/organization-theme";
@@ -1758,16 +1759,15 @@ function SupportBanner({ className }: { className?: string }) {
   );
 }
 
-/** Staff with access to SESAM MIND alone never see a page in ENGINE. */
-function MindOnlyRedirect({ children }: { children: React.ReactNode }) {
-  const mindOnly = useShellBoot()?.data?.mindOnly;
-  const router = useRouter();
+/** Staff with access to SESAM FAMILY alone never see a page in ENGINE. */
+function FamilyRedirect({ children }: { children: React.ReactNode }) {
+  const familyOnly = useShellBoot()?.data?.mindOnly;
   useEffect(() => {
-    if (mindOnly) router.replace("/mind");
-  }, [mindOnly, router]);
-  if (!mindOnly) return children;
+    if (familyOnly) window.location.replace(siteUrls.family);
+  }, [familyOnly]);
+  if (!familyOnly) return children;
   return (
-    <main className="grid min-h-screen place-items-center" aria-label="Åbner SESAM MIND">
+    <main className="grid min-h-screen place-items-center" aria-label="Åbner SESAM FAMILY">
       <Spinner className="size-5" />
     </main>
   );
@@ -1882,7 +1882,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ShellBootProvider>
       <BrowserBranding />
-      <MindOnlyRedirect>
+      <FamilyRedirect>
       <OrganizationBoundary
         required={organizationRequired}
         fallback={<AppShellSkeleton label="Indlæser organisation" />}
@@ -1991,7 +1991,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </AccessBoundary>
         </OrganizationTheme>
       </OrganizationBoundary>
-      </MindOnlyRedirect>
+      </FamilyRedirect>
     </ShellBootProvider>
   );
 }

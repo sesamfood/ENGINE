@@ -3,7 +3,7 @@
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { CopyIcon } from "lucide-react";
 import { toast } from "sonner";
-import { MindPanel } from "@/components/mind/brand";
+import { FamilyPanel } from "@/components/family/brand";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,9 +16,10 @@ import {
 } from "@/components/ui/dialog";
 import { api } from "@/convex/_generated/api";
 import { signatureHtml, signatureText, type Signature } from "@/lib/email-signature";
+import { siteUrls } from "@/lib/sites";
 
 /**
- * The user's e-mail signature on the profile pages in SESAM MIND and ENGINE. Set `prompting`
+ * The user's e-mail signature on the profile pages in SESAM FAMILY and ENGINE. Set `prompting`
  * after saving anything the signature shows, so the user copies the new one.
  */
 export function EmailSignature({
@@ -35,7 +36,7 @@ export function EmailSignature({
   if (!stored) return null;
   const signature = { ...stored, name: savedName ?? stored.name };
   return (
-    <MindPanel title="E-mailsignatur">
+    <FamilyPanel title="E-mailsignatur">
       <Preview signature={signature} />
       <p className="text-sm text-muted-foreground">
         Kopiér signaturen, og indsæt den under signaturer i dit mailprogram.
@@ -58,7 +59,7 @@ export function EmailSignature({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </MindPanel>
+    </FamilyPanel>
   );
 }
 
@@ -70,7 +71,7 @@ function Preview({ signature }: { signature: Signature }) {
         title="Forhåndsvisning af din e-mailsignatur"
         sandbox=""
         className="h-36 w-full rounded-lg border @xl:h-54"
-        srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:573px){body>table{zoom:.53}}</style>${signatureHtml(signature, window.location.origin)}`}
+        srcDoc={`<!doctype html><style>body{margin:0;background:#eaeaea}@media(max-width:573px){body>table{zoom:.53}}</style>${signatureHtml(signature, siteUrls.engine)}`}
       />
     </div>
   );
@@ -81,7 +82,7 @@ function CopyButton({ signature, onCopied }: { signature: Signature; onCopied?: 
     try {
       await navigator.clipboard.write([
         new ClipboardItem({
-          "text/html": new Blob([signatureHtml(signature, window.location.origin)], {
+          "text/html": new Blob([signatureHtml(signature, siteUrls.engine)], {
             type: "text/html",
           }),
           "text/plain": new Blob([signatureText(signature)], { type: "text/plain" }),

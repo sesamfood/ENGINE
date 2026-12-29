@@ -25,7 +25,7 @@ The system should support practical customization without becoming a general-pur
 
 - Check every change that affects the UI visually in a browser before calling it done: phone, tablet, and desktop widths, with no horizontal page scroll. Typecheck and lint passing is not a visual check.
 - Push to the dev Convex deployment (the one in `.env.local`) whenever a visual check needs your backend changes, with `npx convex dev --once`. You don't need to ask first. Production deploys still need explicit approval.
-- Sign in with the test login in `~/.config/engine-test/email` and `~/.config/engine-test/password`. Read the files only inside commands (`$(cat ...)`) or a login form, so their contents stay out of chat, logs, and commits. Sign in from `localhost:3000`; Better Auth rejects other origins.
+- Sign in with the test login in `~/.config/engine-test/email` and `~/.config/engine-test/password`. Read the files only inside commands (`$(cat ...)`) or a login form, so their contents stay out of chat, logs, and commits. Sign in from `localhost:3000` for ENGINE or `localhost:3001` for SESAM FAMILY; Better Auth rejects other origins.
 - If those files are missing, ask the user for the login with a secure secret-request tool. Never ask for it in a chat message.
 
 ## App terminology
@@ -47,11 +47,11 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 | Restaurant site         | `Lokation`                                        |
 | Personal areas          | `Profil` and `Indstillinger` as separate siblings |
 | Onboarding plans        | A plan has `Moduler`, and each has `Lektioner`. In code they are `stages` and `mindModules` |
-| Staff platform          | `SESAM MIND`; its onboarding is `Mind Camp`       |
+| Staff platform          | `SESAM FAMILY`; its onboarding is `Onboarding`    |
 
 - Treat `Transfer`, `Waste`, `Count`, `Staff food`, and `Food safety` as fixed product terms inside Danish copy. Write `Transferhistorik`, `transferdato`, and `transferlinje`. Use a hyphen after the other product terms, for example `Waste-rapport`, `Count-vindue`, `Staff food-regel`, and `Food safety-indstillinger`. Use `transferen` and `transfers` when Danish grammar requires inflection.
 - Write `produkt` in lowercase mid-sentence. Capitalize it at the start of a sentence and in a label that names a screen, such as `Produkter og områder`.
-- Reserve `Medlem` for the built-in role name. Use `Bruger` for a person who belongs to an organization. `Medarbejder` still means a Workfeed employee, and in SESAM MIND the person whose staff file it is.
+- Reserve `Medlem` for the built-in role name. Use `Bruger` for a person who belongs to an organization. `Medarbejder` still means a Workfeed employee, and in SESAM FAMILY the person whose staff file it is.
 - Use `Lokation` for an app location. `Afdeling` still means a provider department.
 - Describe dashboard selection with the concrete term involved, such as `lokationsvalg`, `marked`, or `operatør`. Do not show the implementation term `scope` to users.
 - Add an acute accent to stressed Danish imperatives, for example `Acceptér`, `Aktivér`, `Annullér`, `Invitér`, `Opdatér`, `Reducér`, and `Redigér`.
@@ -63,7 +63,9 @@ Each folder in `apps/` is its own Next.js site and Vercel project. All sites sha
 - `apps/<site>/` holds only what belongs to that site: `app/`, `proxy.ts`, config, and `public/`.
 - `components/`, `lib/`, `hooks/`, `integrations/`, `convex/`, and `styles/` are shared at the root. `@/` always points to the root, so use relative imports inside `apps/<site>/`.
 - Dependencies go in the root `package.json`. A site's own `package.json` lists only `next`, which Vercel needs to detect the framework.
-- Only the `engine` project deploys Convex.
+- Every Vercel project deploys Convex with its own commit before its site goes live. Keep backend changes compatible with the sites already running.
+- Link between sites with `siteUrls` from `lib/sites.ts`. What the sites have in common in `next.config.ts` lives in `lib/site-config.ts`.
+- Sites share accounts but not logins. A session cookie belongs to one site, and must never be set for the parent domain.
 
 # Technology stack
 
@@ -99,14 +101,14 @@ Integrations are built-in modules deployed with the app. Follow [integrations/RE
 - Grant users only the permissions required for their role.
 - Keep permission checks centralized and consistent so the same action is governed by the same rules throughout the system.
 
-# SESAM MIND
+# SESAM FAMILY
 
-SESAM MIND (`/mind`, `components/mind/`, `convex/mind/`) is the staff platform. It shares the login and organization with ENGINE but has its own shell.
+SESAM FAMILY (`apps/family/`, `components/family/`, `convex/mind/`) is the staff platform, formerly SESAM MIND. It is a site of its own and shares accounts and organizations with ENGINE.
 
-- A user whose only permission is `mind.use` sees nothing of ENGINE. Keep every ENGINE query behind an ENGINE permission, and start every MIND function with a helper from `convex/mind/access.ts`, which also keeps out API keys, assistants, kiosks, and support.
+- A user whose only permission is `mind.use` sees nothing of ENGINE. Keep every ENGINE query behind an ENGINE permission, and start every FAMILY function with a helper from `convex/mind/access.ts`, which also keeps out API keys, assistants, kiosks, and support.
 - Staff data is personal data under GDPR. Store payroll, CPR, and contact details encrypted through `convex/mind/crypto.ts`, return them only from `convex/mind/records.ts`, and log each view with the person who saw it.
-- When you add a personal field, also add it to the privacy notice (`lib/mind/privacy.ts`), the data export, and the retention job in `convex/mind/lifecycle.ts`.
-- Keep `/mind` out of analytics (`lib/analytics-privacy.ts`).
+- When you add a personal field, also add it to the privacy notice (`lib/family/privacy.ts`), the data export, and the retention job in `convex/mind/lifecycle.ts`.
+- Only errors are reported from the site (`lib/analytics-privacy.ts`). Keep it that way.
 
 # Organization customization
 

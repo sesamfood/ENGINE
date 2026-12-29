@@ -2,11 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import type { StoredAvatar } from "@/lib/mind/avatar";
+import type { StoredAvatar } from "@/lib/family/avatar";
 
 // The drawing code is only needed once a user has an avatar.
 const PixelAvatar = dynamic(() =>
-  import("@/components/mind/avatar").then((module) => module.PixelAvatar),
+  import("@/components/family/avatar").then((module) => module.PixelAvatar),
 );
 
 /** Always place it next to the user's name. */

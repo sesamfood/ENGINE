@@ -4,11 +4,11 @@ import type { FunctionReturnType } from "convex/server";
 import { XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LinkButton } from "@/components/mind/link-button";
-import { formatAmount } from "@/components/mind/module-blocks";
-import { ModulePlayer, type PlayerModule } from "@/components/mind/module-player";
+import { LinkButton } from "@/components/family/link-button";
+import { formatAmount } from "@/components/family/module-blocks";
+import { ModulePlayer, type PlayerModule } from "@/components/family/module-player";
 import type { api } from "@/convex/_generated/api";
-import { newPlayerState } from "@/lib/mind/player";
+import { newPlayerState } from "@/lib/family/player";
 
 type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
 

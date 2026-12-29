@@ -43,10 +43,20 @@ const configuredTrustedOrigins = (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? "")
 const trustedOrigins = Array.from(
   new Set([
     siteUrl,
+    ...(process.env.FAMILY_SITE_URL ? [process.env.FAMILY_SITE_URL] : []),
     ...(localLoopbackOrigin ? [localLoopbackOrigin] : []),
     ...configuredTrustedOrigins,
   ]),
 );
+/** Better Auth links to SITE_URL. Moves the link to the site that asked for it. */
+function linkOnRequestingSite(link: string) {
+  const url = new URL(link);
+  const callback = url.searchParams.get("callbackURL");
+  const origin = callback && URL.canParse(callback) ? new URL(callback).origin : null;
+  if (!origin || !trustedOrigins.includes(origin)) return link;
+  return `${origin}${url.pathname}${url.search}`;
+}
+
 type OrganizationMember = {
   id: string;
   organizationId: string;
@@ -289,7 +299,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       },
       sendResetPassword: async ({ user, url }) => {
         const branding = await getUserEmailBranding(ctx, user.id);
-        const email = createPasswordResetEmail(url, branding);
+        const email = createPasswordResetEmail(linkOnRequestingSite(url), branding);
         await sendEmail(ctx, {
           to: user.email,
           ...email,
@@ -354,7 +364,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       expiresIn: 60 * 60,
       sendVerificationEmail: async ({ user, url }) => {
         const branding = await getUserEmailBranding(ctx, user.id);
-        const email = createVerificationEmail(url, branding);
+        const email = createVerificationEmail(linkOnRequestingSite(url), branding);
         await sendEmail(ctx, {
           to: user.email,
           ...email,

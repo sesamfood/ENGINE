@@ -216,18 +216,18 @@ export function createMindInvitationEmail(
 ) {
   const firstName = args.name.split(" ")[0];
   const description = args.existingUser
-    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM MIND. Log ind med den konto, du allerede har.`
-    : `Vi glæder os til at få dig med på holdet hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM MIND, og udfyld dine oplysninger inden din første vagt. Det tager cirka 10 minutter.`;
+    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM FAMILY. Log ind med den konto, du allerede har.`
+    : `Vi glæder os til at få dig med på holdet hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM FAMILY, og udfyld dine oplysninger inden din første vagt. Det tager cirka 10 minutter.`;
   const notice = args.existingUser
     ? "Har du ikke ventet denne e-mail, kan du ignorere den."
     : "Hav dit CPR-nummer og dit kontonummer klar. Linket er personligt og udløber om syv dage. Har du ikke ventet denne e-mail, kan du ignorere den.";
-  const actionLabel = args.existingUser ? "Åbn SESAM MIND" : "Kom i gang";
+  const actionLabel = args.existingUser ? "Åbn SESAM FAMILY" : "Kom i gang";
 
   return {
     subject: `Velkommen til ${args.organizationName}`,
     html: createAuthEmail(
       {
-        eyebrow: "SESAM MIND",
+        eyebrow: "SESAM FAMILY",
         title: `Velkommen, ${firstName}`,
         description,
         actionLabel,

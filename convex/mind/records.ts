@@ -10,9 +10,9 @@ import {
   payrollErrors,
   type ContactInfo,
   type PayrollInfo,
-} from "../../lib/mind/info";
+} from "../../lib/family/info";
 import { MAX_SIGNOFFS } from "../lib/courses";
-import { PRIVACY_NOTICE_VERSION } from "../../lib/mind/privacy";
+import { PRIVACY_NOTICE_VERSION } from "../../lib/family/privacy";
 import {
   auditEmployee,
   canManage,

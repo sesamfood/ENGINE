@@ -22,7 +22,7 @@ export const featureLabels = {
   staffFood: "Staff food",
   count: "Count",
   employees: "Medarbejdere",
-  mind: "SESAM MIND",
+  mind: "SESAM FAMILY",
 } satisfies Record<FeatureId, string>;
 
 const featurePaths = {

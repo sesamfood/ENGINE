@@ -3,14 +3,14 @@
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { useState } from "react";
-import { MindPanel } from "@/components/mind/brand";
-import { useSave } from "@/components/mind/use-save";
+import { FamilyPanel } from "@/components/family/brand";
+import { useSave } from "@/components/family/use-save";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import { phonePattern } from "@/lib/mind/info";
+import { phonePattern } from "@/lib/family/info";
 
 /** The user's own title and phone number. Not `available` for kiosks and support. */
 export function useProfileDetails(enabled = true) {
@@ -81,13 +81,13 @@ export function ProfileDetailFields({
   );
 }
 
-/** Title and phone in SESAM MIND. ENGINE has them in the same form as the name. */
+/** Title and phone in SESAM FAMILY. ENGINE has them in the same form as the name. */
 export function ProfileDetailsPanel({ onSaved }: { onSaved: () => void }) {
   const details = useProfileDetails();
   const { pending, run } = useSave();
   if (!details.available) return null;
   return (
-    <MindPanel title="Profiloplysninger">
+    <FamilyPanel title="Profiloplysninger">
       <form
         className="flex flex-col items-start gap-4"
         onSubmit={async (event) => {
@@ -109,6 +109,6 @@ export function ProfileDetailsPanel({ onSaved }: { onSaved: () => void }) {
           Gem oplysninger
         </Button>
       </form>
-    </MindPanel>
+    </FamilyPanel>
   );
 }

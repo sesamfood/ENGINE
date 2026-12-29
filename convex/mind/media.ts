@@ -11,7 +11,7 @@ import {
   mediaKind,
   mediaProblem,
   splitFileName,
-} from "../../lib/mind/media";
+} from "../../lib/family/media";
 import { requireMind, requireText, type MindAuth } from "./access";
 import { requireEditor } from "./content";
 import { mediaKindValidator } from "./schema";

@@ -2,7 +2,7 @@
 
 import { useMutation } from "convex/react";
 import { useState } from "react";
-import { useSave } from "@/components/mind/use-save";
+import { useSave } from "@/components/family/use-save";
 import { Button } from "@/components/ui/button";
 import {
   Card,

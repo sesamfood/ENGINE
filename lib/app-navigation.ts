@@ -1,7 +1,7 @@
 import type { PermissionId } from "./auth-permissions";
 import { featureForPath, type FeatureId } from "./features";
 import { kioskDestinations } from "./kiosk";
-import { mindLimited } from "./mind/release";
+import { siteUrls } from "./sites";
 import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 const administrationPermissions: PermissionId[] = [
@@ -82,9 +82,8 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees", permission: "employees.schedule" },
     { href: "/employees/directory", permission: "employees.directory" },
   ],
-  mind: [
-    { href: mindLimited ? "/mind/recipes" : "/mind", permission: "mind.use" },
-  ],
+  // Opens SESAM FAMILY, which is a site of its own.
+  mind: [{ href: siteUrls.family, permission: "mind.use" }],
   organization: administrationPermissions.map((permission) => ({
     href: "/administration",
     permission,

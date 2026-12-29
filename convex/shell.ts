@@ -16,7 +16,7 @@ import {
 import { getCountConfiguration } from "./lib/countWindow";
 import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
 import { avatarValidator } from "./mind/schema";
-import { isMindOnly } from "../lib/auth-permissions";
+import { isFamilyOnly } from "../lib/auth-permissions";
 import {
   normalizeHiddenSidebarItems,
   normalizeSidebarOrder,
@@ -179,7 +179,7 @@ export const getBootContext = query({
 
     // One shared authorization pass instead of one per shell query.
     const auth = await getSessionOrganization(ctx, identity, found, grant);
-    if (isMindOnly(auth.permissions)) {
+    if (isFamilyOnly(auth.permissions)) {
       return { ...base, mindOnly: true, organization: null };
     }
     const { organizationId } = auth;

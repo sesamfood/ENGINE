@@ -184,9 +184,9 @@ export const permissionCatalog = [
     ],
   },
   {
-    group: "SESAM MIND",
+    group: "SESAM FAMILY",
     permissions: [
-      { id: "mind.use", label: "Bruge SESAM MIND" },
+      { id: "mind.use", label: "Bruge SESAM FAMILY" },
       { id: "mind.announce", label: "Skrive nyheder" },
       { id: "mind.content", label: "Redigere onboardingplaner, lektioner, kurser og opskrifter" },
       { id: "mind.people", label: "Invitere medarbejdere og følge deres onboarding" },
@@ -290,8 +290,11 @@ export function permissionsForRole(
   );
 }
 
-/** Staff with access to SESAM MIND and nothing else. They must never reach ENGINE. */
-export function isMindOnly(permissions: Iterable<string>) {
+/**
+ * Staff with access to SESAM FAMILY and nothing else. They must never reach ENGINE. A role
+ * without permissions is not one of them, because shared kiosk accounts can have that.
+ */
+export function isFamilyOnly(permissions: Iterable<string>) {
   const ids = [...permissions];
   return ids.length > 0 && ids.every((id) => id.startsWith("mind."));
 }
