@@ -64,7 +64,7 @@ Each folder in `apps/` is its own Next.js site and Vercel project. All sites sha
 - `apps/<site>/` holds only what belongs to that site: `app/`, `proxy.ts`, config, and `public/`.
 - `components/`, `lib/`, `hooks/`, `integrations/`, `convex/`, and `styles/` are shared at the root. `@/` always points to the root, so use relative imports inside `apps/<site>/`.
 - Dependencies go in the root `package.json`. A site's own `package.json` lists only `next`, which Vercel needs to detect the framework.
-- Every Vercel project deploys Convex with its own commit before its site goes live. Keep backend changes compatible with the sites already running.
+- ENGINE's Vercel build deploys Convex. The builds of the other sites wait until the backend of the same commit is live. Keep backend changes compatible with the sites already running.
 - Link between sites with `siteUrls` from `lib/sites.ts`. What the sites have in common in `next.config.ts` lives in `lib/site-config.ts`.
 - Sites share accounts but not logins. A session cookie belongs to one site, and must never be set for the parent domain.
 
