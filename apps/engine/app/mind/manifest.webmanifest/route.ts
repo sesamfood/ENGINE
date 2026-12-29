@@ -1,4 +1,4 @@
-import manifest from "@/app/manifest";
+import manifest from "../../manifest";
 
 // Staff who save the page to their phone get SESAM MIND, not ENGINE.
 export function GET() {

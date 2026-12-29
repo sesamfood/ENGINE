@@ -11,4 +11,4 @@ description: Write or update Danish help guides and screenshots. Use app-help-sy
 4. Gate provider-only guides and content with `integration`, including screenshots and related links inside general guides.
 5. Check the guide URL, app link, anchors, search, and enabled/disabled visibility. Shared components handle navigation and rendering.
 
-Screenshots must show the current app with non-sensitive sample data. Store them in `public/help/screenshots/` with real dimensions and Danish alt text and captions. Omit unavailable captures and report the gap.
+Screenshots must show the current app with non-sensitive sample data. Store them in `apps/engine/public/help/screenshots/` with real dimensions and Danish alt text and captions. Omit unavailable captures and report the gap.

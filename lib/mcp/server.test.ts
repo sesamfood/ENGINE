@@ -749,7 +749,7 @@ describe("Settings MCP server", () => {
   it("maintains full parity with all Administration api.* and authClient.organization calls", () => {
     const root = process.cwd();
     const scanDirs = [
-      path.join(root, "app/administration"),
+      path.join(root, "apps/engine/app/administration"),
       path.join(root, "components/catalog"),
       path.join(root, "components/organization"),
       path.join(root, "components/integrations"),

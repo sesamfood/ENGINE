@@ -56,6 +56,15 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 - Describe dashboard selection with the concrete term involved, such as `lokationsvalg`, `marked`, or `operatør`. Do not show the implementation term `scope` to users.
 - Add an acute accent to stressed Danish imperatives, for example `Acceptér`, `Aktivér`, `Annullér`, `Invitér`, `Opdatér`, `Reducér`, and `Redigér`.
 
+# Sites
+
+Each folder in `apps/` is its own Next.js site and Vercel project. All sites share one Convex backend.
+
+- `apps/<site>/` holds only what belongs to that site: `app/`, `proxy.ts`, config, and `public/`.
+- `components/`, `lib/`, `hooks/`, `integrations/`, `convex/`, and `styles/` are shared at the root. `@/` always points to the root, so use relative imports inside `apps/<site>/`.
+- Dependencies go in the root `package.json`. A site's own `package.json` lists only `next`, which Vercel needs to detect the framework.
+- Only the `engine` project deploys Convex.
+
 # Technology stack
 
 - Use Next.js for the application and target deployment on Vercel.
@@ -228,5 +237,5 @@ Whenever a setting is added, removed, renamed, or has its schema, defaults, perm
 1. Update the section definition, fields, constraints, defaults, and user-facing decision guidance in `lib/mcp/settings-catalog.ts`.
 2. Update the live read, partial-update merge, and availability checks in `lib/mcp/settings-service.ts`.
 3. Keep graceful failure behavior intact: unavailable settings (missing entitlement, disabled or disconnected integration, missing API key permission, or missing location scope) must return structured unavailability reasons and actionable hints instead of raw errors.
-4. Add every new Administration operation (queries, mutations, or actions used under `app/administration`, `components/catalog`, `components/organization`, or `integrations/*/components`) to `lib/mcp/operations.ts` (or `EXCLUDED_OPERATIONS` with a page path and Danish instruction if it involves secrets or is human-only).
+4. Add every new Administration operation (queries, mutations, or actions used under `apps/engine/app/administration`, `components/catalog`, `components/organization`, or `integrations/*/components`) to `lib/mcp/operations.ts` (or `EXCLUDED_OPERATIONS` with a page path and Danish instruction if it involves secrets or is human-only).
 5. Keep `lib/mcp/server.test.ts` passing with coverage for every section in `SETTINGS_SECTION_IDS` and Administration operation parity.

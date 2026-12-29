@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-import { mindLimited } from "./lib/mind/release";
+import { mindLimited } from "../../lib/mind/release";
 
-const repositoryRoot = path.resolve(".");
+const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 
 const buildId =

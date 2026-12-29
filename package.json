@@ -2,12 +2,15 @@
   "name": "engine",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "bun run typecheck && next build",
-    "start": "next start",
+    "dev": "cd apps/engine && bun --env-file=../../.env.local run next dev",
+    "build": "bun run typecheck && cd apps/engine && bun --env-file=../../.env.local run next build",
+    "start": "cd apps/engine && bun --env-file=../../.env.local run next start",
     "lint": "eslint",
-    "typecheck": "next typegen && node node_modules/@typescript/native/bin/tsc --noEmit --incremental false",
+    "typecheck": "bun scripts/typecheck.ts",
     "test": "vitest run",
     "check:sales": "bun scripts/check-sales-rollup.ts",
     "convex:branch": "bun scripts/branch-convex.ts",

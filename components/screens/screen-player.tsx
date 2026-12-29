@@ -13,7 +13,7 @@ type Player = NonNullable<FunctionReturnType<typeof api.screens.getPlayer>>;
 type Item = Player["items"][number];
 
 const CACHE_NAME = "screen-media-v1";
-// public/sw.js serves this page and its scripts from here when the network is down.
+// apps/engine/public/sw.js serves this page and its scripts from here when the network is down.
 const PAGE_CACHE = "screen-page-v1";
 const cacheKey = (key: string) => `/screen-media/${key}`;
 

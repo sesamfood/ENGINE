@@ -2,6 +2,16 @@
 
 Next.js application with Convex as the backend and Better Auth for authentication, organizations, and roles.
 
+## Sites
+
+Each folder in `apps/` is a Next.js site with its own Vercel project. They share the code at the root and one Convex backend.
+
+| Site | Folder | Local address |
+| --- | --- | --- |
+| ENGINE | `apps/engine` | http://localhost:3000 |
+
+Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. The `engine` project deploys Convex, so leave "Skip deployments when there are no changes" off for it.
+
 ## Local development
 
 Copy `.env.example` to `.env.local`, start Convex, and then start Next.js:
@@ -38,7 +48,7 @@ bun run convex:branch
 
 By default, the deployment name is derived from the current git branch (as `dev/<branch>`), matches your `dev` deployment's region, expires in 5 days, updates `.env.local` (including `NEXT_PUBLIC_CONVEX_SITE_URL`), pushes the backend, and imports a snapshot from `dev`. When started in a newly created worktree on a temporary `t3/<id>` branch, it waits briefly for the branch rename (and updates the Convex deployment reference if the rename happens during setup) so local worktrees, Vercel previews, and cleanup all target the same `dev/<branch>` reference. Run `bun run convex:branch --help` for options (`--name`, `--region`, `--expiration`, `--no-files`, `--no-data`, `--reseed`).
 
-Vercel builds run `bun run vercel:build` (configured in `vercel.json`):
+Vercel builds run `bun run vercel:build` (configured in `apps/engine/vercel.json`):
 
 - **Production** runs `bunx convex deploy --typecheck=disable --cmd "bun run build"` with your Production `CONVEX_DEPLOY_KEY`.
 - **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists, or creating and seeding it from `dev` on demand) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
