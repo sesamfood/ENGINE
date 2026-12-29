@@ -3,7 +3,7 @@
 import { captureException } from "@/lib/analytics";
 import { useEffect } from "react";
 import { ErrorRecovery } from "@/components/error-recovery";
-import "./globals.css";
+import "@/styles/globals.css";
 
 export default function GlobalError({
   error,

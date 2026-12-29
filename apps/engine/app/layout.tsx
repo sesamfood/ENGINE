@@ -9,7 +9,7 @@ import { UpdateAvailableNotice } from "@/components/update-available-notice";
 import { bootScript } from "@/lib/boot-script";
 import { pageTitlePrefix } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
-import "./globals.css";
+import "@/styles/globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 

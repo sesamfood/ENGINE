@@ -3,7 +3,7 @@ import { after } from "next/server";
 import {
   loggerProvider,
   posthogLogsConfigured,
-} from "@/instrumentation";
+} from "@/lib/server-logs";
 
 export type RestRequestLogDetails = {
   requestId: string;

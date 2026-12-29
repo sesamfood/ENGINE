@@ -1,7 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "./mind/motion.css";
+@import "./motion.css";
+
+/* Each site also scans its own folder. */
+@source "../components";
+@source "../hooks";
+@source "../integrations";
+@source "../lib";
 
 @custom-variant dark (&:is(.dark *));
 
