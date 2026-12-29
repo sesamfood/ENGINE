@@ -616,7 +616,7 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
           },
           afterAcceptInvitation: async ({ invitation, member }) => {
             await requireActionCtx(ctx).runMutation(
-              internal.mind.lifecycle.acceptInvitation,
+              internal.family.lifecycle.acceptInvitation,
               { invitationId: invitation.id, userId: member.userId },
             );
           },

@@ -83,7 +83,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees/directory", permission: "employees.directory" },
   ],
   // Opens SESAM FAMILY, which is a site of its own.
-  mind: [{ href: siteUrls.family, permission: "mind.use" }],
+  family: [{ href: siteUrls.family, permission: "family.use" }],
   organization: administrationPermissions.map((permission) => ({
     href: "/administration",
     permission,
@@ -186,7 +186,7 @@ export function homeDestination(
     "ordering",
     "prepplan",
     "recipes",
-    "mind",
+    "family",
     "organization",
   ];
   // Hidden pages stay reachable, so they are only the start page as a last resort.

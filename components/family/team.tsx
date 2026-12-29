@@ -21,7 +21,7 @@ import { Progress } from "@/components/ui/progress";
 import { api } from "@/convex/_generated/api";
 import { longDayText } from "@/lib/family/format";
 
-type Employee = FunctionReturnType<typeof api.mind.people.list>["employees"][number];
+type Employee = FunctionReturnType<typeof api.family.people.list>["employees"][number];
 
 const filters = [
   { value: "current", label: "Nuværende og inviterede" },
@@ -51,7 +51,7 @@ export function StatusBadges({
 }
 
 export function FamilyTeam() {
-  const data = useQuery(api.mind.people.list);
+  const data = useQuery(api.family.people.list);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("current");
   if (!data) return <PageSpinner />;
@@ -177,8 +177,8 @@ export function SetupNeeded({ canSetUp }: { canSetUp: boolean }) {
 
 export function FamilyInvite() {
   const router = useRouter();
-  const options = useQuery(api.mind.people.formOptions);
-  const invite = useMutation(api.mind.people.invite);
+  const options = useQuery(api.family.people.formOptions);
+  const invite = useMutation(api.family.people.invite);
   const { pending, run } = useSave();
   if (!options) return <PageSpinner />;
   return (

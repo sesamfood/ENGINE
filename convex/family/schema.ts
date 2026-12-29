@@ -151,7 +151,7 @@ export const stageValidator = v.object({
   // Check-ins only: day in the employment, where the start date is day 1.
   day: v.union(v.number(), v.null()),
   deadline: v.optional(v.union(deadlineValidator, v.null())),
-  moduleIds: v.array(v.id("mindModules")),
+  moduleIds: v.array(v.id("familyModules")),
 });
 
 // The chosen option for each part. saveAvatar checks them against lib/family/avatar.ts, so new
@@ -193,8 +193,8 @@ export const mediaKindValidator = v.union(
   v.literal("file"),
 );
 
-export const mindTables = {
-  mindSettings: defineTable({
+export const familyTables = {
+  familySettings: defineTable({
     organizationId: v.string(),
     // Legal name of the data controller, shown in the privacy notice.
     controllerName: v.string(),
@@ -205,26 +205,26 @@ export const mindTables = {
   }).index("by_organizationId", ["organizationId"]),
 
   // A module in the onboarding plans, or a lesson when it belongs to a course.
-  mindModules: defineTable({
+  familyModules: defineTable({
     organizationId: v.string(),
-    courseId: v.optional(v.id("mindCourses")),
+    courseId: v.optional(v.id("familyCourses")),
     ...moduleContentFields,
     updatedAt: v.number(),
     updatedByName: v.string(),
   }).index("by_organizationId_and_courseId", ["organizationId", "courseId"]),
 
-  mindCourses: defineTable({
+  familyCourses: defineTable({
     organizationId: v.string(),
     ...courseFields,
     status: moduleStatusValidator,
     // The order of the lessons, which point back with courseId.
-    lessonIds: v.array(v.id("mindModules")),
+    lessonIds: v.array(v.id("familyModules")),
     updatedAt: v.number(),
     updatedByName: v.string(),
   }).index("by_organizationId", ["organizationId"]),
 
   // How a product is made, step by step. The name and photo come from the product.
-  mindRecipes: defineTable({
+  familyRecipes: defineTable({
     organizationId: v.string(),
     productId: v.id("products"),
     status: moduleStatusValidator,
@@ -234,7 +234,7 @@ export const mindTables = {
   }).index("by_organizationId_and_productId", ["organizationId", "productId"]),
 
   // Onboarding plans, and the templates new plans are copied from. Modules are shared by all.
-  mindPrograms: defineTable({
+  familyPrograms: defineTable({
     organizationId: v.string(),
     // Missing on plans from before there could be more than one.
     name: v.optional(v.string()),
@@ -246,7 +246,7 @@ export const mindTables = {
     updatedByName: v.string(),
   }).index("by_organizationId", ["organizationId"]),
 
-  mindAnnouncements: defineTable({
+  familyAnnouncements: defineTable({
     organizationId: v.string(),
     ...announcementFields,
     createdByUserId: v.string(),
@@ -255,7 +255,7 @@ export const mindTables = {
   }).index("by_organizationId_and_publishAt", ["organizationId", "publishAt"]),
 
   // One row per image or video in a module, recipe or announcement, so storage cleanup can find it.
-  mindImages: defineTable({
+  familyImages: defineTable({
     organizationId: v.string(),
     ownerId: v.string(),
     storageId: v.id("_storage"),
@@ -263,20 +263,22 @@ export const mindTables = {
     .index("by_organizationId_and_ownerId", ["organizationId", "ownerId"])
     .index("by_storageId", ["storageId"]),
 
-  // The media library. Lessons and recipes that use a file keep it through mindImages.
-  mindMedia: defineTable({
+  // The media library. Lessons and recipes that use a file keep it through familyImages.
+  familyMedia: defineTable({
     organizationId: v.string(),
     storageId: v.id("_storage"),
     kind: mediaKindValidator,
     name: v.string(),
     // The file extension in capitals, such as PDF. Missing when the file had none.
     format: v.optional(v.string()),
+    // Set on files uploaded before the table was renamed. Others use the creation time.
+    uploadedAt: v.optional(v.number()),
   })
     .index("by_organizationId", ["organizationId"])
     .index("by_storageId", ["storageId"]),
 
   // Personal data below. Never copied to test organizations.
-  mindEmployees: defineTable({
+  familyEmployees: defineTable({
     organizationId: v.string(),
     status: v.union(
       v.literal("invited"),
@@ -292,7 +294,7 @@ export const mindTables = {
     onboarderUserId: v.optional(v.string()),
     storeLeadUserId: v.optional(v.string()),
     // Without it, the employee follows the oldest plan at the location.
-    programId: v.optional(v.id("mindPrograms")),
+    programId: v.optional(v.id("familyPrograms")),
     startDate: v.string(),
     hoursPerWeek: v.number(),
     // The person in the synced shift plan.
@@ -302,10 +304,10 @@ export const mindTables = {
     noticeAt: v.optional(v.number()),
     infoSubmittedAt: v.optional(v.number()),
     stageDates: v.array(v.object({ stageId: v.string(), date: v.string() })),
-    // Mirrors mindSignoffs.approvedAt, so lists can show progress without reading them.
-    approvedModuleIds: v.array(v.id("mindModules")),
-    // Mirrors mindSignoffs.studiedAt in the same way.
-    studiedModuleIds: v.optional(v.array(v.id("mindModules"))),
+    // Mirrors familySignoffs.approvedAt, so lists can show progress without reading them.
+    approvedModuleIds: v.array(v.id("familyModules")),
+    // Mirrors familySignoffs.studiedAt in the same way.
+    studiedModuleIds: v.optional(v.array(v.id("familyModules"))),
     createdAt: v.number(),
     endedAt: v.optional(v.number()),
   })
@@ -316,10 +318,10 @@ export const mindTables = {
     .index("by_invitationId", ["invitationId"])
     .index("by_status_and_createdAt", ["status", "createdAt"]),
 
-  // Kept apart from the training data and encrypted. See mind/crypto.ts.
-  mindRecords: defineTable({
+  // Kept apart from the training data and encrypted. See family/crypto.ts.
+  familyRecords: defineTable({
     organizationId: v.string(),
-    employeeId: v.id("mindEmployees"),
+    employeeId: v.id("familyEmployees"),
     group: recordGroupValidator,
     payload: v.string(),
     updatedAt: v.number(),
@@ -329,10 +331,10 @@ export const mindTables = {
     "group",
   ]),
 
-  mindSignoffs: defineTable({
+  familySignoffs: defineTable({
     organizationId: v.string(),
-    employeeId: v.id("mindEmployees"),
-    moduleId: v.id("mindModules"),
+    employeeId: v.id("familyEmployees"),
+    moduleId: v.id("familyModules"),
     // Labels are copied, so later edits to a module do not change what was signed.
     moduleTitle: v.string(),
     ticks: v.array(
@@ -359,15 +361,15 @@ export const mindTables = {
   ]),
 
   // For users without an employment, in both SESAM FAMILY and ENGINE. Employees have theirs above.
-  mindAvatars: defineTable({
+  familyAvatars: defineTable({
     organizationId: v.string(),
     userId: v.string(),
     avatar: avatarValidator,
   }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 
-  mindAnnouncementReads: defineTable({
+  familyAnnouncementReads: defineTable({
     organizationId: v.string(),
-    announcementId: v.id("mindAnnouncements"),
+    announcementId: v.id("familyAnnouncements"),
     userId: v.string(),
     at: v.number(),
   })

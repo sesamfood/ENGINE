@@ -13,14 +13,17 @@ function decode(value: string) {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
+// The key kept its value when it was renamed, so older data can still be read.
+const dataKey = () => env.FAMILY_DATA_KEY ?? env.MIND_DATA_KEY;
+
 export function hasDataKey() {
-  return (env.MIND_DATA_KEY ?? "").length >= 32;
+  return (dataKey() ?? "").length >= 32;
 }
 
 // The key lives in the deployment's environment, not in the database, so a database copy
 // alone cannot be read. Each organization gets its own derived key.
 async function organizationKey(organizationId: string) {
-  const secret = env.MIND_DATA_KEY;
+  const secret = dataKey();
   if (!secret || secret.length < 32) {
     throw new ConvexError(
       "Kryptering af medarbejderdata er ikke sat op. Kontakt systemets ejer",
@@ -37,6 +40,7 @@ async function organizationKey(organizationId: string) {
     {
       name: "HKDF",
       hash: "SHA-256",
+      // From before the rename. Changing it makes stored data unreadable.
       salt: encoder.encode("mind-records"),
       info: encoder.encode(organizationId),
     },
@@ -49,7 +53,8 @@ async function organizationKey(organizationId: string) {
 
 type RecordRef = {
   organizationId: string;
-  employeeId: Id<"mindEmployees">;
+  // The old table is only read by rename.ts.
+  employeeId: Id<"familyEmployees"> | Id<"mindEmployees">;
   group: "payroll" | "contact";
 };
 

@@ -4,7 +4,8 @@ import { onlineposTables } from "./integrations/onlinepos/schema";
 import { workfeedTables } from "./integrations/workfeed/schema";
 import { gssupplyTables } from "./integrations/gssupply/schema";
 import { abcateringTables } from "./integrations/abcatering/schema";
-import { mindTables } from "./mind/schema";
+import { legacyTables } from "./family/legacySchema";
+import { familyTables } from "./family/schema";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { expiryValidator } from "./lib/expiry";
@@ -71,7 +72,8 @@ export default defineSchema({
   ...woltTables,
   ...gssupplyTables,
   ...abcateringTables,
-  ...mindTables,
+  ...familyTables,
+  ...legacyTables,
 
   cashForecastSettings: defineTable(cashForecastSettingsValidator.extend({
     organizationId: v.string(),

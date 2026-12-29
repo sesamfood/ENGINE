@@ -45,7 +45,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { MAX_MEDIA_NAME_LENGTH } from "@/lib/family/media";
 
-type Media = FunctionReturnType<typeof api.mind.media.list>["items"][number];
+type Media = FunctionReturnType<typeof api.family.media.list>["items"][number];
 
 const filters = [
   { value: "all", label: "Alle medier" },
@@ -68,7 +68,7 @@ function describe(media: Media) {
 }
 
 export function FamilyMedia() {
-  const data = useQuery(api.mind.media.list);
+  const data = useQuery(api.family.media.list);
   const { uploading, upload: uploadFiles } = useMediaUpload();
   const fileInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
@@ -345,8 +345,8 @@ function MediaDialog({
   canEdit: boolean;
   onClose: () => void;
 }) {
-  const rename = useMutation(api.mind.media.rename);
-  const remove = useMutation(api.mind.media.remove);
+  const rename = useMutation(api.family.media.rename);
+  const remove = useMutation(api.family.media.remove);
   const { pending, run } = useSave();
   const [name, setName] = useState(media.name);
   const changed = name.trim() !== media.name;

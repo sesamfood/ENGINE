@@ -26,7 +26,7 @@ export function ImageField({
   onChange: (storageId: Id<"_storage"> | null, file: File | null) => void;
   onBusy: (busy: boolean) => void;
 }) {
-  const generateUploadUrl = useMutation(api.mind.images.generateUploadUrl);
+  const generateUploadUrl = useMutation(api.family.images.generateUploadUrl);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 

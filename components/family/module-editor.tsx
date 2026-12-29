@@ -25,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 
-type Training = NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>;
+type Training = NonNullable<FunctionReturnType<typeof api.family.content.getModuleForEdit>>;
 
 /** The page a module or lesson is edited on. */
 export const moduleEditHref = (id: string, courseId?: string) =>
@@ -33,7 +33,7 @@ export const moduleEditHref = (id: string, courseId?: string) =>
 
 /** With courseId, the module is a lesson in that course. */
 export function FamilyModuleEditor({ moduleId, courseId }: { moduleId: string; courseId?: string }) {
-  const training = useQuery(api.mind.content.getModuleForEdit, { moduleId });
+  const training = useQuery(api.family.content.getModuleForEdit, { moduleId });
   const { planId } = usePlanLink();
   if (training === undefined) return <PageSpinner />;
   if (training === null || !training.canEdit) {
@@ -44,9 +44,9 @@ export function FamilyModuleEditor({ moduleId, courseId }: { moduleId: string; c
 
 function Editor({ training }: { training: Training }) {
   const router = useRouter();
-  const save = useMutation(api.mind.content.saveModule);
-  const remove = useMutation(api.mind.content.removeModule);
-  const duplicate = useMutation(api.mind.content.duplicateModule);
+  const save = useMutation(api.family.content.saveModule);
+  const remove = useMutation(api.family.content.removeModule);
+  const duplicate = useMutation(api.family.content.duplicateModule);
   const { pending, run } = useSave();
   const { course, programs } = training;
   // The plan the user came from, or else one the module is in.

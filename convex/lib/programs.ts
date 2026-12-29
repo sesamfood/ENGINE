@@ -1,9 +1,9 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import type { MindAuth } from "../mind/access";
+import type { FamilyAuth } from "../family/access";
 
 type Ctx = QueryCtx | MutationCtx;
-type Program = Doc<"mindPrograms">;
+type Program = Doc<"familyPrograms">;
 
 /** Onboarding plans and templates together. */
 export const MAX_PROGRAMS = 50;
@@ -11,7 +11,7 @@ export const MAX_PROGRAMS = 50;
 /** Oldest first. */
 export async function loadPrograms(ctx: Ctx, organizationId: string) {
   return await ctx.db
-    .query("mindPrograms")
+    .query("familyPrograms")
     .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
     .take(MAX_PROGRAMS);
 }
@@ -19,7 +19,7 @@ export async function loadPrograms(ctx: Ctx, organizationId: string) {
 /** Modules are shared by all plans. Lessons belong to a course and are never in a plan. */
 export async function loadModules(ctx: Ctx, organizationId: string) {
   const rows = await ctx.db
-    .query("mindModules")
+    .query("familyModules")
     .withIndex("by_organizationId_and_courseId", (q) =>
       q.eq("organizationId", organizationId).eq("courseId", undefined),
     )
@@ -35,7 +35,7 @@ export function isProgramOpenAt(program: Program, locationId: Id<"locations">) {
 }
 
 /** The same for users without an employment, who go by the locations they have access to. */
-export function isProgramOpenFor(auth: MindAuth, program: Program) {
+export function isProgramOpenFor(auth: FamilyAuth, program: Program) {
   return (
     !program.template &&
     (auth.locationScope.all ||
@@ -46,7 +46,7 @@ export function isProgramOpenFor(auth: MindAuth, program: Program) {
 /** The chosen plan, or the oldest one at the location when none was chosen. */
 export function employeeProgram(
   programs: Program[],
-  employee: Pick<Doc<"mindEmployees">, "programId" | "locationId">,
+  employee: Pick<Doc<"familyEmployees">, "programId" | "locationId">,
 ) {
   return (
     programs.find((row) =>

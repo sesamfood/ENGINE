@@ -16,7 +16,7 @@ export const sidebarItems = [
   { id: "staffFood", label: "Staff food" },
   { id: "count", label: "Count" },
   { id: "employees", label: "Medarbejdere" },
-  { id: "mind", label: "SESAM FAMILY" },
+  { id: "family", label: "SESAM FAMILY" },
   { id: "organization", label: "Administration" },
 ] as const;
 
@@ -26,12 +26,16 @@ export const defaultSidebarOrder = sidebarItems.map((item) => item.id);
 
 const sidebarItemIds = new Set<string>(defaultSidebarOrder);
 
+/** SESAM FAMILY was called mind until family/rename:run renames it. */
+export const currentSidebarItemId = (id: string) => (id === "mind" ? "family" : id);
+
 export function normalizeHiddenSidebarItems(hidden: readonly string[] = []) {
-  return defaultSidebarOrder.filter((id) => hidden.includes(id));
+  const current = hidden.map(currentSidebarItemId);
+  return defaultSidebarOrder.filter((id) => current.includes(id));
 }
 
 export function normalizeSidebarOrder(order?: readonly string[]) {
-  const configured = order?.filter(
+  const configured = order?.map(currentSidebarItemId).filter(
     (id): id is SidebarItemId => sidebarItemIds.has(id),
   ) ?? [];
   const uniqueConfigured = [...new Set(configured)];

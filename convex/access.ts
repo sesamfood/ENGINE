@@ -1,8 +1,8 @@
 import { revokeOAuthGrants } from "./mcpOAuth";
-import { getUserAvatar, isSignedInPerson } from "./mind/access";
+import { getUserAvatar, isSignedInPerson } from "./family/access";
 import { getSignature } from "./signature";
-import { avatarValidator } from "./mind/schema";
-import { endEmploymentForUser } from "./mind/lifecycle";
+import { avatarValidator } from "./family/schema";
+import { endEmploymentForUser } from "./family/lifecycle";
 import {
   assertApiKeyRoleWithinCeiling,
   organizationRoleCatalog,
@@ -489,7 +489,7 @@ export async function deleteMemberLocationAccess(
   if (access) await ctx.db.delete("memberLocationAccess", access._id);
   // The person has left the organization, so their avatar and signature go too.
   const avatar = await getUserAvatar(ctx, organizationId, userId);
-  if (avatar) await ctx.db.delete("mindAvatars", avatar._id);
+  if (avatar) await ctx.db.delete("familyAvatars", avatar._id);
   const signature = await getSignature(ctx, organizationId, userId);
   if (signature) await ctx.db.delete("emailSignatures", signature._id);
 }
@@ -755,13 +755,13 @@ export const listMemberAvatars = query({
     if (!isSignedInPerson(auth)) return [];
     const [own, employees] = await Promise.all([
       ctx.db
-        .query("mindAvatars")
+        .query("familyAvatars")
         .withIndex("by_organizationId_and_userId", (q) =>
           q.eq("organizationId", auth.organizationId),
         )
         .take(1000),
       ctx.db
-        .query("mindEmployees")
+        .query("familyEmployees")
         .withIndex("by_organizationId", (q) =>
           q.eq("organizationId", auth.organizationId),
         )

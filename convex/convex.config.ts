@@ -20,6 +20,8 @@ const app = defineApp({
     // Set to "1" on preview deployments to let kiosks simulate closing time.
     KIOSK_DAY_SIMULATION: v.optional(v.string()),
     // Encrypts staff data in SESAM FAMILY. Losing or changing it makes stored data unreadable.
+    FAMILY_DATA_KEY: v.optional(v.string()),
+    // The old name of FAMILY_DATA_KEY.
     MIND_DATA_KEY: v.optional(v.string()),
   },
 });

@@ -8,7 +8,7 @@ import {
   recipeValidator,
 } from "./lib/recipes";
 
-// Recipes are written in SESAM FAMILY. See mind/recipes.ts.
+// Recipes are written in SESAM FAMILY. See family/recipes.ts.
 export const list = query({
   args: {},
   returns: v.array(recipeSummaryValidator),

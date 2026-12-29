@@ -3,11 +3,11 @@ import { isOutsideEngine } from "../lib/auth-permissions";
 import { components } from "./_generated/api";
 import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getOrganizationFromDatabase, requireFeatureEnabled } from "./lib/auth";
-import { isSignedInPerson, type MindAuth } from "./mind/access";
+import { isSignedInPerson, type FamilyAuth } from "./family/access";
 import { loadBranding, organizationBrandingValidator } from "./organization";
 
 /** Every SESAM HQ function starts here. It only answers a person signed in to the app. */
-export async function requireHq(ctx: QueryCtx | MutationCtx): Promise<MindAuth> {
+export async function requireHq(ctx: QueryCtx | MutationCtx): Promise<FamilyAuth> {
   const auth = await getOrganizationFromDatabase(ctx);
   if (!isSignedInPerson(auth)) throw new ConvexError("Du har ikke adgang til SESAM HQ");
   requireFeatureEnabled(auth, "hq");
@@ -28,7 +28,7 @@ export const getContext = query({
     }),
   ),
   handler: async (ctx) => {
-    let auth: MindAuth;
+    let auth: FamilyAuth;
     try {
       auth = await requireHq(ctx);
     } catch (error) {

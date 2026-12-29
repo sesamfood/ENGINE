@@ -27,13 +27,13 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { longDayText, timestampDayText } from "@/lib/family/format";
 
-type Employee = FunctionReturnType<typeof api.mind.people.get>;
+type Employee = FunctionReturnType<typeof api.family.people.get>;
 
 export function FamilyEmployee({ employeeId }: { employeeId: string }) {
-  const id = employeeId as Id<"mindEmployees">;
+  const id = employeeId as Id<"familyEmployees">;
   // Erasing the person removes the page's data before the browser has moved on.
   const [erased, setErased] = useState(false);
-  const employee = useQuery(api.mind.people.get, erased ? "skip" : { employeeId: id });
+  const employee = useQuery(api.family.people.get, erased ? "skip" : { employeeId: id });
   if (!employee) return <PageSpinner />;
   const manages = employee.employment !== null;
   const canViewData = employee.canViewContact || employee.canViewPayroll;
@@ -92,7 +92,7 @@ function Invited({
   employee: Employee;
   onErase: (erased: boolean) => void;
 }) {
-  const resend = useMutation(api.mind.people.resendInvitation);
+  const resend = useMutation(api.family.people.resendInvitation);
   const { pending, run } = useSave();
   if (!employee.employment) return null;
   return (
@@ -145,7 +145,7 @@ function EraseButton({
   success: string;
 }) {
   const router = useRouter();
-  const erase = useMutation(api.mind.people.erase);
+  const erase = useMutation(api.family.people.erase);
   const { run } = useSave();
   return (
     <ConfirmButton
@@ -171,9 +171,9 @@ function EraseButton({
 }
 
 function Plan({ employee }: { employee: Employee }) {
-  const journey = useQuery(api.mind.journey.forEmployee, { employeeId: employee.id });
-  const courses = useQuery(api.mind.courses.forEmployee, { employeeId: employee.id });
-  const setStageDate = useMutation(api.mind.people.setStageDate);
+  const journey = useQuery(api.family.journey.forEmployee, { employeeId: employee.id });
+  const courses = useQuery(api.family.courses.forEmployee, { employeeId: employee.id });
+  const setStageDate = useMutation(api.family.people.setStageDate);
   const { run } = useSave();
   if (!journey || !courses) return <PageSpinner />;
   const moduleHref = (item: { id: string }) => `/team/${employee.id}/modules/${item.id}`;
@@ -288,9 +288,9 @@ function Employment({
   onErase: (erased: boolean) => void;
 }) {
   const family = useFamily();
-  const options = useQuery(api.mind.people.formOptions);
-  const update = useMutation(api.mind.people.update);
-  const end = useMutation(api.mind.people.end);
+  const options = useQuery(api.family.people.formOptions);
+  const update = useMutation(api.family.people.update);
+  const end = useMutation(api.family.people.end);
   const { pending, run } = useSave();
   const { employment } = employee;
   if (!options) return <PageSpinner />;
@@ -382,7 +382,7 @@ function Employment({
   );
 }
 
-type View = FunctionReturnType<typeof api.mind.records.view>;
+type View = FunctionReturnType<typeof api.family.records.view>;
 
 function PersonalData({ employee }: { employee: Employee }) {
   if (!employee.infoSubmittedAt) {
@@ -432,12 +432,12 @@ function RecordPanel({
   title,
   button,
 }: {
-  employeeId: Id<"mindEmployees">;
+  employeeId: Id<"familyEmployees">;
   group: "payroll" | "contact";
   title: string;
   button: string;
 }) {
-  const view = useMutation(api.mind.records.view);
+  const view = useMutation(api.family.records.view);
   const { pending, run } = useSave();
   const [data, setData] = useState<View>();
   const empty = data && !data.payroll && !data.contact;

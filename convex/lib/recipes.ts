@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { syncImages } from "../mind/images";
-import { moduleStatusValidator, recipeBlockValidator } from "../mind/schema";
+import { syncImages } from "../family/images";
+import { moduleStatusValidator, recipeBlockValidator } from "../family/schema";
 import { applyOrder } from "../../lib/family/recipes";
 
 type Ctx = QueryCtx | MutationCtx;
@@ -11,7 +11,7 @@ export const MAX_RECIPES = 500;
 const MAX_INGREDIENTS = 200;
 
 export const recipeSummaryValidator = v.object({
-  id: v.id("mindRecipes"),
+  id: v.id("familyRecipes"),
   name: v.string(),
   categoryName: v.string(),
   imageUrl: v.union(v.string(), v.null()),
@@ -41,7 +41,7 @@ export const recipeValidator = recipeSummaryValidator.extend({
 });
 
 /** The product's ingredient rows in order, with packaging. */
-async function loadIngredientRows(ctx: Ctx, recipe: Doc<"mindRecipes">) {
+async function loadIngredientRows(ctx: Ctx, recipe: Doc<"familyRecipes">) {
   return await ctx.db
     .query("productIngredients")
     .withIndex("by_organizationId_and_productId", (q) =>
@@ -51,17 +51,17 @@ async function loadIngredientRows(ctx: Ctx, recipe: Doc<"mindRecipes">) {
 }
 
 /** The product's ingredients in order, without packaging. */
-export async function loadIngredients(ctx: Ctx, recipe: Doc<"mindRecipes">) {
+export async function loadIngredients(ctx: Ctx, recipe: Doc<"familyRecipes">) {
   return (await loadIngredientRows(ctx, recipe)).filter((row) => !row.packaging);
 }
 
-const blockProduct = (block: Doc<"mindRecipes">["blocks"][number]) =>
+const blockProduct = (block: Doc<"familyRecipes">["blocks"][number]) =>
   block.type === "ingredient" ? block.productId : null;
 
 /** The steps as the product is now: removed ingredients are gone, and the order is the product's. */
 async function currentBlocks(
   ctx: Ctx,
-  recipe: Doc<"mindRecipes">,
+  recipe: Doc<"familyRecipes">,
   loaded?: Doc<"productIngredients">[],
 ) {
   if (!recipe.blocks.some((block) => block.type === "ingredient")) return recipe.blocks;
@@ -79,7 +79,7 @@ async function currentBlocks(
 /** Saves the order on the product. Rows are read in creation order, so they are written again. */
 export async function reorderIngredients(
   ctx: MutationCtx,
-  recipe: Doc<"mindRecipes">,
+  recipe: Doc<"familyRecipes">,
   order: Id<"products">[],
 ) {
   const rows = await loadIngredientRows(ctx, recipe);
@@ -96,7 +96,7 @@ export async function reorderIngredients(
 
 async function summarize(
   ctx: Ctx,
-  recipe: Doc<"mindRecipes">,
+  recipe: Doc<"familyRecipes">,
   loaded?: Doc<"productIngredients">[],
 ) {
   const product = await ctx.db.get("products", recipe.productId);
@@ -133,7 +133,7 @@ const isVisible = (recipe: { status: string; archived: boolean }) =>
 /** The organization's recipes by name. Drafts are only for editors. */
 export async function loadRecipes(ctx: Ctx, organizationId: string, includeHidden: boolean) {
   const rows = await ctx.db
-    .query("mindRecipes")
+    .query("familyRecipes")
     .withIndex("by_organizationId_and_productId", (q) => q.eq("organizationId", organizationId))
     .take(MAX_RECIPES);
   const recipes = await Promise.all(
@@ -153,8 +153,8 @@ export async function loadRecipe(
   recipeId: string,
   includeHidden: boolean,
 ) {
-  const id = ctx.db.normalizeId("mindRecipes", recipeId);
-  const row = id && (await ctx.db.get("mindRecipes", id));
+  const id = ctx.db.normalizeId("familyRecipes", recipeId);
+  const row = id && (await ctx.db.get("familyRecipes", id));
   if (!row || row.organizationId !== organizationId) return null;
   const ingredientRows = await loadIngredients(ctx, row);
   const summary = await summarize(ctx, row, ingredientRows);
@@ -212,14 +212,14 @@ export async function loadRecipe(
   };
 }
 
-export async function deleteRecipe(ctx: MutationCtx, recipe: Doc<"mindRecipes">) {
+export async function deleteRecipe(ctx: MutationCtx, recipe: Doc<"familyRecipes">) {
   await syncImages(ctx, recipe.organizationId, recipe._id, []);
-  await ctx.db.delete("mindRecipes", recipe._id);
+  await ctx.db.delete("familyRecipes", recipe._id);
 }
 
 export async function deleteProductRecipe(ctx: MutationCtx, product: Doc<"products">) {
   const recipe = await ctx.db
-    .query("mindRecipes")
+    .query("familyRecipes")
     .withIndex("by_organizationId_and_productId", (q) =>
       q.eq("organizationId", product.organizationId).eq("productId", product._id),
     )

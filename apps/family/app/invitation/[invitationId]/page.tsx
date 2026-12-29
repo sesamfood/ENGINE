@@ -20,7 +20,7 @@ export default async function InvitationPage({
   });
 
   if (linkStatus.status === "unavailable") redirect("/login");
-  if (!linkStatus.isMind) redirect(`${siteUrls.engine}/invitation/${invitationId}`);
+  if (!linkStatus.isFamily) redirect(`${siteUrls.engine}/invitation/${invitationId}`);
 
   if (linkStatus.status === "expired") {
     return (

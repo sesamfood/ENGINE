@@ -14,8 +14,8 @@ import {
   isApiKeyIdentity,
 } from "./lib/auth";
 import { getCountConfiguration } from "./lib/countWindow";
-import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
-import { avatarValidator } from "./mind/schema";
+import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./family/access";
+import { avatarValidator } from "./family/schema";
 import { isOutsideEngine } from "../lib/auth-permissions";
 import {
   normalizeHiddenSidebarItems,
@@ -89,7 +89,7 @@ export const getBootContext = query({
       testOrganization: v.union(testOrganizationValidator, v.null()),
       organization: v.union(organizationShellValidator, v.null()),
       // Replaced by otherSite. ENGINE builds from before SESAM HQ still read it.
-      mindOnly: v.boolean(),
+      familyOnly: v.boolean(),
       // Where people without access to ENGINE belong.
       otherSite: v.union(v.literal("family"), v.literal("hq"), v.null()),
     }),
@@ -176,7 +176,7 @@ export const getBootContext = query({
       support,
       activeOrganization,
       testOrganization,
-      mindOnly: false,
+      familyOnly: false,
       otherSite: null,
     };
     if (!activeOrganization) return { ...base, organization: null };
@@ -186,8 +186,8 @@ export const getBootContext = query({
     if (isOutsideEngine(auth.permissions)) {
       return {
         ...base,
-        mindOnly: true,
-        otherSite: auth.permissions.has("mind.use") ? ("family" as const) : ("hq" as const),
+        familyOnly: true,
+        otherSite: auth.permissions.has("family.use") ? ("family" as const) : ("hq" as const),
         organization: null,
       };
     }

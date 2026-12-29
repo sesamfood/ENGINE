@@ -33,15 +33,15 @@ import { signoffItems } from "@/lib/family/journey";
 import { updateLoadedQueries } from "@/lib/optimistic";
 import { cn } from "@/lib/utils";
 
-type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>;
+type Training = NonNullable<FunctionReturnType<typeof api.family.journey.getModule>>;
 type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 
 /** With employeeId, the onboarder signs the module off for that person. */
 export function ModuleView({ moduleId, employeeId }: { moduleId: string; employeeId?: string }) {
   const family = useFamily();
   const { planId, planHref } = usePlanLink();
-  const trainee = employeeId as Id<"mindEmployees"> | undefined;
-  const training = useQuery(api.mind.journey.getModule, {
+  const trainee = employeeId as Id<"familyEmployees"> | undefined;
+  const training = useQuery(api.family.journey.getModule, {
     moduleId,
     employeeId: trainee,
     programId: planId,
@@ -214,8 +214,8 @@ function OwnStatus({ training }: { training: Training }) {
   );
 }
 
-function showTick(store: OptimisticLocalStore, args: FunctionArgs<typeof api.mind.people.setTick>) {
-  updateLoadedQueries(store, api.mind.journey.getModule, (current) => {
+function showTick(store: OptimisticLocalStore, args: FunctionArgs<typeof api.family.people.setTick>) {
+  updateLoadedQueries(store, api.family.journey.getModule, (current) => {
     if (current?.id !== args.moduleId) return current;
     const ticks = current.ticks.filter((row) => row.itemId !== args.itemId);
     return {
@@ -235,11 +235,11 @@ function SignOffPoint({
 }: {
   itemId: string;
   training: Training;
-  employeeId?: Id<"mindEmployees">;
+  employeeId?: Id<"familyEmployees">;
   children: ReactNode;
 }) {
   const { timeZone } = useFamily();
-  const setTick = useMutation(api.mind.people.setTick).withOptimisticUpdate(showTick);
+  const setTick = useMutation(api.family.people.setTick).withOptimisticUpdate(showTick);
   const { run } = useSave();
   const tick = training.ticks.find((row) => row.itemId === itemId);
   const note = tick ? `${tick.byName}, ${timestampText(tick.at, timeZone)}` : null;
@@ -295,12 +295,12 @@ function SignOff({
   itemCount,
 }: {
   training: Training;
-  employeeId: Id<"mindEmployees">;
+  employeeId: Id<"familyEmployees">;
   itemCount: number;
 }) {
   const router = useRouter();
-  const approve = useMutation(api.mind.people.approveModule);
-  const withdraw = useMutation(api.mind.people.withdrawApproval);
+  const approve = useMutation(api.family.people.approveModule);
+  const withdraw = useMutation(api.family.people.withdrawApproval);
   const { pending, run } = useSave();
   const args = { employeeId, moduleId: training.id };
   if (!training.canSign) {

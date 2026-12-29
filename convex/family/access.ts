@@ -11,13 +11,14 @@ import {
 import { recordAudit } from "../lib/audit";
 import { ORGANIZATION_MEMBERSHIP_LIMIT } from "../lib/memberLifecycle";
 import type { PermissionId } from "../../lib/auth-permissions";
+import { requireMoved } from "./rename";
 
 type Ctx = QueryCtx | MutationCtx;
-type MindPermission = Extract<PermissionId, `mind.${string}`>;
-export type MindAuth = OrganizationAuth & { userId: string };
+type FamilyPermission = Extract<PermissionId, `family.${string}`>;
+export type FamilyAuth = OrganizationAuth & { userId: string };
 
 /** Leaves out API keys, AI assistants, shared kiosk accounts and platform support. */
-export function isSignedInPerson(auth: OrganizationAuth): auth is MindAuth {
+export function isSignedInPerson(auth: OrganizationAuth): auth is FamilyAuth {
   return (
     auth.principalKind === "user" &&
     Boolean(auth.userId && auth.sessionId) &&
@@ -28,18 +29,19 @@ export function isSignedInPerson(auth: OrganizationAuth): auth is MindAuth {
 }
 
 // SESAM FAMILY holds staff data, so it only answers a person signed in to the app.
-export async function requireMind(
+export async function requireFamily(
   ctx: Ctx,
-  permission: MindPermission = "mind.use",
-): Promise<MindAuth> {
+  permission: FamilyPermission = "family.use",
+): Promise<FamilyAuth> {
   const auth = await getOrganizationFromDatabase(ctx);
   if (!isSignedInPerson(auth)) {
     throw new ConvexError("Du har ikke adgang til SESAM FAMILY");
   }
-  requireFeatureEnabled(auth, "mind");
-  if (!auth.permissions.has("mind.use") || !auth.permissions.has(permission)) {
+  requireFeatureEnabled(auth, "family");
+  if (!auth.permissions.has("family.use") || !auth.permissions.has(permission)) {
     throw new ConvexError("Du har ikke adgang");
   }
+  await requireMoved(ctx, auth.organizationId);
   return auth;
 }
 
@@ -49,7 +51,7 @@ export async function getEmployeeForUser(
   userId: string,
 ) {
   const rows = await ctx.db
-    .query("mindEmployees")
+    .query("familyEmployees")
     .withIndex("by_organizationId_and_userId", (q) =>
       q.eq("organizationId", organizationId).eq("userId", userId),
     )
@@ -62,7 +64,7 @@ export async function getEmployeeForUser(
 /** The avatar of a user without an employment. */
 export async function getUserAvatar(ctx: Ctx, organizationId: string, userId: string) {
   return await ctx.db
-    .query("mindAvatars")
+    .query("familyAvatars")
     .withIndex("by_organizationId_and_userId", (q) =>
       q.eq("organizationId", organizationId).eq("userId", userId),
     )
@@ -74,7 +76,7 @@ export async function loadAvatar(
   ctx: Ctx,
   organizationId: string,
   userId: string,
-  employee: Doc<"mindEmployees"> | null,
+  employee: Doc<"familyEmployees"> | null,
 ) {
   if (employee?.avatar) return employee.avatar;
   return (await getUserAvatar(ctx, organizationId, userId))?.avatar ?? null;
@@ -84,15 +86,15 @@ export async function setUserAvatar(
   ctx: MutationCtx,
   organizationId: string,
   userId: string,
-  avatar: Doc<"mindAvatars">["avatar"],
+  avatar: Doc<"familyAvatars">["avatar"],
 ) {
   const current = await getUserAvatar(ctx, organizationId, userId);
-  if (current) await ctx.db.patch("mindAvatars", current._id, { avatar });
-  else await ctx.db.insert("mindAvatars", { organizationId, userId, avatar });
+  if (current) await ctx.db.patch("familyAvatars", current._id, { avatar });
+  else await ctx.db.insert("familyAvatars", { organizationId, userId, avatar });
 }
 
 export async function requireOwnEmployee(ctx: Ctx) {
-  const auth = await requireMind(ctx);
+  const auth = await requireFamily(ctx);
   const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);
   if (!employee) throw new ConvexError("Du er ikke oprettet som medarbejder");
   return { auth, employee };
@@ -100,10 +102,10 @@ export async function requireOwnEmployee(ctx: Ctx) {
 
 export async function getEmployee(
   ctx: Ctx,
-  auth: MindAuth,
-  employeeId: Id<"mindEmployees">,
+  auth: FamilyAuth,
+  employeeId: Id<"familyEmployees">,
 ) {
-  const employee = await ctx.db.get("mindEmployees", employeeId);
+  const employee = await ctx.db.get("familyEmployees", employeeId);
   if (!employee || employee.organizationId !== auth.organizationId) {
     throw new ConvexError("Medarbejderen blev ikke fundet");
   }
@@ -111,15 +113,15 @@ export async function getEmployee(
 }
 
 /** May manage the person: invite, plan, change and end the employment. */
-export function canManage(auth: MindAuth, employee: Doc<"mindEmployees">) {
+export function canManage(auth: FamilyAuth, employee: Doc<"familyEmployees">) {
   return (
-    auth.permissions.has("mind.people") &&
+    auth.permissions.has("family.people") &&
     (auth.locationScope.all || auth.locationScope.ids.has(employee.locationId))
   );
 }
 
 /** May follow and sign off the person's training. Nobody signs off their own. */
-export function canTrain(auth: MindAuth, employee: Doc<"mindEmployees">) {
+export function canTrain(auth: FamilyAuth, employee: Doc<"familyEmployees">) {
   if (employee.userId === auth.userId) return false;
   return (
     employee.onboarderUserId === auth.userId ||
@@ -130,18 +132,18 @@ export function canTrain(auth: MindAuth, employee: Doc<"mindEmployees">) {
 
 export async function requireManagedEmployee(
   ctx: Ctx,
-  employeeId: Id<"mindEmployees">,
-  permission: MindPermission = "mind.people",
+  employeeId: Id<"familyEmployees">,
+  permission: FamilyPermission = "family.people",
 ) {
-  const auth = await requireMind(ctx, "mind.people");
+  const auth = await requireFamily(ctx, "family.people");
   if (!auth.permissions.has(permission)) throw new ConvexError("Du har ikke adgang");
   const employee = await getEmployee(ctx, auth, employeeId);
   requireLocationAccess(auth, employee.locationId);
   return { auth, employee };
 }
 
-export async function requireTrainee(ctx: Ctx, employeeId: Id<"mindEmployees">) {
-  const auth = await requireMind(ctx);
+export async function requireTrainee(ctx: Ctx, employeeId: Id<"familyEmployees">) {
+  const auth = await requireFamily(ctx);
   const employee = await getEmployee(ctx, auth, employeeId);
   // The onboarder's access stops with the employment.
   if (!canTrain(auth, employee) || (employee.status !== "active" && !canManage(auth, employee))) {
@@ -152,7 +154,7 @@ export async function requireTrainee(ctx: Ctx, employeeId: Id<"mindEmployees">) 
 
 export async function getSettings(ctx: Ctx, organizationId: string) {
   return await ctx.db
-    .query("mindSettings")
+    .query("familySettings")
     .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
     .unique();
 }
@@ -170,14 +172,14 @@ export async function getMembers(ctx: Ctx, organizationId: string) {
 // see the entries about themselves under Profil.
 export async function auditEmployee(
   ctx: MutationCtx,
-  auth: MindAuth,
-  employeeId: Id<"mindEmployees">,
+  auth: FamilyAuth,
+  employeeId: Id<"familyEmployees">,
   action: string,
   summary: string,
 ) {
   await recordAudit(ctx, auth, {
-    action: `mind.${action}`,
-    entityTable: "mindEmployees",
+    action: `family.${action}`,
+    entityTable: "familyEmployees",
     entityId: employeeId,
     summary,
   });

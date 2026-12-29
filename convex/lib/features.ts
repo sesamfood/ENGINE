@@ -17,7 +17,7 @@ export const featureIds = [
   "staffFood",
   "count",
   "employees",
-  "mind",
+  "family",
   "hq",
 ] as const;
 
@@ -27,11 +27,18 @@ export const featureIdValidator = v.union(
 
 export type FeatureId = Infer<typeof featureIdValidator>;
 
-// Rows written before the food safety rename hold "ownChecks" until migrations.runFoodSafetyRename runs.
-export const storedFeatureIdValidator = v.union(featureIdValidator, v.literal("ownChecks"));
+// Rows written before a rename hold the old id until migrations.runFoodSafetyRename and
+// family/rename:run have run.
+export const storedFeatureIdValidator = v.union(
+  featureIdValidator,
+  v.literal("ownChecks"),
+  v.literal("mind"),
+);
+
+const renamedFeatures = { ownChecks: "foodSafety", mind: "family" } as const;
 
 export function storedFeatures(features: readonly Infer<typeof storedFeatureIdValidator>[]): FeatureId[] {
-  return [...new Set(features.map((feature) => feature === "ownChecks" ? "foodSafety" : feature))];
+  return [...new Set(features.map((feature) => feature === "ownChecks" || feature === "mind" ? renamedFeatures[feature] : feature))];
 }
 
 // A missing row means the organization is active and entitled to everything.
@@ -195,13 +202,13 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "finance.settings": null,
   "employees.schedule": "employees",
   "employees.directory": "employees",
-  "mind.use": "mind",
-  "mind.announce": "mind",
-  "mind.content": "mind",
-  "mind.people": "mind",
-  "mind.contactData": "mind",
-  "mind.payrollData": "mind",
-  "mind.settings": "mind",
+  "family.use": "family",
+  "family.announce": "family",
+  "family.content": "family",
+  "family.people": "family",
+  "family.contactData": "family",
+  "family.payrollData": "family",
+  "family.settings": "family",
   "hq.use": "hq",
   "catalog.manage": null,
   "locations.manage": null,

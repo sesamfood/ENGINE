@@ -57,7 +57,7 @@ export { PageSpinner };
 
 const familyHome = familyLimited ? "/recipes" : "/";
 
-type Context = FunctionReturnType<typeof api.mind.journey.getContext>;
+type Context = FunctionReturnType<typeof api.family.journey.getContext>;
 type Family = Extract<Context, { status: "ready" }> & { signOut: () => void };
 
 const FamilyContext = createContext<Family | null>(null);
@@ -85,7 +85,7 @@ export function FamilyShell({ children }: { children: ReactNode }) {
 
 function FamilyFrame({ children, signOut }: { children: ReactNode; signOut: () => void }) {
   const { isAuthenticated } = useConvexAuth();
-  const context = useQuery(api.mind.journey.getContext, isAuthenticated ? {} : "skip");
+  const context = useQuery(api.family.journey.getContext, isAuthenticated ? {} : "skip");
   const pathname = usePathname();
   useBrandingTheme(context?.status === "ready" ? context.branding : undefined);
 

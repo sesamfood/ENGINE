@@ -39,7 +39,7 @@ const fullPermissions = permissionIds.filter(
   (permission) =>
     permission !== "apiKeys.manage" &&
     permission !== "roles.manage" &&
-    !permission.startsWith("mind."),
+    !permission.startsWith("family."),
 );
 
 const modeLabels = { view: "visning", full: "fuld adgang" } as const;

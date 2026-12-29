@@ -25,7 +25,7 @@ export function AnnouncementCard({
   announcement,
 }: {
   announcement: {
-    id: Id<"mindAnnouncements">;
+    id: Id<"familyAnnouncements">;
     title: string;
     category: string;
     slides: { text: string; alt: string; imageUrl: string | null }[];
@@ -36,7 +36,7 @@ export function AnnouncementCard({
   };
 }) {
   const { timeZone } = useFamily();
-  const markRead = useMutation(api.mind.announcements.markRead);
+  const markRead = useMutation(api.family.announcements.markRead);
   const [index, setIndex] = useState(0);
   const [pending, setPending] = useState(false);
   const { slides } = announcement;

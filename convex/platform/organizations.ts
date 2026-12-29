@@ -309,7 +309,7 @@ export const get = query({
         .order("desc")
         .take(50)
         // Who handles staff data in SESAM FAMILY is the organization's own matter.
-        .then((rows) => rows.filter((row) => row.entityTable !== "mindEmployees")),
+        .then((rows) => rows.filter((row) => row.entityTable !== "familyEmployees")),
       ctx.db
         .query("supportGrants")
         .withIndex("by_organizationId_and_startedAt", (q) =>

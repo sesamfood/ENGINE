@@ -31,7 +31,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { countText } from "@/lib/family/format";
 
-type Course = FunctionReturnType<typeof api.mind.courses.list>["courses"][number];
+type Course = FunctionReturnType<typeof api.family.courses.list>["courses"][number];
 
 function courseProgress({ lessons }: Pick<Course, "lessons">) {
   const required = lessons.filter((item) => item.required);
@@ -63,7 +63,7 @@ function CourseProgress({ course }: { course: Pick<Course, "title" | "lessons"> 
 }
 
 export function FamilyCourses() {
-  const data = useQuery(api.mind.courses.list);
+  const data = useQuery(api.family.courses.list);
   const [adding, setAdding] = useState(false);
   if (!data) return <PageSpinner />;
   const { courses, canEdit } = data;
@@ -145,7 +145,7 @@ export function FamilyCourses() {
 
 function NewCourse({ onClose }: { onClose: () => void }) {
   const router = useRouter();
-  const create = useMutation(api.mind.courses.create);
+  const create = useMutation(api.family.courses.create);
   const { pending, run } = useSave();
   const [title, setTitle] = useState("");
   return (
@@ -194,7 +194,7 @@ function NewCourse({ onClose }: { onClose: () => void }) {
 
 export function FamilyCourse({ courseId }: { courseId: string }) {
   const family = useFamily();
-  const course = useQuery(api.mind.courses.get, { courseId });
+  const course = useQuery(api.family.courses.get, { courseId });
   if (course === undefined) return <PageSpinner />;
   if (course === null) notFound();
   const { minutes, done, waiting } = courseProgress(course);

@@ -316,7 +316,7 @@ async function getSupportOrganization(
     granularity: "detail" as const,
     // Staff data in SESAM FAMILY stays closed to support.
     permissions: new Set<string>(
-      grant.permissions.filter((id) => isPermissionId(id) && !id.startsWith("mind.")),
+      grant.permissions.filter((id) => isPermissionId(id) && !id.startsWith("family.")),
     ),
     locationScope: { all: true, ids: new Set<Id<"locations">>() },
     disabledFeatures: organizationAccess.disabledFeatures,
@@ -680,7 +680,7 @@ export async function requireOrganization(
     };
   }
   const auth = await getOrganizationFromDatabase(ctx);
-  // SESAM FAMILY and SESAM HQ have their own guards in mind/access.ts and hq.ts.
+  // SESAM FAMILY and SESAM HQ have their own guards in family/access.ts and hq.ts.
   // Everything else is ENGINE.
   if (isOutsideEngine(auth.permissions)) throw new ConvexError("Du har ikke adgang");
   return auth;

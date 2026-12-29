@@ -25,7 +25,7 @@ export default async function InvitationPage({
   }
 
   // Staff who only use SESAM FAMILY are welcomed there.
-  if (linkStatus.isMind) redirect(`${siteUrls.family}/invitation/${invitationId}`);
+  if (linkStatus.isFamily) redirect(`${siteUrls.family}/invitation/${invitationId}`);
 
   if (linkStatus.status === "expired") {
     return (

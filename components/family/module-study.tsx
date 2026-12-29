@@ -16,12 +16,12 @@ import { api } from "@/convex/_generated/api";
 import { readLocalDraft, removeLocalDraft, writeLocalDraft } from "@/lib/local-draft";
 import { newPlayerState, type PlayerState } from "@/lib/family/player";
 
-type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>;
+type Training = NonNullable<FunctionReturnType<typeof api.family.journey.getModule>>;
 
 /** The module in full screen. Editors without an onboarding try it without saving. */
 export function ModuleStudy({ moduleId }: { moduleId: string }) {
   const { planId } = usePlanLink();
-  const training = useQuery(api.mind.journey.getModule, { moduleId, programId: planId });
+  const training = useQuery(api.family.journey.getModule, { moduleId, programId: planId });
   if (training === undefined) return <PageSpinner />;
   if (training === null) notFound();
   return <Study key={training.id} training={training} />;
@@ -33,7 +33,7 @@ function Study({ training: latest }: { training: Training }) {
   // Answers belong to one version of the module, so an edit made meanwhile waits for the next time.
   const [{ blocks, images, updatedAt }] = useState(latest);
   const training = { ...latest, blocks, images };
-  const complete = useMutation(api.mind.journey.completeModule);
+  const complete = useMutation(api.family.journey.completeModule);
   const { pending, run } = useSave();
   const draftKey = `family-module.${family.userId}.${training.id}.${updatedAt}`;
   const [state, setState] = useState<PlayerState>(
@@ -42,11 +42,11 @@ function Study({ training: latest }: { training: Training }) {
   // Read from the start, so the numbers are ready for the celebration.
   const { course: lessonOf } = training;
   const journey = useQuery(
-    api.mind.journey.mine,
+    api.family.journey.mine,
     training.canStudy && !lessonOf ? {} : "skip",
   );
   const course = useQuery(
-    api.mind.courses.get,
+    api.family.courses.get,
     training.canStudy && lessonOf ? { courseId: lessonOf.id } : "skip",
   );
   const [missed, setMissed] = useState(0);

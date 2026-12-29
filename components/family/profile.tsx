@@ -23,7 +23,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { avatarFrom, type AvatarConfig } from "@/lib/family/avatar";
 import { timestampText } from "@/lib/family/format";
 
-type View = FunctionReturnType<typeof api.mind.records.view>;
+type View = FunctionReturnType<typeof api.family.records.view>;
 type Info = { payroll: NonNullable<View["payroll"]>; contact: NonNullable<View["contact"]> };
 
 export function FamilyProfile() {
@@ -116,11 +116,11 @@ function OwnInfo({
   submitted,
   onEdit,
 }: {
-  employeeId: Id<"mindEmployees">;
+  employeeId: Id<"familyEmployees">;
   submitted: boolean;
   onEdit: (info: Info) => void;
 }) {
-  const view = useMutation(api.mind.records.view);
+  const view = useMutation(api.family.records.view);
   const { pending, run } = useSave();
   const [info, setInfo] = useState<Info>();
 
@@ -186,8 +186,8 @@ function OwnInfo({
   );
 }
 
-export function ExportButton({ employeeId }: { employeeId: Id<"mindEmployees"> }) {
-  const exportData = useMutation(api.mind.records.exportData);
+export function ExportButton({ employeeId }: { employeeId: Id<"familyEmployees"> }) {
+  const exportData = useMutation(api.family.records.exportData);
   const { pending, run } = useSave();
   return (
     <Button
@@ -211,7 +211,7 @@ export function ExportButton({ employeeId }: { employeeId: Id<"mindEmployees"> }
 
 function OwnLog() {
   const { timeZone } = useFamily();
-  const log = useQuery(api.mind.records.myLog);
+  const log = useQuery(api.family.records.myLog);
   if (!log) return <Spinner aria-label="Indlæser" />;
   if (!log.length) return null;
   return (

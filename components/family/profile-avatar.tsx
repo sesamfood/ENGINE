@@ -75,7 +75,7 @@ export function AvatarPanel({
   onDraft: (draft: AvatarConfig | undefined) => void;
   onSaved: () => void;
 }) {
-  const save = useMutation(api.mind.journey.saveAvatar);
+  const save = useMutation(api.family.journey.saveAvatar);
   const { pending, run } = useSave();
   return (
     <FamilyPanel title="Avatar" className="overflow-clip">

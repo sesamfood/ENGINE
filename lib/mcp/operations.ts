@@ -5143,20 +5143,20 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     reason: "Avatarer er kun billeder til skærmen.",
   },
   {
-    ref: "api.mind.people.getDataSettings",
+    ref: "api.family.people.getDataSettings",
     category: "out_of_scope",
     title: "Vis databeskyttelse i SESAM FAMILY",
-    pagePath: "/mind/settings",
-    instruction: "Åbn Databeskyttelse i SESAM FAMILY (/mind/settings) i browseren.",
+    pagePath: "/settings",
+    instruction: "Åbn Databeskyttelse i SESAM FAMILY (/settings) i browseren.",
     reason: "Personaledata i SESAM FAMILY er forbeholdt menneskelige brugere.",
   },
   {
-    ref: "api.mind.people.saveDataSettings",
+    ref: "api.family.people.saveDataSettings",
     category: "out_of_scope",
     title: "Ret databeskyttelse i SESAM FAMILY",
-    pagePath: "/mind/settings",
+    pagePath: "/settings",
     instruction:
-      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM FAMILY (/mind/settings).",
+      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM FAMILY (/settings).",
     reason: "Personaledata i SESAM FAMILY er forbeholdt menneskelige brugere.",
   },
 ];

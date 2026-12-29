@@ -46,7 +46,7 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 | Built-in roles          | `Administrator`, `Manager`, `Medlem`              |
 | Restaurant site         | `Lokation`                                        |
 | Personal areas          | `Profil` and `Indstillinger` as separate siblings |
-| Onboarding plans        | A plan has `Moduler`, and each has `Lektioner`. In code they are `stages` and `mindModules` |
+| Onboarding plans        | A plan has `Moduler`, and each has `Lektioner`. In code they are `stages` and `familyModules` |
 | Staff platform          | `SESAM FAMILY`; its onboarding is `Onboarding`    |
 | Head office site        | `SESAM HQ`                                        |
 
@@ -104,11 +104,11 @@ Integrations are built-in modules deployed with the app. Follow [integrations/RE
 
 # SESAM FAMILY
 
-SESAM FAMILY (`apps/family/`, `components/family/`, `convex/mind/`) is the staff platform, formerly SESAM MIND. It is a site of its own and shares accounts and organizations with ENGINE.
+SESAM FAMILY (`apps/family/`, `components/family/`, `convex/family/`) is the staff platform, formerly SESAM MIND. It is a site of its own and shares accounts and organizations with ENGINE.
 
-- A user whose only permission is `mind.use` sees nothing of ENGINE. Keep every ENGINE query behind an ENGINE permission, and start every FAMILY function with a helper from `convex/mind/access.ts`, which also keeps out API keys, assistants, kiosks, and support.
-- Staff data is personal data under GDPR. Store payroll, CPR, and contact details encrypted through `convex/mind/crypto.ts`, return them only from `convex/mind/records.ts`, and log each view with the person who saw it.
-- When you add a personal field, also add it to the privacy notice (`lib/family/privacy.ts`), the data export, and the retention job in `convex/mind/lifecycle.ts`.
+- A user whose only permission is `family.use` sees nothing of ENGINE. Keep every ENGINE query behind an ENGINE permission, and start every FAMILY function with a helper from `convex/family/access.ts`, which also keeps out API keys, assistants, kiosks, and support.
+- Staff data is personal data under GDPR. Store payroll, CPR, and contact details encrypted through `convex/family/crypto.ts`, return them only from `convex/family/records.ts`, and log each view with the person who saw it.
+- When you add a personal field, also add it to the privacy notice (`lib/family/privacy.ts`), the data export, and the retention job in `convex/family/lifecycle.ts`.
 - Only errors are reported from the site (`lib/analytics-privacy.ts`). Keep it that way.
 
 # SESAM HQ

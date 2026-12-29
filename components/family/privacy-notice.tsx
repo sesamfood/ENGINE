@@ -6,7 +6,7 @@ import { api } from "@/convex/_generated/api";
 import { privacyNotice } from "@/lib/family/privacy";
 
 export function PrivacyNotice() {
-  const facts = useQuery(api.mind.journey.getPrivacyFacts);
+  const facts = useQuery(api.family.journey.getPrivacyFacts);
   if (facts === undefined) return <Spinner aria-label="Indlæser" />;
   if (!facts) return <p>Teksten er ikke klar endnu. Spørg din leder.</p>;
   return (
