@@ -60,6 +60,11 @@ export const stepIngredients = (
   ingredients: Ingredient[],
 ) => ingredients.filter((item) => block.ingredientIds?.includes(item.productId));
 
+const nameList = new Intl.ListFormat("da-DK");
+/** "Agurk, Mango og Kylling". */
+export const ingredientNames = (items: Ingredient[]) =>
+  nameList.format(items.map((item) => item.name));
+
 function IngredientList({ items }: { items: Ingredient[] }) {
   if (!items.length) return null;
   return (
@@ -97,7 +102,8 @@ export function ModuleBlockView({
     "storageId" in block
       ? files.find((file) => file.storageId === block.storageId)?.url
       : undefined;
-  const used = <IngredientList items={stepIngredients(block, ingredients)} />;
+  const others = stepIngredients(block, ingredients);
+  const used = <IngredientList items={others} />;
   switch (block.type) {
     case "text":
       return (
@@ -244,13 +250,15 @@ export function ModuleBlockView({
           ) : null}
           <div className="flex flex-col gap-1">
             <h2 className="text-2xl font-semibold wrap-break-word @5xl:text-3xl @page:text-4xl">
-              {ingredient.name}
+              {ingredientNames([ingredient, ...others])}
             </h2>
-            <p className="text-lg text-muted-foreground @5xl:text-xl @page:text-2xl">
-              {ingredientAmount(ingredient)}
-            </p>
+            {others.length ? null : (
+              <p className="text-lg text-muted-foreground @5xl:text-xl @page:text-2xl">
+                {ingredientAmount(ingredient)}
+              </p>
+            )}
           </div>
-          {used}
+          {others.length ? <IngredientList items={[ingredient, ...others]} /> : null}
           {block.caption ? (
             <p className="text-lg leading-relaxed wrap-break-word whitespace-pre-line @5xl:text-xl @page:text-2xl">
               {block.caption}

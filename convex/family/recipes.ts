@@ -11,6 +11,7 @@ import {
   recipeSummaryValidator,
   recipeValidator,
   reorderIngredients,
+  withKnownIngredients,
 } from "../lib/recipes";
 import { requireFamily, requireText, type FamilyAuth } from "./access";
 import { cleanBlock, fileIds, MAX_BLOCKS, requireEditor } from "./content";
@@ -174,9 +175,7 @@ export const save = mutation({
     }
     // Ingredients removed from the product meanwhile are left out.
     const known = new Set((await loadIngredients(ctx, row)).map((item) => item.ingredientProductId));
-    const kept = args.blocks.filter(
-      (block) => block.type !== "ingredient" || known.has(block.productId),
-    );
+    const kept = withKnownIngredients(args.blocks, known);
     if (args.status === "published" && !kept.length) {
       throw new ConvexError("Tilføj indhold, før du udgiver opskriften");
     }

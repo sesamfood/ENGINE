@@ -173,6 +173,7 @@ export function BlockFields({
   showProblems,
   recipe = false,
   ingredients = [],
+  onIngredients,
   onChange,
   onShowItem,
   onUploading,
@@ -187,6 +188,7 @@ export function BlockFields({
   recipe?: boolean;
   /** The product's ingredients, in a recipe. */
   ingredients?: Ingredient[];
+  onIngredients: (ids: Id<"products">[]) => void;
   /** A function gets the newest block. */
   onChange: (
     patch: Record<string, unknown> | ((block: DraftBlock) => Record<string, unknown>),
@@ -264,7 +266,7 @@ export function BlockFields({
           label={main ? "Flere ingredienser i trinnet (valgfri)" : "Ingredienser i trinnet (valgfri)"}
           ingredients={ingredients.filter((item) => item.productId !== main)}
           value={"ingredientIds" in block ? block.ingredientIds : undefined}
-          onChange={(ingredientIds) => onChange({ ingredientIds })}
+          onChange={onIngredients}
         />
       ) : null}
     </div>

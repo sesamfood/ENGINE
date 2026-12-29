@@ -58,6 +58,25 @@ export async function loadIngredients(ctx: Ctx, recipe: Doc<"familyRecipes">) {
 const blockProduct = (block: Doc<"familyRecipes">["blocks"][number]) =>
   block.type === "ingredient" ? block.productId : null;
 
+/**
+ * Leaves out ingredients that are no longer on the product. A step shared by more ingredients
+ * goes on under one of the others.
+ */
+export function withKnownIngredients(
+  blocks: Doc<"familyRecipes">["blocks"],
+  known: Set<Id<"products">>,
+) {
+  const taken = new Set(blocks.map(blockProduct));
+  return blocks.flatMap((block) => {
+    if (block.type !== "ingredient" || known.has(block.productId)) return [block];
+    const others = (block.ingredientIds ?? []).filter((id) => known.has(id));
+    const productId = others.find((id) => !taken.has(id));
+    if (!productId) return [];
+    taken.add(productId);
+    return [{ ...block, productId, ingredientIds: others.filter((id) => id !== productId) }];
+  });
+}
+
 /** The steps as the product is now: removed ingredients are gone, and the order is the product's. */
 async function currentBlocks(
   ctx: Ctx,
@@ -68,12 +87,7 @@ async function currentBlocks(
   const order = (loaded ?? (await loadIngredients(ctx, recipe))).map(
     (row) => row.ingredientProductId,
   );
-  const known = new Set(order);
-  return applyOrder(
-    recipe.blocks.filter((block) => block.type !== "ingredient" || known.has(block.productId)),
-    blockProduct,
-    order,
-  );
+  return applyOrder(withKnownIngredients(recipe.blocks, new Set(order)), blockProduct, order);
 }
 
 /** Saves the order on the product. Rows are read in creation order, so they are written again. */
