@@ -4,7 +4,7 @@ import type { FunctionArgs } from "convex/server";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ImageField } from "@/components/mind/image-field";
-import { IngredientMedia, type IngredientBlock } from "@/components/mind/ingredient-media";
+import { IngredientFields, type IngredientBlock } from "@/components/mind/ingredient-fields";
 import type { ModuleFiles, RecipeBlock } from "@/components/mind/module-blocks";
 import { VideoField } from "@/components/mind/video-field";
 import { Button } from "@/components/ui/button";
@@ -304,21 +304,18 @@ export function BlockFields({
         );
       case "ingredient":
         return (
-          <FieldGroup>
-            <IngredientMedia
-              id={block.id}
-              media={block.media}
-              files={files}
-              onFile={onFile}
-              onUploading={onUploading}
-              onChange={(change) =>
-                onChange((current) =>
-                  current.type === "ingredient" ? { media: change(current.media) } : {},
-                )
-              }
-            />
-            {stepText(block.caption)}
-          </FieldGroup>
+          <IngredientFields
+            block={block}
+            files={files}
+            onFile={onFile}
+            onUploading={onUploading}
+            onCaption={(caption) => onChange({ caption })}
+            onMedia={(change) =>
+              onChange((current) =>
+                current.type === "ingredient" ? { media: change(current.media) } : {},
+              )
+            }
+          />
         );
       case "checklist": {
         const { items } = block;

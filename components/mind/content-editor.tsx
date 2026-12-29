@@ -18,20 +18,10 @@ import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
-  CarrotIcon,
   ChevronDownIcon,
-  CircleHelpIcon,
-  DumbbellIcon,
   EllipsisVerticalIcon,
   EyeIcon,
-  HeartIcon,
-  ImageIcon,
-  LinkIcon,
-  ListChecksIcon,
-  MessagesSquareIcon,
   PlusIcon,
-  TextIcon,
-  VideoIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -40,6 +30,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AppBottomBar } from "@/components/app-bottom-bar";
 import { MindTitle } from "@/components/mind/brand";
+import { BlockOption, blockInfo } from "@/components/mind/block-option";
 import { LinkButton } from "@/components/mind/link-button";
 import {
   BlockFields,
@@ -86,19 +77,6 @@ import { cn } from "@/lib/utils";
 
 const COVER = "cover";
 const MAX_BLOCKS = 40;
-
-const blockInfo: Record<Block["type"], { label: string; help: string; icon: LucideIcon }> = {
-  ingredient: { label: "Ingrediens", help: "Fra produktet", icon: CarrotIcon },
-  text: { label: "Tekst", help: "Et kort afsnit", icon: TextIcon },
-  why: { label: "Why", help: "Hvorfor det er vigtigt", icon: HeartIcon },
-  image: { label: "Billede", help: "Vis, hvordan det ser ud", icon: ImageIcon },
-  video: { label: "Video", help: "Vis, hvordan man gør", icon: VideoIcon },
-  link: { label: "Link", help: "Til en fil eller en side", icon: LinkIcon },
-  quiz: { label: "Quiz", help: "Svar med det samme", icon: CircleHelpIcon },
-  checklist: { label: "Tjekliste", help: "Punkter, I gennemgår", icon: ListChecksIcon },
-  questions: { label: "Spørgsmål", help: "Noget, I taler om", icon: MessagesSquareIcon },
-  exercise: { label: "Øvelse", help: "Skal bestås på vagten", icon: DumbbellIcon },
-};
 
 type Saved = Pick<
   NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>,
@@ -516,8 +494,7 @@ export function ContentEditor({
                                   setUploads((current) =>
                                     isUploading
                                       ? [...current, block.id]
-                                      : // An ingredient can have more than one upload running.
-                                        current.filter((_, at) => at !== current.indexOf(block.id)),
+                                      : current.filter((id) => id !== block.id),
                                   )
                                 }
                                 onFile={(storageId, file) =>
@@ -600,24 +577,14 @@ export function ContentEditor({
               <div key={group.title} className="flex flex-col gap-2">
                 <h3 className="text-sm text-muted-foreground">{group.title}</h3>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {group.types.map((type) => {
-                    const { label, help, icon: Icon } = blockInfo[type];
-                    return (
-                    <button
+                  {group.types.map((type) => (
+                    <BlockOption
                       key={type}
-                      type="button"
+                      type={type}
                       disabled={blocks.length >= MAX_BLOCKS}
                       onClick={() => insert(newBlock(type), blocks.length)}
-                      className="flex min-h-14 min-w-0 items-center gap-3 rounded-lg border bg-card px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
-                    >
-                      <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="text-sm font-medium">{label}</span>
-                        <span className="text-xs text-muted-foreground">{help}</span>
-                      </span>
-                    </button>
-                    );
-                  })}
+                    />
+                  ))}
                 </div>
               </div>
             ))}
