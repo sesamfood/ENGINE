@@ -77,6 +77,8 @@ function runCapture(
 function runInherit(cmd: string, args: string[], opts?: SpawnSyncOptions) {
   const result = spawnSync(cmd, args, {
     stdio: "inherit",
+    // Bun 1.3, which Vercel runs, leaves out variables set by this script unless they are passed.
+    env: process.env,
     ...opts,
   });
   if (result.error) {
