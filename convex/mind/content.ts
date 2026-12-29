@@ -1,7 +1,8 @@
 import { ConvexError, v, type Infer } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
 import { requireAllLocationAccess } from "../lib/auth";
+import { requireRoomForLesson } from "../lib/courses";
 import { quizItems, signoffItems, stageLabels } from "../../lib/mind/journey";
 import { programTemplate } from "../../lib/mind/template";
 import { requireMind, requireText } from "./access";
@@ -105,7 +106,7 @@ export const saveProgram = mutation({
     }
     for (const moduleId of used) {
       const training = await ctx.db.get("mindModules", moduleId);
-      if (training?.organizationId !== auth.organizationId) {
+      if (training?.organizationId !== auth.organizationId || training.courseId) {
         throw new ConvexError("Et modul i planen blev ikke fundet");
       }
     }
@@ -248,7 +249,7 @@ function cleanModule(input: Infer<typeof contentValidator>) {
   }
   const blocks = input.blocks.map(cleanBlock);
   if (input.status === "published" && !blocks.length) {
-    throw new ConvexError("Tilføj indhold, før du udgiver modulet");
+    throw new ConvexError("Tilføj indhold, før du udgiver");
   }
   const ids = [
     ...blocks.map((block) => block.id),
@@ -269,6 +270,32 @@ function cleanModule(input: Infer<typeof contentValidator>) {
 
 export function fileIds(blocks: Block[], type: "image" | "video") {
   return blocks.flatMap((block) => (block.type === type ? [block.storageId] : []));
+}
+
+export async function insertModule(
+  ctx: MutationCtx,
+  auth: { organizationId: string; userName: string },
+  title: string,
+  courseId?: Id<"mindCourses">,
+) {
+  return await ctx.db.insert("mindModules", {
+    organizationId: auth.organizationId,
+    courseId,
+    title: requireText(title, "Titel", 100),
+    summary: "",
+    minutes: 15,
+    required: true,
+    status: "draft",
+    blocks: [],
+    updatedAt: Date.now(),
+    updatedByName: auth.userName,
+  });
+}
+
+export async function deleteModule(ctx: MutationCtx, row: Doc<"mindModules">) {
+  // Sign-offs keep the title and points they were given on, so history survives.
+  await syncImages(ctx, row.organizationId, row._id, []);
+  await ctx.db.delete("mindModules", row._id);
 }
 
 async function syncModuleFiles(
@@ -309,6 +336,11 @@ export const getModuleForEdit = query({
       updatedByName: v.string(),
       // Where the module sits in the plan, if it is there.
       stage: v.union(v.object({ id: v.string(), label: v.string() }), v.null()),
+      // The course the lesson is in, and its place there.
+      course: v.union(
+        v.object({ id: v.id("mindCourses"), title: v.string(), position: v.number() }),
+        v.null(),
+      ),
       canEdit: v.boolean(),
     }),
     v.null(),
@@ -318,7 +350,8 @@ export const getModuleForEdit = query({
     const id = ctx.db.normalizeId("mindModules", args.moduleId);
     const row = id && (await ctx.db.get("mindModules", id));
     if (!row || row.organizationId !== auth.organizationId) return null;
-    const { stages } = await loadProgram(ctx, auth.organizationId);
+    const course = row.courseId ? await ctx.db.get("mindCourses", row.courseId) : null;
+    const { stages } = course ? { stages: [] } : await loadProgram(ctx, auth.organizationId);
     const stage = stages.find((item) => item.moduleIds.includes(row._id));
     return {
       id: row._id,
@@ -332,6 +365,11 @@ export const getModuleForEdit = query({
       updatedAt: row.updatedAt,
       updatedByName: row.updatedByName,
       stage: stage ? { id: stage.id, label: stageLabels(stages).get(stage.id) ?? "" } : null,
+      course: course && {
+        id: course._id,
+        title: course.title,
+        position: course.lessonIds.indexOf(row._id) + 1,
+      },
       canEdit: auth.locationScope.all,
     };
   },
@@ -346,17 +384,7 @@ export const createModule = mutation({
     if (modules.size >= MAX_MODULES) {
       throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
     }
-    const moduleId = await ctx.db.insert("mindModules", {
-      organizationId: auth.organizationId,
-      title: requireText(args.title, "Titel", 100),
-      summary: "",
-      minutes: 15,
-      required: true,
-      status: "draft",
-      blocks: [],
-      updatedAt: Date.now(),
-      updatedByName: auth.userName,
-    });
+    const moduleId = await insertModule(ctx, auth, args.title);
     if (args.stageId) {
       await writeStages(
         ctx,
@@ -372,19 +400,22 @@ export const createModule = mutation({
   },
 });
 
-/** Copies a module as a draft and puts the copy right after it in the plan. */
+/** Copies a module as a draft and puts the copy right after it in the plan or course. */
 export const duplicateModule = mutation({
   args: { moduleId: v.id("mindModules") },
   returns: v.id("mindModules"),
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
     const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
+    const course = row.courseId ? await ctx.db.get("mindCourses", row.courseId) : null;
     const { stages, modules } = await loadProgram(ctx, auth.organizationId);
-    if (modules.size >= MAX_MODULES) {
+    if (course) requireRoomForLesson(course);
+    else if (modules.size >= MAX_MODULES) {
       throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
     }
     const copyId = await ctx.db.insert("mindModules", {
       organizationId: auth.organizationId,
+      courseId: row.courseId,
       title: `${row.title.slice(0, 92)} (kopi)`,
       summary: row.summary,
       minutes: row.minutes,
@@ -395,14 +426,16 @@ export const duplicateModule = mutation({
       updatedByName: auth.userName,
     });
     await syncModuleFiles(ctx, auth.organizationId, copyId, row.blocks);
+    const withCopy = (ids: Id<"mindModules">[]) =>
+      ids.flatMap((id) => (id === row._id ? [id, copyId] : [id]));
+    if (course) {
+      await ctx.db.patch("mindCourses", course._id, { lessonIds: withCopy(course.lessonIds) });
+    }
     if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
       await writeStages(
         ctx,
         auth,
-        stages.map((stage) => ({
-          ...stage,
-          moduleIds: stage.moduleIds.flatMap((id) => (id === row._id ? [id, copyId] : [id])),
-        })),
+        stages.map((stage) => ({ ...stage, moduleIds: withCopy(stage.moduleIds) })),
       );
     }
     return copyId;
@@ -417,7 +450,7 @@ export const setModuleStatus = mutation({
     const auth = await requireEditor(ctx);
     const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
     if (args.status === "published" && !row.blocks.length) {
-      throw new ConvexError("Tilføj indhold, før du udgiver modulet");
+      throw new ConvexError("Tilføj indhold, før du udgiver");
     }
     await ctx.db.patch("mindModules", row._id, {
       status: args.status,
@@ -441,7 +474,7 @@ export const saveModule = mutation({
     const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
     if (row.updatedAt !== args.expectedUpdatedAt) {
       throw new ConvexError(
-        `${row.updatedByName} har rettet modulet imens. Genindlæs siden for at se ændringerne`,
+        `${row.updatedByName} har rettet indholdet imens. Genindlæs siden for at se ændringerne`,
       );
     }
     const content = cleanModule(args.content);
@@ -461,6 +494,12 @@ export const removeModule = mutation({
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
     const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
+    const course = row.courseId ? await ctx.db.get("mindCourses", row.courseId) : null;
+    if (course) {
+      await ctx.db.patch("mindCourses", course._id, {
+        lessonIds: course.lessonIds.filter((id) => id !== row._id),
+      });
+    }
     const { stages } = await loadProgram(ctx, auth.organizationId);
     if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
       await writeStages(
@@ -472,9 +511,7 @@ export const removeModule = mutation({
         })),
       );
     }
-    // Sign-offs keep the title and points they were given on, so history survives.
-    await syncImages(ctx, auth.organizationId, row._id, []);
-    await ctx.db.delete("mindModules", row._id);
+    await deleteModule(ctx, row);
     return null;
   },
 });

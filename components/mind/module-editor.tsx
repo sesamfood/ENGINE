@@ -22,13 +22,21 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
+import { moduleWords } from "@/lib/mind/format";
 
 type Training = NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>;
 
-export function MindModuleEditor({ moduleId }: { moduleId: string }) {
+/** The page a module or lesson is edited on. */
+export const moduleEditHref = (id: string, courseId?: string) =>
+  courseId ? `/mind/courses/${courseId}/lessons/${id}` : `/mind/program/modules/${id}`;
+
+/** With courseId, the module is a lesson in that course. */
+export function MindModuleEditor({ moduleId, courseId }: { moduleId: string; courseId?: string }) {
   const training = useQuery(api.mind.content.getModuleForEdit, { moduleId });
   if (training === undefined) return <PageSpinner />;
-  if (training === null || !training.canEdit) return <Redirect to="/mind/program" />;
+  if (training === null || !training.canEdit) {
+    return <Redirect to={courseId ? `/mind/courses/${courseId}/edit` : "/mind/program"} />;
+  }
   return <Editor training={training} />;
 }
 
@@ -38,6 +46,8 @@ function Editor({ training }: { training: Training }) {
   const remove = useMutation(api.mind.content.removeModule);
   const duplicate = useMutation(api.mind.content.duplicateModule);
   const { pending, run } = useSave();
+  const { course } = training;
+  const words = moduleWords(course);
   const [title, setTitle] = useState(training.title);
   const [summary, setSummary] = useState(training.summary);
   const [minutes, setMinutes] = useState(String(training.minutes));
@@ -101,7 +111,9 @@ function Editor({ training }: { training: Training }) {
             />
             <FieldContent>
               <FieldLabel htmlFor="module-required">Skal gennemføres</FieldLabel>
-              <FieldDescription>Tæller med i medarbejderens fremgang.</FieldDescription>
+              <FieldDescription>
+                Tæller med i {course ? "kursets" : "medarbejderens"} fremgang.
+              </FieldDescription>
             </FieldContent>
           </Field>
         </div>
@@ -112,13 +124,17 @@ function Editor({ training }: { training: Training }) {
   return (
     <ContentEditor
       saved={training}
-      name="modulet"
+      name={words.the}
       blockName="blok"
-      back={{
-        href: training.stage ? `/mind/program#${training.stage.id}` : "/mind/program",
-        label: "Onboardingplan",
-      }}
-      context={training.stage ? training.stage.label : "Uden for planen"}
+      back={
+        course
+          ? { href: `/mind/courses/${course.id}/edit`, label: course.title }
+          : {
+              href: training.stage ? `/mind/program#${training.stage.id}` : "/mind/program",
+              label: "Onboardingplan",
+            }
+      }
+      context={course ? `Lektion ${course.position}` : (training.stage?.label ?? "Uden for planen")}
       groups={[
         { title: "Læs og se", types: ["text", "why", "image", "video", "link"] },
         { title: "Test", types: ["quiz"] },
@@ -132,20 +148,21 @@ function Editor({ training }: { training: Training }) {
         fields,
       }}
       preview={{
-        title: title.trim() || "Nyt modul",
+        title: title.trim() || (course ? "Ny lektion" : "Nyt modul"),
         summary,
         minutes: minutesProblem ? 0 : count,
-        stageLabel: training.stage?.label ?? null,
+        stageLabel: course ? `Lektion ${course.position}` : (training.stage?.label ?? null),
       }}
       previewEnd={
         <>
-          <h2 className="text-2xl font-semibold">Modulet er slut</h2>
+          <h2 className="text-2xl font-semibold">{words.The} er slut</h2>
           <p>
             Her ser medarbejderen, hvad der skal gennemgås med onboarderen, og kan gå videre til
-            næste modul.
+            næste {words.one}.
           </p>
         </>
       }
+      finishLabel={`Afslut ${words.one}`}
       onSave={({ status, blocks, expectedUpdatedAt }) =>
         save({
           moduleId: training.id,
@@ -163,29 +180,31 @@ function Editor({ training }: { training: Training }) {
               void run(
                 async () => {
                   const id = await duplicate({ moduleId: training.id });
-                  router.push(`/mind/program/modules/${id}`);
+                  router.push(moduleEditHref(id, course?.id));
                 },
                 {
-                  success: "Modulet er kopieret som kladde",
-                  failure: "Modulet kunne ikke kopieres. Prøv igen.",
+                  success: `${words.The} er kopieret som kladde`,
+                  failure: `${words.The} kunne ikke kopieres. Prøv igen.`,
                 },
               )
             }
           >
-            Duplikér modul
+            Duplikér {words.one}
           </Button>
           <ConfirmButton
-            title="Vil du slette modulet?"
-            description="Det forsvinder fra planen og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt."
-            confirm="Slet modul"
+            title={`Vil du slette ${words.the}?`}
+            description={`${
+              course ? "Den forsvinder fra kurset" : "Det forsvinder fra planen"
+            } og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt.`}
+            confirm={`Slet ${words.one}`}
             onConfirm={() =>
               run(() => remove({ moduleId: training.id }), {
-                success: "Modulet er slettet",
-                failure: "Modulet kunne ikke slettes. Prøv igen.",
+                success: `${words.The} er slettet`,
+                failure: `${words.The} kunne ikke slettes. Prøv igen.`,
               })
             }
           >
-            Slet modul
+            Slet {words.one}
           </ConfirmButton>
         </>
       )}

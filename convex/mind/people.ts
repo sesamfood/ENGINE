@@ -43,6 +43,7 @@ import {
   setUserAvatar,
 } from "./access";
 import { hasDataKey } from "./crypto";
+import { isTrainingOpen, loadWaitingLessons } from "../lib/courses";
 import { loadProgram } from "./journey";
 import {
   STAFF_ROLE,
@@ -53,6 +54,7 @@ import {
   setStaffLocation,
 } from "./lifecycle";
 import { avatarValidator } from "./schema";
+import { moduleWords } from "../../lib/mind/format";
 
 const STAFF_ROLE_NAME = "Medarbejder (kun SESAM MIND)";
 const STAFF_PERMISSIONS = ["mind.use"];
@@ -127,6 +129,7 @@ export const list = query({
       listScopedLocationOptions(ctx, auth.organizationId, { all: true, ids: new Set() }),
       getMembers(ctx, auth.organizationId),
     ]);
+    const waitingLessons = await loadWaitingLessons(ctx, auth.organizationId, rows, program.modules);
     const locationNames = new Map(locations.map(({ id, name }) => [id, name]));
     return {
       employees: rows
@@ -154,7 +157,7 @@ export const list = query({
           ),
           waiting:
             row.status === "active"
-              ? waitingModules(program.stages, program.modules, row).length
+              ? waitingModules(program.stages, program.modules, row).length + waitingLessons(row)
               : 0,
         })),
       canInvite: auth.permissions.has("mind.people"),
@@ -735,7 +738,8 @@ async function requireSignoff(
   if (
     !training ||
     training.organizationId !== auth.organizationId ||
-    training.status !== "published"
+    training.status !== "published" ||
+    !(await isTrainingOpen(ctx, training, employee.locationId))
   ) {
     throw new ConvexError("Modulet blev ikke fundet");
   }
@@ -824,7 +828,7 @@ export const approveModule = mutation({
       auth,
       employee._id,
       "moduleApproved",
-      `Modulet "${training.title}" blev godkendt`,
+      `${moduleWords(training.courseId).The} "${training.title}" blev godkendt`,
     );
     return null;
   },

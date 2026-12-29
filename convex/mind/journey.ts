@@ -5,6 +5,13 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/
 import { loadBranding, organizationBrandingValidator } from "../organization";
 import { getOrganizationFromDatabase } from "../lib/auth";
 import { getTestOrganization } from "../lib/testOrganizations";
+import {
+  isOpenAt,
+  isOpenFor,
+  isTrainingOpen,
+  loadLessons,
+  loadSignoffs,
+} from "../lib/courses";
 import { resolveTimeZone } from "../lib/timeZone";
 import { isMindOnly } from "../../lib/auth-permissions";
 import { dateKey } from "../../lib/date";
@@ -49,7 +56,10 @@ export async function loadProgram(ctx: Ctx, organizationId: string) {
       .unique(),
     ctx.db
       .query("mindModules")
-      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+      .withIndex("by_organizationId_and_courseId", (q) =>
+        // Lessons belong to a course and are never in the plan.
+        q.eq("organizationId", organizationId).eq("courseId", undefined),
+      )
       .take(MAX_MODULES),
   ]);
   return {
@@ -152,7 +162,7 @@ export const getContext = query({
   },
 });
 
-const journeyModuleValidator = v.object({
+export const journeyModuleValidator = v.object({
   id: v.id("mindModules"),
   title: v.string(),
   summary: v.string(),
@@ -188,6 +198,29 @@ const journeyValidator = v.object({
   waiting: v.number(),
 });
 
+/** The module as a row in a list, with how far the employee is. */
+export function moduleRow(training: Doc<"mindModules">, signoff?: Doc<"mindSignoffs">) {
+  const items = signoffItems(training.blocks);
+  const ticked = new Set(signoff?.ticks.map((tick) => tick.itemId));
+  return {
+    id: training._id,
+    title: training.title,
+    summary: training.summary,
+    minutes: training.minutes,
+    required: training.required,
+    approvedAt: signoff?.approvedAt ?? null,
+    ticked: items.filter((item) => ticked.has(item.id)).length,
+    items: items.length,
+    studiedAt: signoff?.studiedAt ?? null,
+    quiz: signoff?.quiz
+      ? {
+          correct: signoff.quiz.total - signoff.quiz.missed.length,
+          total: signoff.quiz.total,
+        }
+      : null,
+  };
+}
+
 async function buildJourney(
   ctx: Ctx,
   organizationId: string,
@@ -195,16 +228,8 @@ async function buildJourney(
 ) {
   const [{ stages, modules }, signoffs] = await Promise.all([
     loadProgram(ctx, organizationId),
-    employee
-      ? ctx.db
-          .query("mindSignoffs")
-          .withIndex("by_organizationId_and_employeeId_and_moduleId", (q) =>
-            q.eq("organizationId", organizationId).eq("employeeId", employee._id),
-          )
-          .take(MAX_MODULES)
-      : [],
+    loadSignoffs(ctx, employee),
   ]);
-  const signoffByModule = new Map(signoffs.map((row) => [row.moduleId, row]));
   const approved = new Set(employee?.approvedModuleIds);
   const labels = stageLabels(stages);
   return {
@@ -212,28 +237,7 @@ async function buildJourney(
       const list = stage.moduleIds.flatMap((id) => {
         const training = modules.get(id);
         if (training?.status !== "published") return [];
-        const signoff = signoffByModule.get(id);
-        const items = signoffItems(training.blocks);
-        const ticked = new Set(signoff?.ticks.map((tick) => tick.itemId));
-        return [
-          {
-            id,
-            title: training.title,
-            summary: training.summary,
-            minutes: training.minutes,
-            required: training.required,
-            approvedAt: signoff?.approvedAt ?? null,
-            ticked: items.filter((item) => ticked.has(item.id)).length,
-            items: items.length,
-            studiedAt: signoff?.studiedAt ?? null,
-            quiz: signoff?.quiz
-              ? {
-                  correct: signoff.quiz.total - signoff.quiz.missed.length,
-                  total: signoff.quiz.total,
-                }
-              : null,
-          },
-        ];
+        return [moduleRow(training, signoffs.get(id))];
       });
       const required = list.filter((item) => item.required);
       return {
@@ -326,6 +330,8 @@ export const getModule = query({
       blocks: v.array(moduleBlockValidator),
       images: fileUrlsValidator,
       stageLabel: v.union(v.string(), v.null()),
+      // Set when the module is a lesson in a course.
+      course: v.union(v.object({ id: v.id("mindCourses"), title: v.string() }), v.null()),
       ticks: v.array(
         v.object({ itemId: v.string(), byName: v.string(), at: v.number() }),
       ),
@@ -367,8 +373,22 @@ export const getModule = query({
     ) {
       return null;
     }
+    const course = training.courseId
+      ? await ctx.db.get("mindCourses", training.courseId)
+      : null;
+    // Everyone who gets the plan gets its modules, but a course can be for some locations.
+    const open =
+      !training.courseId ||
+      (course !== null &&
+        (employee ? isOpenAt(course, employee.locationId) : isOpenFor(auth, course)));
+    if (!open && !auth.permissions.has("mind.content")) return null;
     const [{ stages, modules }, signoff, images, members] = await Promise.all([
-      loadProgram(ctx, auth.organizationId),
+      course
+        ? loadLessons(ctx, course).then((lessons) => ({
+            stages: [],
+            modules: new Map(lessons.map((row) => [row._id, row])),
+          }))
+        : loadProgram(ctx, auth.organizationId),
       employee
         ? ctx.db
             .query("mindSignoffs")
@@ -387,7 +407,7 @@ export const getModule = query({
       ...(employee?.approvedModuleIds ?? []),
       ...(employee?.studiedModuleIds ?? []),
     ]);
-    const plan = stages.flatMap((item) => item.moduleIds);
+    const plan = course ? course.lessonIds : stages.flatMap((item) => item.moduleIds);
     const position = plan.indexOf(training._id);
     // The one after this, or else the first one that was skipped.
     const next = [...plan.slice(position + 1), ...plan.slice(0, Math.max(position, 0))]
@@ -404,7 +424,12 @@ export const getModule = query({
       status: training.status,
       blocks: training.blocks,
       images,
-      stageLabel: stage ? (stageLabels(stages).get(stage.id) ?? null) : null,
+      stageLabel: course
+        ? `Lektion ${position + 1}`
+        : stage
+          ? (stageLabels(stages).get(stage.id) ?? null)
+          : null,
+      course: course && { id: course._id, title: course.title },
       ticks: (signoff?.ticks ?? []).map(({ itemId, byName, at }) => ({
         itemId,
         byName,
@@ -421,11 +446,15 @@ export const getModule = query({
         (employee?.onboarderUserId && members?.get(employee.onboarderUserId)?.name) || null,
       traineeName: args.employeeId ? (employee?.name ?? null) : null,
       canSign:
+        open &&
         args.employeeId !== undefined &&
         employee?.status === "active" &&
         training.status === "published",
       canStudy:
-        args.employeeId === undefined && employee !== null && training.status === "published",
+        open &&
+        args.employeeId === undefined &&
+        employee !== null &&
+        training.status === "published",
       updatedAt: training.updatedAt,
     };
   },
@@ -442,7 +471,11 @@ export const completeModule = mutation({
   handler: async (ctx, args) => {
     const { auth, employee } = await requireOwnEmployee(ctx);
     const training = await ctx.db.get("mindModules", args.moduleId);
-    if (training?.organizationId !== auth.organizationId || training.status !== "published") {
+    if (
+      training?.organizationId !== auth.organizationId ||
+      training.status !== "published" ||
+      !(await isTrainingOpen(ctx, training, employee.locationId))
+    ) {
       throw new ConvexError("Modulet blev ikke fundet");
     }
     const signoff = await ctx.db

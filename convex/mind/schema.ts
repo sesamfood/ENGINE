@@ -103,6 +103,13 @@ export const moduleContentFields = {
   blocks: v.array(moduleBlockValidator),
 };
 
+export const courseFields = {
+  title: v.string(),
+  summary: v.string(),
+  // null reaches the whole organization.
+  locationIds: v.union(v.array(v.id("locations")), v.null()),
+};
+
 export const stageKindValidator = v.union(
   v.literal("introduction"),
   v.literal("shift"),
@@ -171,9 +178,21 @@ export const mindTables = {
     updatedAt: v.number(),
   }).index("by_organizationId", ["organizationId"]),
 
+  // A module in the onboarding plan, or a lesson when it belongs to a course.
   mindModules: defineTable({
     organizationId: v.string(),
+    courseId: v.optional(v.id("mindCourses")),
     ...moduleContentFields,
+    updatedAt: v.number(),
+    updatedByName: v.string(),
+  }).index("by_organizationId_and_courseId", ["organizationId", "courseId"]),
+
+  mindCourses: defineTable({
+    organizationId: v.string(),
+    ...courseFields,
+    status: moduleStatusValidator,
+    // The order of the lessons, which point back with courseId.
+    lessonIds: v.array(v.id("mindModules")),
     updatedAt: v.number(),
     updatedByName: v.string(),
   }).index("by_organizationId", ["organizationId"]),

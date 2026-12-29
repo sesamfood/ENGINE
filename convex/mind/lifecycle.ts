@@ -4,6 +4,7 @@ import { getDatabaseAdapter } from "../auth";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx } from "../_generated/server";
+import { MAX_SIGNOFFS } from "../lib/courses";
 import { revokeOAuthGrants } from "../mcpOAuth";
 import { getSettings } from "./access";
 import { addMonths, defaultRetention } from "../../lib/mind/privacy";
@@ -151,7 +152,7 @@ export async function eraseEmployee(ctx: MutationCtx, employee: Doc<"mindEmploye
     .withIndex("by_organizationId_and_employeeId_and_moduleId", (q) =>
       q.eq("organizationId", organizationId).eq("employeeId", employee._id),
     )
-    .take(500);
+    .take(MAX_SIGNOFFS);
   for (const row of signoffs) await ctx.db.delete("mindSignoffs", row._id);
   await ctx.db.delete("mindEmployees", employee._id);
 

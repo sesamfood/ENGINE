@@ -8,29 +8,38 @@ import { LinkButton } from "@/components/mind/link-button";
 import { useMind } from "@/components/mind/mind-shell";
 import { Button } from "@/components/ui/button";
 import type { api } from "@/convex/_generated/api";
+import { moduleWords } from "@/lib/mind/format";
 import { quizItems, signoffItems } from "@/lib/mind/journey";
 import { cn } from "@/lib/utils";
 
 type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>;
 type Stage = NonNullable<FunctionReturnType<typeof api.mind.journey.mine>>["stages"][number];
+type Course = NonNullable<FunctionReturnType<typeof api.mind.courses.get>>;
+type Row = Stage["modules"][number];
 
 const SHOWN_POINTS = 5;
 
-const isGone = (item: Stage["modules"][number]) =>
-  item.studiedAt !== null || item.approvedAt !== null;
+const isGone = (item: Row) => item.studiedAt !== null || item.approvedAt !== null;
+const isWaiting = (item: Row) => item.studiedAt !== null && item.approvedAt === null;
 /** Only required modules count, as in the employee's progress. */
 const requiredIn = (stage: Stage) => stage.modules.filter((item) => item.required);
 const isDone = (stage: Stage) => requiredIn(stage).every(isGone);
 
-/** The end of a module. The last required one in a stage leads on to a celebration of the stage. */
+/**
+ * The end of a module. The last required one in a stage or course leads on to a celebration
+ * of the whole.
+ */
 export function ModuleFinish({
   training,
   stages,
+  course,
   missed,
   first,
 }: {
   training: Training;
   stages: Stage[];
+  /** Set when the module is a lesson. */
+  course?: Course;
   missed: number;
   /** The employee had not been through the module before. */
   first: boolean;
@@ -51,27 +60,38 @@ export function ModuleFinish({
   ) : null;
   const leave = (
     <LinkButton
-      href="/mind/journey"
+      href={training.course ? `/mind/courses/${training.course.id}` : "/mind/journey"}
       size="lg"
       variant={next ? "ghost" : "default"}
       appearance={next ? undefined : "raised"}
       className="w-full"
     >
-      Til Mind Camp
+      {training.course ? "Til kurset" : "Til Mind Camp"}
     </LinkButton>
   );
 
-  if (milestone && stage) {
+  const words = moduleWords(training.course);
+  const lessons = course?.lessons.filter((item) => item.required) ?? [];
+
+  if (milestone && (stage || course)) {
+    const actions = (
+      <>
+        {next}
+        {leave}
+      </>
+    );
+    if (stage) return <StageMilestone stage={stage} stages={stages} actions={actions} />;
     return (
       <Milestone
-        stage={stage}
-        stages={stages}
-        actions={
-          <>
-            {next}
-            {leave}
-          </>
-        }
+        title={`Du er igennem ${course?.title}`}
+        steps={lessons.map((item) => ({
+          id: item.id,
+          done: isGone(item),
+          current: item.id === training.id,
+        }))}
+        unit={lessons.length === 1 ? "lektion" : "lektioner"}
+        waiting={course?.lessons.some(isWaiting) ? "lektionerne" : undefined}
+        actions={actions}
       />
     );
   }
@@ -91,6 +111,11 @@ export function ModuleFinish({
         value: `${inStage.filter(isGone).length}/${inStage.length}`,
         tone: "primary",
       },
+    lessons.length && {
+      label: "Kursus",
+      value: `${lessons.filter(isGone).length}/${lessons.length}`,
+      tone: "primary",
+    },
     training.canStudy &&
       modules.length && {
       label: "Mind Camp",
@@ -103,7 +128,9 @@ export function ModuleFinish({
     <Celebration
       title={questions && !missed ? "Fejlfrit" : "Godt gået"}
       actions={
-        first && training.required && stage && isDone(stage) ? (
+        first &&
+        training.required &&
+        ((stage && isDone(stage)) || (lessons.length && lessons.every(isGone))) ? (
           <Button
             type="button"
             size="lg"
@@ -150,7 +177,7 @@ export function ModuleFinish({
             : "Din fremgang bliver ikke gemt."}
         </p>
       ) : training.approvedAt ? (
-        <p>Modulet er gennemført.</p>
+        <p>{words.The} er gennemført.</p>
       ) : (
         <div className="flex w-full max-w-md flex-col gap-3">
           <p>Næste gang I er på vagt sammen, gennemgår {onboarder} det her med dig:</p>
@@ -170,7 +197,7 @@ export function ModuleFinish({
   );
 }
 
-function Milestone({
+function StageMilestone({
   stage,
   stages,
   actions,
@@ -182,34 +209,65 @@ function Milestone({
   const counted = stages.filter((item) => requiredIn(item).length);
   const done = counted.filter(isDone).length;
   const all = done === counted.length;
-  const waiting = (all ? stages : [stage])
-    .flatMap((item) => item.modules)
-    .some((item) => item.studiedAt !== null && item.approvedAt === null);
+  const waiting = (all ? stages : [stage]).flatMap((item) => item.modules).some(isWaiting);
+  return (
+    <Milestone
+      title={all ? "Du er igennem Mind Camp" : `Du er igennem ${stage.title}`}
+      number={all ? undefined : counted.indexOf(stage) + 1}
+      steps={counted.map((item) => ({
+        id: item.id,
+        done: isDone(item),
+        current: item.id === stage.id,
+      }))}
+      unit="trin"
+      waiting={waiting ? "modulerne" : undefined}
+      actions={actions}
+    />
+  );
+}
+
+function Milestone({
+  title,
+  number,
+  steps,
+  unit,
+  waiting,
+  actions,
+}: {
+  title: string;
+  /** Shown on the medal. Left out when everything is done, which gives a trophy. */
+  number?: number;
+  steps: { id: string; done: boolean; current: boolean }[];
+  unit: string;
+  /** What the onboarder still has to approve, if anything. */
+  waiting?: string;
+  actions: ReactNode;
+}) {
   return (
     <Celebration
       key="milestone"
       grand
-      title={all ? "Du er igennem Mind Camp" : `Du er igennem ${stage.title}`}
+      title={title}
       medal={
-        all ? (
+        number === undefined ? (
           <TrophyIcon className="size-8" aria-hidden="true" />
         ) : (
-          <span aria-hidden="true">{counted.indexOf(stage) + 1}</span>
+          <span aria-hidden="true">{number}</span>
         )
       }
       actions={actions}
     >
       <ol className="flex max-w-md flex-wrap justify-center gap-2" aria-hidden="true">
-        {counted.map((item, position) => (
+        {steps.map((item, position) => (
           <li
             key={item.id}
             className="flex size-9 items-center justify-center rounded-full bg-muted text-sm font-semibold text-muted-foreground tabular-nums"
           >
-            {isDone(item) ? (
+            {item.done ? (
               <span
                 className={cn(
                   "flex size-9 items-center justify-center rounded-full",
-                  item.id === stage.id
+                  item.current
                     ? "pop-in bg-paused text-paused-foreground delay-1100 motion-reduce:animate-none"
                     : "bg-success text-success-foreground",
                 )}
@@ -223,12 +281,12 @@ function Milestone({
         ))}
       </ol>
       <p className="text-lg font-semibold">
-        {done} af {counted.length} trin
+        {steps.filter((item) => item.done).length} af {steps.length} {unit}
       </p>
       {waiting ? (
         <p className="max-w-md text-muted-foreground">
-          Nu mangler I kun at gennemgå det sammen på vagten. Derefter godkender din onboarder
-          modulerne.
+          Nu mangler I kun at gennemgå det sammen på vagten. Derefter godkender din onboarder{" "}
+          {waiting}.
         </p>
       ) : null}
     </Celebration>

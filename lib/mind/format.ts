@@ -8,6 +8,10 @@ export function minutesText(minutes: number) {
   return rest ? `${hours} t ${rest} min` : `${hours} t`;
 }
 
+/** "1 modul" or "2 moduler". */
+export const countText = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 /** "man. 4. jan." */
 export function dayText(date: string) {
   return dateTimeFormatter("da-DK", {
@@ -35,4 +39,11 @@ export function timestampText(at: number, timeZone: string) {
 
 export function timestampDayText(at: number, timeZone: string) {
   return dateTimeFormatter("da-DK", { timeZone, dateStyle: "medium" }).format(at);
+}
+
+/** A module is called a lesson when it belongs to a course. */
+export function moduleWords(course: unknown) {
+  return course
+    ? { one: "lektion", many: "lektioner", the: "lektionen", The: "Lektionen" }
+    : { one: "modul", many: "moduler", the: "modulet", The: "Modulet" };
 }

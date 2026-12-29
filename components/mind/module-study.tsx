@@ -12,6 +12,7 @@ import { ModuleFinish } from "@/components/mind/module-finish";
 import { ModulePlayer } from "@/components/mind/module-player";
 import { useSave } from "@/components/mind/use-save";
 import { api } from "@/convex/_generated/api";
+import { moduleWords } from "@/lib/mind/format";
 import { readLocalDraft, removeLocalDraft, writeLocalDraft } from "@/lib/local-draft";
 import { newPlayerState, type PlayerState } from "@/lib/mind/player";
 
@@ -37,7 +38,16 @@ function Study({ training: latest }: { training: Training }) {
     () => readLocalDraft<PlayerState>(draftKey) ?? newPlayerState,
   );
   // Read from the start, so the numbers are ready for the celebration.
-  const journey = useQuery(api.mind.journey.mine, training.canStudy ? {} : "skip");
+  const { course: lessonOf } = training;
+  const words = moduleWords(lessonOf);
+  const journey = useQuery(
+    api.mind.journey.mine,
+    training.canStudy && !lessonOf ? {} : "skip",
+  );
+  const course = useQuery(
+    api.mind.courses.get,
+    training.canStudy && lessonOf ? { courseId: lessonOf.id } : "skip",
+  );
   const [missed, setMissed] = useState(0);
   // Going through a module again does not finish its stage a second time.
   const [first] = useState(training.studiedAt === null && training.approvedAt === null);
@@ -52,7 +62,7 @@ function Study({ training: latest }: { training: Training }) {
     const done =
       !training.canStudy ||
       (await run(() => complete({ moduleId: training.id, missedIds }), {
-        failure: "Modulet kunne ikke afsluttes. Prøv igen.",
+        failure: `${words.The} kunne ikke afsluttes. Prøv igen.`,
       }));
     if (!done) return;
     removeLocalDraft(draftKey);
@@ -67,9 +77,15 @@ function Study({ training: latest }: { training: Training }) {
         state={state}
         onChange={change}
         onFinish={(missedIds) => void finish(missedIds)}
+        finishLabel={`Afslut ${words.one}`}
         finishing={pending}
         exit={
-          <LinkButton href="/mind/journey" variant="ghost" size="icon" aria-label="Luk modulet">
+          <LinkButton
+            href={lessonOf ? `/mind/courses/${lessonOf.id}` : "/mind/journey"}
+            variant="ghost"
+            size="icon"
+            aria-label={`Luk ${words.the}`}
+          >
             <XIcon />
           </LinkButton>
         }
@@ -77,6 +93,7 @@ function Study({ training: latest }: { training: Training }) {
         <ModuleFinish
           training={training}
           stages={journey?.stages.filter((stage) => stage.modules.length) ?? []}
+          course={course ?? undefined}
           missed={missed}
           first={first}
         />

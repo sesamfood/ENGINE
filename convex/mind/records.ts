@@ -10,6 +10,7 @@ import {
   type ContactInfo,
   type PayrollInfo,
 } from "../../lib/mind/info";
+import { MAX_SIGNOFFS } from "../lib/courses";
 import { PRIVACY_NOTICE_VERSION } from "../../lib/mind/privacy";
 import {
   auditEmployee,
@@ -289,7 +290,7 @@ export const exportData = mutation({
         .withIndex("by_organizationId_and_employeeId_and_moduleId", (q) =>
           q.eq("organizationId", organizationId).eq("employeeId", employee._id),
         )
-        .take(500),
+        .take(MAX_SIGNOFFS),
       userId
         ? ctx.db
             .query("mindAnnouncementReads")
