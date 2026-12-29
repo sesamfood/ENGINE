@@ -1,5 +1,6 @@
 import { CheckIcon, ChevronRightIcon, HourglassIcon } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { minutesText } from "@/lib/mind/format";
 
@@ -19,12 +20,14 @@ export function ModuleRow({
   module,
   href,
   detail,
+  deadline,
   waitingLabel = "Venter på din onboarder",
   showQuiz = false,
 }: {
   module: JourneyModule;
   href: string;
   detail?: string;
+  deadline?: ReactNode;
   /** Shown when the employee is done and the onboarder is not. */
   waitingLabel?: string;
   showQuiz?: boolean;
@@ -70,6 +73,7 @@ export function ModuleRow({
           {approved ? <span className="sr-only"> (gennemført)</span> : null}
         </span>
         <span className="text-sm text-muted-foreground">{facts.join(" · ")}</span>
+        {deadline}
         {waiting && waitingLabel ? <span className="text-sm font-medium text-primary">{waitingLabel}</span> : null}
       </span>
       <ChevronRightIcon

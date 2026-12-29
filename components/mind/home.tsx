@@ -14,8 +14,7 @@ import { RecipesPanel } from "@/components/mind/recipes";
 import { LinkButton } from "@/components/mind/link-button";
 import { api } from "@/convex/_generated/api";
 import { dateKey, dateTimeFormatter, daysBetween } from "@/lib/date";
-import { dayText, deadlineText } from "@/lib/mind/format";
-import { isOverdue } from "@/lib/mind/journey";
+import { dayText } from "@/lib/mind/format";
 import { useLastDefined } from "@/lib/use-last-defined";
 
 const REFRESH_MS = 5 * 60_000;
@@ -90,14 +89,14 @@ export function MindHome() {
                         key={item.id}
                         module={item}
                         href={ownModuleHref(item)}
-                        detail={[
-                          item.date ? `${item.stageLabel}, ${dayText(item.date)}` : item.stageLabel,
-                          item.deadline &&
-                            item.required &&
-                            deadlineText(item.deadline, isOverdue(item.deadline, home.today)),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
+                        detail={
+                          item.date ? `${item.stageLabel}, ${dayText(item.date)}` : item.stageLabel
+                        }
+                        deadline={
+                          item.required ? (
+                            <DeadlineLine deadline={item.deadline} today={home.today} />
+                          ) : null
+                        }
                       />
                     ))}
                     {next ? null : (

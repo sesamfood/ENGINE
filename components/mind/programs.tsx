@@ -433,7 +433,7 @@ function ProgramDialog({
                 />
                 <FieldDescription>
                   Modulerne bliver kopieret. Lektionerne er fælles, så en rettelse i en lektion gælder
-                  alle planer, der bruger det.
+                  alle planer, der bruger den.
                 </FieldDescription>
               </Field>
             )}
