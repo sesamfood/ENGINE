@@ -426,6 +426,12 @@ async function main() {
   }
 
   const vercelEnv = (process.env.VERCEL_ENV ?? "").trim().toLowerCase();
+  const branch = process.env.VERCEL_GIT_COMMIT_REF;
+  // Vercel builds any branch as production until a new project has a production deployment.
+  if (vercelEnv === "production" && branch !== "main") {
+    throw new Error(`Refusing to deploy "${branch ?? ""}" to production, only main may.`);
+  }
+
   if (vercelEnv !== "preview") {
     runInherit("bunx", convexDeployArgs(site));
     return;
