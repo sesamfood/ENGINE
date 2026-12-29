@@ -20,7 +20,7 @@ import {
   programName,
 } from "../lib/programs";
 import { resolveTimeZone } from "../lib/timeZone";
-import { isFamilyOnly } from "../../lib/auth-permissions";
+import { isOutsideEngine } from "../../lib/auth-permissions";
 import { dateKey, zonedStart } from "../../lib/date";
 import { isAvatar } from "../../lib/family/avatar";
 import {
@@ -122,7 +122,7 @@ export const getContext = query({
       organizationName: organization?.name ?? "",
       branding,
       isTestOrganization: test !== null,
-      hasEngine: !isFamilyOnly(auth.permissions),
+      hasEngine: !isOutsideEngine(auth.permissions),
       permissions: {
         announce: auth.permissions.has("mind.announce"),
         content: auth.permissions.has("mind.content"),

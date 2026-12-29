@@ -16,7 +16,7 @@ import {
 import { getCountConfiguration } from "./lib/countWindow";
 import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
 import { avatarValidator } from "./mind/schema";
-import { isFamilyOnly } from "../lib/auth-permissions";
+import { isOutsideEngine } from "../lib/auth-permissions";
 import {
   normalizeHiddenSidebarItems,
   normalizeSidebarOrder,
@@ -88,7 +88,10 @@ export const getBootContext = query({
       activeOrganization: v.union(activeOrganizationValidator, v.null()),
       testOrganization: v.union(testOrganizationValidator, v.null()),
       organization: v.union(organizationShellValidator, v.null()),
+      // Replaced by otherSite. ENGINE builds from before SESAM HQ still read it.
       mindOnly: v.boolean(),
+      // Where people without access to ENGINE belong.
+      otherSite: v.union(v.literal("family"), v.literal("hq"), v.null()),
     }),
     v.null(),
   ),
@@ -174,13 +177,19 @@ export const getBootContext = query({
       activeOrganization,
       testOrganization,
       mindOnly: false,
+      otherSite: null,
     };
     if (!activeOrganization) return { ...base, organization: null };
 
     // One shared authorization pass instead of one per shell query.
     const auth = await getSessionOrganization(ctx, identity, found, grant);
-    if (isFamilyOnly(auth.permissions)) {
-      return { ...base, mindOnly: true, organization: null };
+    if (isOutsideEngine(auth.permissions)) {
+      return {
+        ...base,
+        mindOnly: true,
+        otherSite: auth.permissions.has("mind.use") ? ("family" as const) : ("hq" as const),
+        organization: null,
+      };
     }
     const { organizationId } = auth;
     const isPerson = isSignedInPerson(auth);

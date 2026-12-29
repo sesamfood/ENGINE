@@ -10,10 +10,11 @@ Each folder in `apps/` is a Next.js site with its own Vercel project. They share
 | --- | --- | --- |
 | ENGINE | `apps/engine` | http://localhost:3000 |
 | SESAM FAMILY | `apps/family` | http://localhost:3001 |
+| SESAM HQ | `apps/hq` | http://localhost:3002 |
 
 Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. Every project deploys Convex with its own commit before its site goes live.
 
-The sites link to each other, so set `NEXT_PUBLIC_ENGINE_URL` and `NEXT_PUBLIC_FAMILY_URL` for Production in every project. Previews find each other through `relatedProjects` in `vercel.json`. Set `FAMILY_SITE_URL` on the Convex deployment for links in e-mails and to let the site sign in.
+The sites link to each other, so set `NEXT_PUBLIC_ENGINE_URL`, `NEXT_PUBLIC_FAMILY_URL` and `NEXT_PUBLIC_HQ_URL` for Production in every project. Previews find each other through `relatedProjects` in `vercel.json`. Set `FAMILY_SITE_URL` and `HQ_SITE_URL` on the Convex deployment, so people can sign in on those sites and links in e-mails open there.
 
 ## Local development
 
@@ -23,6 +24,7 @@ Copy `.env.example` to `.env.local`, start Convex, and then start Next.js:
 bunx convex dev
 bun dev
 bun dev:family
+bun dev:hq
 ```
 
 Set the Better Auth backend variables on the relevant Convex deployment:
@@ -31,6 +33,7 @@ Set the Better Auth backend variables on the relevant Convex deployment:
 bunx convex env set BETTER_AUTH_SECRET "$(openssl rand -base64 32)"
 bunx convex env set SITE_URL http://localhost:3000
 bunx convex env set FAMILY_SITE_URL http://localhost:3001
+bunx convex env set HQ_SITE_URL http://localhost:3002
 bunx convex env set BETTER_AUTH_TRUSTED_ORIGINS "http://localhost:3000,https://admin.example.com"
 bunx convex env set RESEND_API_KEY re_...
 bunx convex env set RESEND_FROM_EMAIL "System <noreply@example.com>"

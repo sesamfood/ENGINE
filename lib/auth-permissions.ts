@@ -205,6 +205,10 @@ export const permissionCatalog = [
     ],
   },
   {
+    group: "SESAM HQ",
+    permissions: [{ id: "hq.use", label: "Bruge SESAM HQ" }],
+  },
+  {
     group: "Administration",
     permissions: [
       { id: "catalog.manage", label: "Administrere katalog" },
@@ -249,6 +253,7 @@ export const defaultRolePermissions: Record<
     (id) =>
       !id.endsWith(".settings") &&
       !id.startsWith("finance.") &&
+      !id.startsWith("hq.") &&
       id !== "mind.content" &&
       id !== "mind.payrollData" &&
       id !== "integrations.manage" &&
@@ -291,12 +296,13 @@ export function permissionsForRole(
 }
 
 /**
- * Staff with access to SESAM FAMILY and nothing else. They must never reach ENGINE. A role
- * without permissions is not one of them, because shared kiosk accounts can have that.
+ * People with access to SESAM FAMILY or SESAM HQ and nothing else. They must never reach
+ * ENGINE. A role without permissions is not one of them, because shared kiosk accounts can
+ * have that.
  */
-export function isFamilyOnly(permissions: Iterable<string>) {
+export function isOutsideEngine(permissions: Iterable<string>) {
   const ids = [...permissions];
-  return ids.length > 0 && ids.every((id) => id.startsWith("mind."));
+  return ids.length > 0 && ids.every((id) => id.startsWith("mind.") || id.startsWith("hq."));
 }
 
 export function isPermissionId(value: string): value is PermissionId {

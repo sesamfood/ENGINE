@@ -1759,15 +1759,15 @@ function SupportBanner({ className }: { className?: string }) {
   );
 }
 
-/** Staff with access to SESAM FAMILY alone never see a page in ENGINE. */
-function FamilyRedirect({ children }: { children: React.ReactNode }) {
-  const familyOnly = useShellBoot()?.data?.mindOnly;
+/** People without access to ENGINE never see a page in it. */
+function OtherSiteRedirect({ children }: { children: React.ReactNode }) {
+  const site = useShellBoot()?.data?.otherSite;
   useEffect(() => {
-    if (familyOnly) window.location.replace(siteUrls.family);
-  }, [familyOnly]);
-  if (!familyOnly) return children;
+    if (site) window.location.replace(siteUrls[site]);
+  }, [site]);
+  if (!site) return children;
   return (
-    <main className="grid min-h-screen place-items-center" aria-label="Åbner SESAM FAMILY">
+    <main className="grid min-h-screen place-items-center" aria-label={site === "hq" ? "Åbner SESAM HQ" : "Åbner SESAM FAMILY"}>
       <Spinner className="size-5" />
     </main>
   );
@@ -1882,7 +1882,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ShellBootProvider>
       <BrowserBranding />
-      <FamilyRedirect>
+      <OtherSiteRedirect>
       <OrganizationBoundary
         required={organizationRequired}
         fallback={<AppShellSkeleton label="Indlæser organisation" />}
@@ -1991,7 +1991,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </AccessBoundary>
         </OrganizationTheme>
       </OrganizationBoundary>
-      </FamilyRedirect>
+      </OtherSiteRedirect>
     </ShellBootProvider>
   );
 }

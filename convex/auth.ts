@@ -44,6 +44,7 @@ const trustedOrigins = Array.from(
   new Set([
     siteUrl,
     ...(process.env.FAMILY_SITE_URL ? [process.env.FAMILY_SITE_URL] : []),
+    ...(process.env.HQ_SITE_URL ? [process.env.HQ_SITE_URL] : []),
     ...(localLoopbackOrigin ? [localLoopbackOrigin] : []),
     ...configuredTrustedOrigins,
   ]),

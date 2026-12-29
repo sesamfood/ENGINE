@@ -24,25 +24,14 @@ import {
   createContext,
   useContext,
   useEffect,
-  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { toast } from "sonner";
 import { PixelAvatar } from "@/components/family/avatar";
 import { FamilyLogo } from "@/components/family/brand";
-import { OrganizationBoundary } from "@/components/organization-boundary";
 import { useBrandingTheme } from "@/components/organization/organization-theme";
-import { LinkButton } from "@/components/family/link-button";
+import { FullPage, NoAccess, PageSpinner, SiteShell } from "@/components/site-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import {
   Sidebar,
   SidebarContent,
@@ -59,15 +48,12 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import { resetAnalytics } from "@/lib/analytics";
-import { authClient } from "@/lib/auth-client";
 import { sidebarStartsOpen } from "@/lib/boot-script";
-import { clearLocalDrafts } from "@/lib/local-draft";
 import { familyLimited } from "@/lib/family/release";
-import { forgetPageQueries } from "@/lib/page-queries";
 import { siteUrls } from "@/lib/sites";
+
+export { PageSpinner };
 
 const familyHome = familyLimited ? "/recipes" : "/";
 
@@ -82,14 +68,6 @@ export function useFamily() {
   return family;
 }
 
-export function PageSpinner({ label = "Indlæser" }: { label?: string }) {
-  return (
-    <div className="grid min-h-60 flex-1 place-items-center" role="status" aria-label={label}>
-      <Spinner className="size-5" />
-    </div>
-  );
-}
-
 /** For pages whose subject is gone, for example right after it was deleted. */
 export function Redirect({ to }: { to: string }) {
   const router = useRouter();
@@ -97,54 +75,11 @@ export function Redirect({ to }: { to: string }) {
   return <PageSpinner />;
 }
 
-function FullPage({ children }: { children: ReactNode }) {
-  return <main className="grid min-h-svh place-items-center bg-background p-4">{children}</main>;
-}
-
 export function FamilyShell({ children }: { children: ReactNode }) {
-  const router = useRouter();
-  const [signingOut, setSigningOut] = useState(false);
-
-  async function signOut() {
-    setSigningOut(true);
-    try {
-      const result = await authClient.signOut();
-      if (result.error) throw new Error(result.error.message);
-      resetAnalytics();
-      clearLocalDrafts();
-      forgetPageQueries();
-      router.replace("/login");
-      router.refresh();
-    } catch {
-      setSigningOut(false);
-      toast.error("Du kunne ikke logges ud. Kontrollér forbindelsen");
-    }
-  }
-
-  if (signingOut) {
-    return (
-      <FullPage>
-        <PageSpinner label="Logger ud" />
-      </FullPage>
-    );
-  }
   return (
-    <OrganizationBoundary
-      required
-      fallback={
-        <FullPage>
-          <PageSpinner />
-        </FullPage>
-      }
-      withoutOrganization={
-        <NoAccess
-          message="Du er ikke med i en organisation"
-          signOut={() => void signOut()}
-        />
-      }
-    >
-      <FamilyFrame signOut={() => void signOut()}>{children}</FamilyFrame>
-    </OrganizationBoundary>
+    <SiteShell site="SESAM FAMILY">
+      {(signOut) => <FamilyFrame signOut={signOut}>{children}</FamilyFrame>}
+    </SiteShell>
   );
 }
 
@@ -162,7 +97,7 @@ function FamilyFrame({ children, signOut }: { children: ReactNode; signOut: () =
     );
   }
   if (context.status === "noAccess") {
-    return <NoAccess message={context.message} signOut={signOut} />;
+    return <NoAccess site="SESAM FAMILY" message={context.message} signOut={signOut} />;
   }
   return (
     <FamilyContext.Provider value={{ ...context, signOut }}>
@@ -172,29 +107,6 @@ function FamilyFrame({ children, signOut }: { children: ReactNode; signOut: () =
         <Navigation>{children}</Navigation>
       )}
     </FamilyContext.Provider>
-  );
-}
-
-function NoAccess({ message, signOut }: { message: string; signOut: () => void }) {
-  return (
-    <FullPage>
-      <Empty className="max-w-md">
-        <EmptyHeader>
-          <EmptyTitle>Du kan ikke åbne SESAM FAMILY</EmptyTitle>
-          <EmptyDescription>
-            {message}. Spørg din leder, hvis du mener, det er en fejl.
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <div className="flex flex-wrap justify-center gap-2">
-            <LinkButton href={siteUrls.engine}>Gå til ENGINE</LinkButton>
-            <Button type="button" variant="outline" onClick={signOut}>
-              Log ud
-            </Button>
-          </div>
-        </EmptyContent>
-      </Empty>
-    </FullPage>
   );
 }
 

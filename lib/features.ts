@@ -2,10 +2,10 @@ import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 // Manager is part of the Dashboard feature, not a switch of its own.
 // Prepplan is part of Bestilling. Økonomi follows the e-conomic integration.
-export type FeatureId = Exclude<
-  SidebarItemId,
-  "organization" | "manager" | "prepplan" | "finance"
->;
+// SESAM HQ has no page in ENGINE, so it is not in the menu.
+export type FeatureId =
+  | Exclude<SidebarItemId, "organization" | "manager" | "prepplan" | "finance">
+  | "hq";
 
 export const featureLabels = {
   dashboard: "Dashboard",
@@ -23,6 +23,7 @@ export const featureLabels = {
   count: "Count",
   employees: "Medarbejdere",
   mind: "SESAM FAMILY",
+  hq: "SESAM HQ",
 } satisfies Record<FeatureId, string>;
 
 const featurePaths = {
@@ -41,7 +42,7 @@ const featurePaths = {
   count: "/count",
   employees: "/employees",
   mind: "/mind",
-} satisfies Record<FeatureId, string>;
+} satisfies Record<Exclude<FeatureId, "hq">, string>;
 
 export function featureForPath(pathname: string): FeatureId | undefined {
   for (const { id } of sidebarItems) {
