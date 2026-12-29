@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "cd ../.. && bun run vercel:build hq",
   "relatedProjects": [
-    "prj_5HEZh3MgGEmB8Sd3cfVEJYAW642R"
+    "prj_5HEZh3MgGEmB8Sd3cfVEJYAW642R",
+    "prj_RYbc7DAfz065MRisYwFYarmQZDsG"
   ]
 }
