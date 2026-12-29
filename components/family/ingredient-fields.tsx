@@ -149,7 +149,21 @@ export function IngredientFields({
       />
       {text ? (
         <Field>
-          <FieldLabel htmlFor={`${id}-caption`}>Tekst til trinnet (valgfri)</FieldLabel>
+          <div className="flex items-center justify-between gap-2">
+            <FieldLabel htmlFor={`${id}-caption`}>Tekst til trinnet (valgfri)</FieldLabel>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Fjern tekst"
+              onClick={() => {
+                setText(false);
+                onCaption("");
+              }}
+            >
+              <XIcon />
+            </Button>
+          </div>
           <Textarea
             id={`${id}-caption`}
             value={caption}
