@@ -7,7 +7,6 @@ import { internalMutation, type MutationCtx } from "../_generated/server";
 import { MAX_SIGNOFFS } from "../lib/courses";
 import { revokeOAuthGrants } from "../mcpOAuth";
 import { getSettings } from "./access";
-import { requireMoved } from "./rename";
 import { addMonths, defaultRetention } from "../../lib/family/privacy";
 
 export const STAFF_ROLE = "family-staff";
@@ -68,11 +67,6 @@ export const acceptInvitation = internalMutation({
   args: { invitationId: v.string(), userId: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const waiting = await ctx.db
-      .query("mindEmployees")
-      .withIndex("by_invitationId", (q) => q.eq("invitationId", args.invitationId))
-      .unique();
-    if (waiting) await requireMoved(ctx, waiting.organizationId);
     const employee = await ctx.db
       .query("familyEmployees")
       .withIndex("by_invitationId", (q) => q.eq("invitationId", args.invitationId))
@@ -107,7 +101,6 @@ export async function endEmploymentForUser(
   organizationId: string,
   userId: string,
 ) {
-  await requireMoved(ctx, organizationId);
   const employees = await ctx.db
     .query("familyEmployees")
     .withIndex("by_organizationId_and_userId", (q) =>

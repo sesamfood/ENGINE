@@ -26,16 +26,12 @@ export const defaultSidebarOrder = sidebarItems.map((item) => item.id);
 
 const sidebarItemIds = new Set<string>(defaultSidebarOrder);
 
-/** SESAM FAMILY was called mind until family/rename:run renames it. */
-export const currentSidebarItemId = (id: string) => (id === "mind" ? "family" : id);
-
 export function normalizeHiddenSidebarItems(hidden: readonly string[] = []) {
-  const current = hidden.map(currentSidebarItemId);
-  return defaultSidebarOrder.filter((id) => current.includes(id));
+  return defaultSidebarOrder.filter((id) => hidden.includes(id));
 }
 
 export function normalizeSidebarOrder(order?: readonly string[]) {
-  const configured = order?.map(currentSidebarItemId).filter(
+  const configured = order?.filter(
     (id): id is SidebarItemId => sidebarItemIds.has(id),
   ) ?? [];
   const uniqueConfigured = [...new Set(configured)];

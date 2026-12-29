@@ -1,6 +1,5 @@
 import { ConvexError, v } from "convex/values";
 import {
-  currentSidebarItemId,
   defaultSidebarOrder,
   normalizeHiddenSidebarItems,
   normalizeSidebarOrder,
@@ -28,8 +27,6 @@ const sidebarItemValidator = v.union(
   v.literal("employees"),
   v.literal("family"),
   v.literal("organization"),
-  // The old id of family, in stored orders and in tabs opened before the rename.
-  v.literal("mind"),
 );
 export const sidebarOrderValidator = v.array(sidebarItemValidator);
 export const hiddenSidebarItemsValidator = v.array(sidebarItemValidator);
@@ -90,8 +87,7 @@ export const saveOrder = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const { organizationId } = await requireOrganizationAdmin(ctx);
-    const itemOrder = args.itemOrder.map(currentSidebarItemId);
-    validateOrder(itemOrder);
+    validateOrder(args.itemOrder);
     const current = await ctx.db
       .query("sidebarSettings")
       .withIndex("by_organizationId", (q) =>
@@ -99,7 +95,7 @@ export const saveOrder = mutation({
       )
       .unique();
     const data = {
-      itemOrder: normalizeSidebarOrder(itemOrder),
+      itemOrder: args.itemOrder,
       ...(args.hiddenItems && {
         hiddenItems: normalizeHiddenSidebarItems(args.hiddenItems),
       }),

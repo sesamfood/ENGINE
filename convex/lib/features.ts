@@ -27,18 +27,11 @@ export const featureIdValidator = v.union(
 
 export type FeatureId = Infer<typeof featureIdValidator>;
 
-// Rows written before a rename hold the old id until migrations.runFoodSafetyRename and
-// family/rename:run have run.
-export const storedFeatureIdValidator = v.union(
-  featureIdValidator,
-  v.literal("ownChecks"),
-  v.literal("mind"),
-);
-
-const renamedFeatures = { ownChecks: "foodSafety", mind: "family" } as const;
+// Rows written before the food safety rename hold "ownChecks" until migrations.runFoodSafetyRename runs.
+export const storedFeatureIdValidator = v.union(featureIdValidator, v.literal("ownChecks"));
 
 export function storedFeatures(features: readonly Infer<typeof storedFeatureIdValidator>[]): FeatureId[] {
-  return [...new Set(features.map((feature) => feature === "ownChecks" || feature === "mind" ? renamedFeatures[feature] : feature))];
+  return [...new Set(features.map((feature) => feature === "ownChecks" ? "foodSafety" : feature))];
 }
 
 // A missing row means the organization is active and entitled to everything.

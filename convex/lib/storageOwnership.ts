@@ -64,13 +64,6 @@ export async function getStorageReferences(
     ctx.db.query("familyMedia")
       .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
       .take(2),
-    // Keeps files alive until family/rename.ts has moved their rows.
-    ctx.db.query("mindImages")
-      .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-      .take(1),
-    ctx.db.query("mindMedia")
-      .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-      .take(2),
   ]);
 }
 

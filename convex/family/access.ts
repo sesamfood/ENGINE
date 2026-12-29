@@ -11,7 +11,6 @@ import {
 import { recordAudit } from "../lib/audit";
 import { ORGANIZATION_MEMBERSHIP_LIMIT } from "../lib/memberLifecycle";
 import type { PermissionId } from "../../lib/auth-permissions";
-import { requireMoved } from "./rename";
 
 type Ctx = QueryCtx | MutationCtx;
 type FamilyPermission = Extract<PermissionId, `family.${string}`>;
@@ -41,7 +40,6 @@ export async function requireFamily(
   if (!auth.permissions.has("family.use") || !auth.permissions.has(permission)) {
     throw new ConvexError("Du har ikke adgang");
   }
-  await requireMoved(ctx, auth.organizationId);
   return auth;
 }
 
