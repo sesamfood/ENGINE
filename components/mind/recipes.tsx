@@ -2,6 +2,7 @@
 
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
+import type { FunctionReturnType } from "convex/server";
 import { ArrowRightIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
@@ -28,6 +29,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { applyOrder } from "@/lib/mind/recipes";
 
 export function MindRecipes() {
   const mind = useMind();
@@ -97,7 +99,7 @@ function NewRecipe({
           <DialogHeader>
             <DialogTitle>Ny opskrift</DialogTitle>
             <DialogDescription>
-              Opskriften får produktets navn og billede. Et produkt kan have én opskrift.
+              Opskriften får produktets navn, billede og ingredienser. Et produkt kan have én opskrift.
             </DialogDescription>
           </DialogHeader>
           <Field>
@@ -141,11 +143,22 @@ export function MindRecipe({ recipeId }: { recipeId: string }) {
 
 export function MindRecipeEditor({ recipeId }: { recipeId: string }) {
   const recipe = useQuery(api.mind.recipes.get, { recipeId });
+  if (recipe === undefined) return <PageSpinner />;
+  if (recipe === null || !recipe.canEdit) return <Redirect to="/mind/recipes" />;
+  return <RecipeEditor key={recipe.id} recipe={recipe} />;
+}
+
+function RecipeEditor({
+  recipe,
+}: {
+  recipe: NonNullable<FunctionReturnType<typeof api.mind.recipes.get>>;
+}) {
   const save = useMutation(api.mind.recipes.save);
   const remove = useMutation(api.mind.recipes.remove);
   const { run } = useSave();
-  if (recipe === undefined) return <PageSpinner />;
-  if (recipe === null || !recipe.canEdit) return <Redirect to="/mind/recipes" />;
+  const productOrder = recipe.ingredients.map((item) => item.productId);
+  // The order these edits build on, so a save only changes the product when they were moved here.
+  const [order, setOrder] = useState(productOrder);
   return (
     <ContentEditor
       saved={recipe}
@@ -156,21 +169,32 @@ export function MindRecipeEditor({ recipeId }: { recipeId: string }) {
       groups={[{ title: "Hvert trin fylder én skærm", types: ["image", "video", "text"] }]}
       preview={recipeCover(recipe)}
       recipe
-      onSave={({ status, blocks, expectedUpdatedAt }) =>
-        save({
+      onSave={async ({ status, blocks, expectedUpdatedAt }) => {
+        const steps = blocks.filter(
+          (block) =>
+            block.type === "ingredient" ||
+            block.type === "text" ||
+            block.type === "image" ||
+            block.type === "video",
+        );
+        const ids = steps.flatMap((step) => (step.type === "ingredient" ? [step.productId] : []));
+        // With the ingredients the product got since.
+        const base = applyOrder(productOrder, (id) => id, order);
+        const moved = applyOrder(base, (id) => id, ids).some((id, index) => id !== base[index]);
+        await save({
           recipeId: recipe.id,
           expectedUpdatedAt,
           status,
-          blocks: blocks.filter(
-            (block) => block.type === "text" || block.type === "image" || block.type === "video",
-          ),
-        })
-      }
+          blocks: steps,
+          reorderIngredients: moved,
+        });
+        setOrder(applyOrder(productOrder, (id) => id, ids));
+      }}
       actions={({ busy }) => (
         <ConfirmButton
           disabled={busy}
           title="Vil du slette opskriften?"
-          description="Billeder, videoer og tekst forsvinder. Produktet bliver ikke slettet."
+          description="Billeder, videoer og tekst forsvinder. Produktet og dets ingredienser bliver ikke slettet."
           confirm="Slet opskrift"
           onConfirm={() =>
             run(() => remove({ recipeId: recipe.id }), {

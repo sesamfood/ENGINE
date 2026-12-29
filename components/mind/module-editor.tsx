@@ -183,7 +183,14 @@ function Editor({ training }: { training: Training }) {
         save({
           moduleId: training.id,
           expectedUpdatedAt,
-          content: { title, summary, minutes: count, required, status, blocks },
+          content: {
+            title,
+            summary,
+            minutes: count,
+            required,
+            status,
+            blocks: blocks.filter((block) => block.type !== "ingredient"),
+          },
         })
       }
       actions={({ busy, dirty }) => (

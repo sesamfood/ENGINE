@@ -4,7 +4,8 @@ import type { FunctionArgs } from "convex/server";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ImageField } from "@/components/mind/image-field";
-import type { ModuleFiles } from "@/components/mind/module-blocks";
+import { IngredientFields, type IngredientBlock } from "@/components/mind/ingredient-fields";
+import type { ModuleFiles, RecipeBlock } from "@/components/mind/module-blocks";
 import { VideoField } from "@/components/mind/video-field";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -17,10 +18,11 @@ import type { Id } from "@/convex/_generated/dataModel";
 const MAX_ITEMS = 40;
 const MAX_CHOICES = 6;
 
-export type Block = FunctionArgs<
-  typeof api.mind.content.saveModule
->["content"]["blocks"][number];
-export type BlockType = Block["type"];
+export type Block =
+  | FunctionArgs<typeof api.mind.content.saveModule>["content"]["blocks"][number]
+  | RecipeBlock;
+/** Blocks written from scratch. Ingredients come from the product. */
+export type BlockType = Exclude<Block["type"], "ingredient">;
 type FileBlock = Extract<Block, { type: "image" | "video" }>;
 type WithoutFile<T> = T extends FileBlock
   ? Omit<T, "storageId"> & { storageId: Id<"_storage"> | null }
@@ -70,6 +72,14 @@ export function newBlock(type: BlockType): DraftBlock {
       return { id, type, label: "", url: "" };
   }
 }
+
+export const newIngredientBlock = (productId: Id<"products">): IngredientBlock => ({
+  id: crypto.randomUUID(),
+  type: "ingredient",
+  productId,
+  caption: "",
+  media: [],
+});
 
 /** Keeps at least one row, so an untouched list still shows as missing. */
 function keepFilled<T>(items: T[], isEmpty: (item: T) => boolean) {
@@ -141,6 +151,8 @@ export function blockProblem(block: DraftBlock, recipe = false): string | null {
           : null;
     case "video":
       return block.storageId ? null : "Vælg en video";
+    case "ingredient":
+      return null;
     case "link":
       return blank(block.label)
         ? "Skriv en tekst til knappen"
@@ -168,7 +180,10 @@ export function BlockFields({
   showProblems: boolean;
   /** Pictures and videos get a step text instead of a caption and a description. */
   recipe?: boolean;
-  onChange: (patch: Record<string, unknown>) => void;
+  /** A function gets the newest block. */
+  onChange: (
+    patch: Record<string, unknown> | ((block: DraftBlock) => Record<string, unknown>),
+  ) => void;
   /** Called with the quiz question being edited. */
   onShowItem: (index: number) => void;
   onUploading: (busy: boolean) => void;
@@ -286,6 +301,21 @@ export function BlockFields({
               ? stepText(block.caption)
               : line("caption", "Videotekst (valgfri)", block.caption, 300)}
           </FieldGroup>
+        );
+      case "ingredient":
+        return (
+          <IngredientFields
+            block={block}
+            files={files}
+            onFile={onFile}
+            onUploading={onUploading}
+            onCaption={(caption) => onChange({ caption })}
+            onMedia={(change) =>
+              onChange((current) =>
+                current.type === "ingredient" ? { media: change(current.media) } : {},
+              )
+            }
+          />
         );
       case "checklist": {
         const { items } = block;

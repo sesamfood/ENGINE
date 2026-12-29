@@ -7,6 +7,7 @@ import { Duration, StageTag } from "@/components/mind/brand";
 import { useMind } from "@/components/mind/mind-shell";
 import {
   ModuleBlockView,
+  type Ingredient,
   type ModuleBlock,
   type ModuleFiles,
 } from "@/components/mind/module-blocks";
@@ -28,6 +29,8 @@ export type PlayerModule = {
   coverUrl?: string | null;
   blocks: ModuleBlock[];
   images: ModuleFiles;
+  /** Recipes only. */
+  ingredients?: Ingredient[];
 };
 /** The choices land one after the other. */
 const entryDelays = ["", "delay-75", "delay-150", "delay-200", "delay-250", "delay-300"];
@@ -179,6 +182,7 @@ export function ModulePlayer({
               <ModuleBlockView
                 block={step.block}
                 files={training.images}
+                ingredients={training.ingredients}
                 recipe={recipe}
                 point={(id, text) => (
                   <li key={id} className="flex items-start gap-3 py-2 text-base leading-relaxed">

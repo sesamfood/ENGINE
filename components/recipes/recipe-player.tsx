@@ -5,6 +5,7 @@ import { XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LinkButton } from "@/components/mind/link-button";
+import { formatAmount } from "@/components/mind/module-blocks";
 import { ModulePlayer, type PlayerModule } from "@/components/mind/module-player";
 import type { api } from "@/convex/_generated/api";
 import { newPlayerState } from "@/lib/mind/player";
@@ -14,10 +15,14 @@ type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
 export function recipeCover(recipe: Recipe): Omit<PlayerModule, "blocks" | "images"> {
   return {
     title: recipe.name,
-    summary: "",
+    summary:
+      recipe.recipeYield && recipe.blocks.some((block) => block.type === "ingredient")
+        ? `Mængderne er til ${formatAmount(recipe.recipeYield)}`
+        : "",
     minutes: 0,
     stageLabel: recipe.categoryName || null,
     coverUrl: recipe.imageUrl,
+    ingredients: recipe.ingredients,
   };
 }
 

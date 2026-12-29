@@ -82,8 +82,23 @@ export const moduleBlockValidator = v.union(
   linkBlockValidator,
 );
 
+// An ingredient of the recipe's product. Name and amount are read from the product.
+export const ingredientBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("ingredient"),
+  productId: v.id("products"),
+  caption: v.string(),
+  media: v.array(
+    v.object({
+      kind: v.union(v.literal("image"), v.literal("video")),
+      storageId: v.id("_storage"),
+    }),
+  ),
+});
+
 // Recipes have no questions or sign-off, only something to read and look at.
 export const recipeBlockValidator = v.union(
+  ingredientBlockValidator,
   textBlockValidator,
   imageBlockValidator,
   videoBlockValidator,
