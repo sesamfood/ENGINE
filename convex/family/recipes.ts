@@ -58,7 +58,14 @@ export const get = query({
 export const productOptions = query({
   args: {},
   returns: v.union(
-    v.array(v.object({ id: v.id("products"), name: v.string(), categoryName: v.string() })),
+    v.array(
+      v.object({
+        id: v.id("products"),
+        name: v.string(),
+        categoryName: v.string(),
+        hasSalesPrice: v.boolean(),
+      }),
+    ),
     v.null(),
   ),
   handler: async (ctx) => {
@@ -93,6 +100,7 @@ export const productOptions = query({
         id: product._id,
         name: product.name,
         categoryName: categoryNames.get(product.categoryId) ?? "",
+        hasSalesPrice: product.salesPrice !== undefined,
       }));
   },
 });
