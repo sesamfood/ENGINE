@@ -5,6 +5,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
+  BookOpenTextIcon,
   FlaskConicalIcon,
   HouseIcon,
   ImagesIcon,
@@ -63,6 +64,7 @@ import { pauseSessionRecording, resetAnalytics } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 import { sidebarStartsOpen } from "@/lib/boot-script";
 import { clearLocalDrafts } from "@/lib/local-draft";
+import { mindLimited } from "@/lib/mind/release";
 import { forgetPageQueries } from "@/lib/page-queries";
 
 type Context = FunctionReturnType<typeof api.mind.journey.getContext>;
@@ -167,7 +169,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
-      {pathname === "/mind/welcome" || /^\/mind\/modules\/[^/]+\/start$/.test(pathname) ? (
+      {pathname === "/mind/welcome" || /^\/mind\/(modules\/[^/]+\/start|recipes\/[^/]+)$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
       ) : isMedia ? (
         <MediaFrame>{children}</MediaFrame>
@@ -245,20 +247,23 @@ function useNavigation() {
     icon,
     active: href === "/mind" ? pathname === href : pathname.startsWith(href),
   });
+  const recipes = item("/mind/recipes", "Opskrifter", BookOpenTextIcon);
+  const media = item("/mind/media", "Medier", ImagesIcon);
+  if (mindLimited) {
+    return { main: [recipes], manage: mind.permissions.content ? [media] : [] };
+  }
   return {
     main: [
       item("/mind", "Hjem", HouseIcon),
       item("/mind/journey", "Mind Camp", MapIcon),
+      recipes,
       item("/mind/profile", "Profil", UserRoundIcon),
     ],
     manage: [
       ...(mind.showTeam ? [item("/mind/team", "Medarbejdere", UsersRoundIcon)] : []),
       ...(mind.permissions.announce ? [item("/mind/announcements", "Nyheder", MegaphoneIcon)] : []),
       ...(mind.permissions.content
-        ? [
-            item("/mind/program", "Onboardingplan", NotebookPenIcon),
-            item("/mind/media", "Medier", ImagesIcon),
-          ]
+        ? [item("/mind/program", "Onboardingplan", NotebookPenIcon), media]
         : []),
       ...(mind.permissions.settings
         ? [item("/mind/settings", "Databeskyttelse", ShieldCheckIcon)]
@@ -304,6 +309,7 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/team/new")) return mind.permissions.people;
   if (pathname.startsWith("/mind/team")) return mind.showTeam;
   if (pathname.startsWith("/mind/announcements")) return mind.permissions.announce;
+  if (pathname.startsWith("/mind/recipes/")) return mind.permissions.content;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
@@ -400,14 +406,16 @@ function Navigation({ children }: { children: ReactNode }) {
               <MindLogo />
             </Link>
           </div>
-          <Link
-            href="/mind/profile"
-            className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
-          >
-            <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
-            <span className="sr-only sm:hidden">Profil</span>
-            <PixelAvatar config={mind.avatar} className="size-12" />
-          </Link>
+          {mindLimited ? null : (
+            <Link
+              href="/mind/profile"
+              className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
+            >
+              <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
+              <span className="sr-only sm:hidden">Profil</span>
+              <PixelAvatar config={mind.avatar} className="size-12" />
+            </Link>
+          )}
         </header>
         {mind.isTestOrganization ? (
           <div className="px-4 pt-4">

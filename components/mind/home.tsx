@@ -10,6 +10,7 @@ import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { NextModule, ownModuleHref } from "@/components/mind/journey";
 import { ModuleRow } from "@/components/mind/module-row";
 import { PixelAvatar } from "@/components/mind/avatar";
+import { RecipesPanel } from "@/components/mind/recipes";
 import { LinkButton } from "@/components/mind/link-button";
 import { api } from "@/convex/_generated/api";
 import { dateKey, dateTimeFormatter, daysBetween } from "@/lib/date";
@@ -106,6 +107,7 @@ export function MindHome() {
               )}
             </MindPanel>
           ) : null}
+          <RecipesPanel />
           {mind.showTeam ? <TeamPanel /> : null}
         </div>
 

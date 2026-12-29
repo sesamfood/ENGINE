@@ -5,6 +5,7 @@ export const sidebarItems = [
   { id: "woltOrders", label: "Wolt-ordrer" },
   { id: "ordering", label: "Bestilling" },
   { id: "prepplan", label: "Prepplan" },
+  { id: "recipes", label: "Opskrifter" },
   { id: "transfers", label: "Transfer" },
   { id: "invoices", label: "Salg" },
   { id: "expenses", label: "Udgift" },
@@ -42,6 +43,9 @@ export function normalizeSidebarOrder(order?: readonly string[]) {
     missing.includes("manager") && configured.includes("dashboard");
   const addPrepplanAfterOrdering =
     missing.includes("prepplan") && configured.includes("ordering");
+  const addRecipesAfterPrepplan =
+    missing.includes("recipes") &&
+    (configured.includes("prepplan") || addPrepplanAfterOrdering);
   const addInvoicesAfterTransfers =
     missing.includes("invoices") && configured.includes("transfers");
   const addGoodsReceiptsAfterTransfers =
@@ -56,7 +60,10 @@ export function normalizeSidebarOrder(order?: readonly string[]) {
         ? ["manager" as const]
         : []),
       ...(id === "ordering" && addPrepplanAfterOrdering
-        ? ["prepplan" as const]
+        ? ["prepplan" as const, ...(addRecipesAfterPrepplan ? ["recipes" as const] : [])]
+        : []),
+      ...(id === "prepplan" && addRecipesAfterPrepplan
+        ? ["recipes" as const]
         : []),
       ...(id === "transfers" && addInvoicesAfterTransfers
         ? ["invoices" as const]
@@ -73,6 +80,7 @@ export function normalizeSidebarOrder(order?: readonly string[]) {
         id !== "dashboard" &&
         !(id === "manager" && addManagerAfterDashboard) &&
         !(id === "prepplan" && addPrepplanAfterOrdering) &&
+        !(id === "recipes" && addRecipesAfterPrepplan) &&
         !(id === "invoices" && addInvoicesAfterTransfers) &&
         !(id === "goodsReceipts" && addGoodsReceiptsAfterTransfers) &&
         !(id === "finance" && addFinanceAfterExpenses),

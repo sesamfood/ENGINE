@@ -106,7 +106,7 @@ export function withoutEmptyRows(block: DraftBlock): DraftBlock {
 }
 
 /** What stops the block from being saved, in the order the fields are shown. */
-export function blockProblem(block: DraftBlock): string | null {
+export function blockProblem(block: DraftBlock, recipe = false): string | null {
   const blank = (value: string) => !value.trim();
   switch (block.type) {
     case "text":
@@ -136,7 +136,7 @@ export function blockProblem(block: DraftBlock): string | null {
     case "image":
       return !block.storageId
         ? "Vælg et billede"
-        : blank(block.alt)
+        : blank(block.alt) && !recipe
           ? "Skriv en billedbeskrivelse"
           : null;
     case "video":
@@ -155,6 +155,7 @@ export function BlockFields({
   files,
   focus,
   showProblems,
+  recipe = false,
   onChange,
   onShowItem,
   onUploading,
@@ -165,6 +166,8 @@ export function BlockFields({
   /** Puts the cursor in the first field when the block opens. */
   focus: boolean;
   showProblems: boolean;
+  /** Pictures and videos get a step text instead of a caption and a description. */
+  recipe?: boolean;
   onChange: (patch: Record<string, unknown>) => void;
   /** Called with the quiz question being edited. */
   onShowItem: (index: number) => void;
@@ -201,11 +204,12 @@ export function BlockFields({
         value={value}
         maxLength={maxLength}
         rows={rows}
-        aria-invalid={showProblems && !value.trim()}
+        aria-invalid={showProblems && !value.trim() && !label.includes("valgfri")}
         onChange={(event) => onChange({ [key]: event.target.value })}
       />
     </Field>
   );
+  const stepText = (value: string) => area("caption", "Tekst til trinnet (valgfri)", value, 300, 3);
   const setFile = (storageId: Id<"_storage"> | null, file: Blob | null) => {
     if (storageId && file) onFile(storageId, file);
     onChange({ storageId });
@@ -253,14 +257,20 @@ export function BlockFields({
               onChange={setFile}
               onBusy={onUploading}
             />
-            {line(
-              "alt",
-              "Billedbeskrivelse",
-              block.alt,
-              200,
-              "Læses højt for dem, der ikke kan se billedet.",
+            {recipe ? (
+              stepText(block.caption)
+            ) : (
+              <>
+                {line(
+                  "alt",
+                  "Billedbeskrivelse",
+                  block.alt,
+                  200,
+                  "Læses højt for dem, der ikke kan se billedet.",
+                )}
+                {line("caption", "Billedtekst (valgfri)", block.caption, 300)}
+              </>
             )}
-            {line("caption", "Billedtekst (valgfri)", block.caption, 300)}
           </FieldGroup>
         );
       case "video":
@@ -272,7 +282,9 @@ export function BlockFields({
               onChange={setFile}
               onBusy={onUploading}
             />
-            {line("caption", "Videotekst (valgfri)", block.caption, 300)}
+            {recipe
+              ? stepText(block.caption)
+              : line("caption", "Videotekst (valgfri)", block.caption, 300)}
           </FieldGroup>
         );
       case "checklist": {

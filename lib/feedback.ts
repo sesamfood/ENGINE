@@ -18,6 +18,13 @@ export const feedbackAreas = [
     permissions: ["dashboard.view"],
   },
   {
+    id: "recipes",
+    englishLabel: "Recipes",
+    label: "Opskrifter",
+    pathPrefix: "/recipes",
+    permissions: ["recipes.view"],
+  },
+  {
     id: "transfers",
     englishLabel: "Transfers",
     label: "Transfer",

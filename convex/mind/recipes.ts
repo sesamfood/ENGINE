@@ -1,0 +1,188 @@
+import { ConvexError, v, type Infer } from "convex/values";
+import type { Id } from "../_generated/dataModel";
+import { mutation, query, type MutationCtx } from "../_generated/server";
+import {
+  deleteRecipe,
+  loadRecipe,
+  loadRecipes,
+  MAX_RECIPES,
+  recipeSummaryValidator,
+  recipeValidator,
+} from "../lib/recipes";
+import { requireMind } from "./access";
+import { cleanBlock, fileIds, MAX_BLOCKS, requireEditor } from "./content";
+import { syncImages } from "./images";
+import { moduleStatusValidator, recipeBlockValidator } from "./schema";
+
+const MAX_PRODUCTS = 2_000;
+
+export const list = query({
+  args: {},
+  returns: v.array(recipeSummaryValidator),
+  handler: async (ctx) => {
+    const auth = await requireMind(ctx);
+    return await loadRecipes(ctx, auth.organizationId, auth.permissions.has("mind.content"));
+  },
+});
+
+export const get = query({
+  args: { recipeId: v.string() },
+  returns: v.union(recipeValidator, v.null()),
+  handler: async (ctx, args) => {
+    const auth = await requireMind(ctx);
+    return await loadRecipe(
+      ctx,
+      auth.organizationId,
+      args.recipeId,
+      auth.permissions.has("mind.content"),
+    );
+  },
+});
+
+/** Active products that do not have a recipe yet. Null when the user may not add one. */
+export const productOptions = query({
+  args: {},
+  returns: v.union(
+    v.array(v.object({ id: v.id("products"), name: v.string(), categoryName: v.string() })),
+    v.null(),
+  ),
+  handler: async (ctx) => {
+    const auth = await requireMind(ctx, "mind.content");
+    if (!auth.locationScope.all) return null;
+    const { organizationId } = auth;
+    const [products, recipes, categories] = await Promise.all([
+      ctx.db
+        .query("products")
+        .withIndex("by_organizationId_and_status_and_normalizedName", (q) =>
+          q.eq("organizationId", organizationId).eq("status", "active"),
+        )
+        .take(MAX_PRODUCTS),
+      ctx.db
+        .query("mindRecipes")
+        .withIndex("by_organizationId_and_productId", (q) =>
+          q.eq("organizationId", organizationId),
+        )
+        .take(MAX_RECIPES),
+      ctx.db
+        .query("categories")
+        .withIndex("by_organizationId_and_normalizedName", (q) =>
+          q.eq("organizationId", organizationId),
+        )
+        .take(MAX_PRODUCTS),
+    ]);
+    const taken = new Set(recipes.map((recipe) => recipe.productId));
+    const categoryNames = new Map(categories.map((row) => [row._id, row.name]));
+    return products
+      .filter((product) => !taken.has(product._id))
+      .map((product) => ({
+        id: product._id,
+        name: product.name,
+        categoryName: categoryNames.get(product.categoryId) ?? "",
+      }));
+  },
+});
+
+export const create = mutation({
+  args: { productId: v.id("products") },
+  returns: v.id("mindRecipes"),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    const { organizationId } = auth;
+    const product = await ctx.db.get("products", args.productId);
+    if (product?.organizationId !== organizationId || product.status !== "active") {
+      throw new ConvexError("Produktet blev ikke fundet");
+    }
+    const recipes = await ctx.db
+      .query("mindRecipes")
+      .withIndex("by_organizationId_and_productId", (q) => q.eq("organizationId", organizationId))
+      .take(MAX_RECIPES);
+    if (recipes.some((recipe) => recipe.productId === product._id)) {
+      throw new ConvexError("Produktet har allerede en opskrift");
+    }
+    if (recipes.length >= MAX_RECIPES) {
+      throw new ConvexError(`Der kan højst være ${MAX_RECIPES} opskrifter`);
+    }
+    return await ctx.db.insert("mindRecipes", {
+      organizationId,
+      productId: product._id,
+      status: "draft",
+      blocks: [],
+      updatedAt: Date.now(),
+      updatedByName: auth.userName,
+    });
+  },
+});
+
+async function getOwnRecipe(
+  ctx: MutationCtx,
+  organizationId: string,
+  recipeId: Id<"mindRecipes">,
+) {
+  const row = await ctx.db.get("mindRecipes", recipeId);
+  if (!row || row.organizationId !== organizationId) {
+    throw new ConvexError("Opskriften blev ikke fundet");
+  }
+  return row;
+}
+
+export const save = mutation({
+  args: {
+    recipeId: v.id("mindRecipes"),
+    expectedUpdatedAt: v.number(),
+    status: moduleStatusValidator,
+    blocks: v.array(recipeBlockValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    const row = await getOwnRecipe(ctx, auth.organizationId, args.recipeId);
+    if (row.updatedAt !== args.expectedUpdatedAt) {
+      throw new ConvexError(
+        `${row.updatedByName} har rettet opskriften imens. Genindlæs siden for at se ændringerne`,
+      );
+    }
+    if (args.blocks.length > MAX_BLOCKS) {
+      throw new ConvexError(`En opskrift kan højst have ${MAX_BLOCKS} trin`);
+    }
+    if (args.status === "published" && !args.blocks.length) {
+      throw new ConvexError("Tilføj indhold, før du udgiver opskriften");
+    }
+    const product = await ctx.db.get("products", row.productId);
+    const blocks = args.blocks.map(
+      (block) =>
+        cleanBlock(
+          block.type === "image"
+            ? // The text beside the picture also describes it to those who cannot see it.
+              { ...block, alt: (block.caption.trim() || product?.name || "Trin").slice(0, 200) }
+            : block,
+        ) as Infer<typeof recipeBlockValidator>,
+    );
+    if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
+      throw new ConvexError("To trin har samme id. Genindlæs siden, og prøv igen");
+    }
+    await ctx.db.patch("mindRecipes", row._id, {
+      status: args.status,
+      blocks,
+      updatedAt: Date.now(),
+      updatedByName: auth.userName,
+    });
+    await syncImages(
+      ctx,
+      auth.organizationId,
+      row._id,
+      fileIds(blocks, "image"),
+      fileIds(blocks, "video"),
+    );
+    return null;
+  },
+});
+
+export const remove = mutation({
+  args: { recipeId: v.id("mindRecipes") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    await deleteRecipe(ctx, await getOwnRecipe(ctx, auth.organizationId, args.recipeId));
+    return null;
+  },
+});

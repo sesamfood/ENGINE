@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { LinkButton } from "@/components/mind/link-button";
+import { cn } from "@/lib/utils";
 import type { api } from "@/convex/_generated/api";
 
 export type ModuleBlock = NonNullable<
@@ -15,15 +16,32 @@ function Heading({ children }: { children: ReactNode }) {
   return <h2 className="text-lg font-semibold">{children}</h2>;
 }
 
+function Caption({ recipe, children }: { recipe: boolean; children: ReactNode }) {
+  return (
+    <figcaption
+      className={
+        recipe
+          ? "text-lg leading-relaxed wrap-break-word whitespace-pre-line"
+          : "text-sm text-muted-foreground"
+      }
+    >
+      {children}
+    </figcaption>
+  );
+}
+
 /** One block of a module. The caller decides how sign-off points look. */
 export function ModuleBlockView({
   block,
   files,
   point,
+  recipe = false,
 }: {
   block: Exclude<ModuleBlock, { type: "quiz" }>;
   files: ModuleFiles;
   point: (itemId: string, content: ReactNode) => ReactNode;
+  /** In a recipe the text beside a picture or video is the step itself. */
+  recipe?: boolean;
 }) {
   const fileUrl =
     "storageId" in block
@@ -34,7 +52,12 @@ export function ModuleBlockView({
       return (
         <section className="flex max-w-3xl flex-col gap-2">
           {block.heading ? <Heading>{block.heading}</Heading> : null}
-          <p className="text-base leading-relaxed wrap-break-word whitespace-pre-line">
+          <p
+            className={cn(
+              "leading-relaxed wrap-break-word whitespace-pre-line",
+              recipe ? "text-lg" : "text-base",
+            )}
+          >
             {block.body}
           </p>
         </section>
@@ -97,9 +120,16 @@ export function ModuleBlockView({
       return fileUrl ? (
         <figure className="flex flex-col gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URL */}
-          <img src={fileUrl} alt={block.alt} className="w-full rounded-2xl" />
+          <img
+            src={fileUrl}
+            alt={block.alt}
+            className={cn(
+              "w-full rounded-2xl",
+              recipe && "max-h-(--spacing-product-picker) object-contain",
+            )}
+          />
           {block.caption ? (
-            <figcaption className="text-sm text-muted-foreground">{block.caption}</figcaption>
+            <Caption recipe={recipe}>{block.caption}</Caption>
           ) : null}
         </figure>
       ) : null;
@@ -110,12 +140,15 @@ export function ModuleBlockView({
             src={fileUrl}
             controls
             playsInline
+            autoPlay={recipe}
+            muted={recipe}
+            loop={recipe}
             preload="metadata"
             aria-label={block.caption || "Video"}
             className="max-h-(--spacing-product-picker) w-full rounded-2xl bg-muted"
           />
           {block.caption ? (
-            <figcaption className="text-sm text-muted-foreground">{block.caption}</figcaption>
+            <Caption recipe={recipe}>{block.caption}</Caption>
           ) : null}
         </figure>
       ) : null;

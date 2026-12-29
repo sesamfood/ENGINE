@@ -2,6 +2,7 @@
 
 import {
   ArrowRightLeftIcon,
+  BookOpenTextIcon,
   Building2Icon,
   CalendarClockIcon,
   ChartNoAxesCombinedIcon,
@@ -139,6 +140,14 @@ const categories: AdministrationCategory[] = [
         href: "/administration/ordering",
         feature: "ordering",
         icon: ShoppingCartIcon,
+        permissions: ["organization.settings"],
+      },
+      {
+        title: "Opskrifter",
+        description: "Slå Opskrifter til eller fra for organisationen.",
+        href: "/administration/recipes",
+        feature: "recipes",
+        icon: BookOpenTextIcon,
         permissions: ["organization.settings"],
       },
       {

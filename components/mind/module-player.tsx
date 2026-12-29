@@ -24,6 +24,8 @@ export type PlayerModule = {
   summary: string;
   minutes: number;
   stageLabel: string | null;
+  /** Shown on the first screen. */
+  coverUrl?: string | null;
   blocks: ModuleBlock[];
   images: ModuleFiles;
 };
@@ -48,6 +50,8 @@ export function ModulePlayer({
   onChange,
   onFinish,
   finishing = false,
+  finishLabel = "Afslut modul",
+  recipe = false,
   exit,
   children,
 }: {
@@ -56,6 +60,9 @@ export function ModulePlayer({
   onChange: (state: PlayerState) => void;
   onFinish: (missedIds: string[]) => void;
   finishing?: boolean;
+  finishLabel?: string;
+  /** Shows the text beside pictures in full size and plays videos right away. */
+  recipe?: boolean;
   exit?: ReactNode;
   children: ReactNode;
 }) {
@@ -136,7 +143,7 @@ export function ModulePlayer({
                 size="lg"
                 tone={right ? "success" : "default"}
                 className="w-full"
-                aria-label="Fremgang i modulet"
+                aria-label="Fremgang"
               />
             </div>
             <span className="text-sm text-muted-foreground tabular-nums">
@@ -169,6 +176,7 @@ export function ModulePlayer({
               <ModuleBlockView
                 block={step.block}
                 files={training.images}
+                recipe={recipe}
                 point={(id, text) => (
                   <li key={id} className="flex items-start gap-3 py-2 text-base leading-relaxed">
                     <span className="flex h-7 items-center">
@@ -250,7 +258,7 @@ export function ModulePlayer({
                     : checking
                       ? "Tjek svar"
                       : last
-                        ? "Afslut modul"
+                        ? finishLabel
                         : "Næste"}
                   {finishing || checking ? null : <ArrowRightIcon data-icon="inline-end" />}
                 </Button>
@@ -323,6 +331,14 @@ function Cover({ training }: { training: PlayerModule }) {
       <h1 className="text-4xl leading-none font-extrabold tracking-tight wrap-break-word hyphens-auto text-primary uppercase">
         {training.title}
       </h1>
+      {training.coverUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+        <img
+          src={training.coverUrl}
+          alt=""
+          className="aspect-4/3 max-h-(--spacing-product-picker) w-full rounded-2xl object-cover"
+        />
+      ) : null}
       {training.summary ? <p className="text-lg">{training.summary}</p> : null}
       {questions || points ? (
         <p className="text-muted-foreground">

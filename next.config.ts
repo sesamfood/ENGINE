@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-import { mindMediaOnly } from "./lib/mind/release";
+import { mindLimited } from "./lib/mind/release";
 
 const repositoryRoot = path.resolve(".");
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -36,16 +36,16 @@ const nextConfig: NextConfig = {
         destination: "/administration/food-safety",
         permanent: true,
       },
-      ...(mindMediaOnly
+      ...(mindLimited
         ? [
             {
               source: "/mind",
-              destination: "/mind/media",
+              destination: "/mind/recipes",
               permanent: false,
             },
             {
-              source: "/mind/:path((?!media$|manifest\\.webmanifest$).*)",
-              destination: "/mind/media",
+              source: "/mind/:path((?!media$|recipes$|recipes/|manifest\\.webmanifest$).*)",
+              destination: "/mind/recipes",
               permanent: false,
             },
           ]
