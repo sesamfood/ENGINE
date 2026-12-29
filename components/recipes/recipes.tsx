@@ -24,12 +24,17 @@ function NoAccess() {
 
 export function Recipes() {
   const access = useAccess();
-  const kioskMode = Boolean(useKiosk()?.kioskModeEnabled);
+  const kiosk = useKiosk();
   const canView = usePermission("recipes.view", "recipes.view");
   const canUseMind = usePermission("mind.use");
   const canEditContent = usePermission("mind.content");
   const canEdit =
-    canUseMind && canEditContent && !kioskMode && !access?.disabledFeatures.includes("mind");
+    canUseMind &&
+    canEditContent &&
+    access?.locationScope.all &&
+    !kiosk?.kioskModeEnabled &&
+    !kiosk?.isKioskAccount &&
+    !access.disabledFeatures.includes("mind");
   const recipes = useQuery(api.recipes.list, canView ? {} : "skip");
   return (
     <>

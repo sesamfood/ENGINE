@@ -67,6 +67,8 @@ import { clearLocalDrafts } from "@/lib/local-draft";
 import { mindLimited } from "@/lib/mind/release";
 import { forgetPageQueries } from "@/lib/page-queries";
 
+const mindHome = mindLimited ? "/mind/recipes" : "/mind";
+
 type Context = FunctionReturnType<typeof api.mind.journey.getContext>;
 type Mind = Extract<Context, { status: "ready" }> & { signOut: () => void };
 
@@ -169,7 +171,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
-      {pathname === "/mind/welcome" || /^\/mind\/(modules\/[^/]+\/start|recipes\/[^/]+)$/.test(pathname) ? (
+      {pathname === "/mind/welcome" || /^\/mind\/(modules\/[^/]+\/start|recipes\/[^/]+)\/?$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
       ) : isMedia ? (
         <MediaFrame>{children}</MediaFrame>
@@ -211,13 +213,17 @@ function NoAccess({
   );
 }
 
-/** The media page stands alone, in ENGINE's style and without the MIND navigation. */
+/** The media page stands alone, in ENGINE's style and without the MIND sidebar. */
 function MediaFrame({ children }: { children: ReactNode }) {
   const mind = useMind();
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-40 border-b bg-background">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center px-4 sm:px-6">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-2 px-4 sm:px-6">
+          <LinkButton href={mindHome} variant="outline" size="lg">
+            <ArrowLeftIcon data-icon="inline-start" />
+            {mindLimited ? "Opskrifter" : "SESAM MIND"}
+          </LinkButton>
           {mind.hasEngine ? (
             <LinkButton href="/" variant="outline" size="lg">
               <ArrowLeftIcon data-icon="inline-start" />
@@ -334,7 +340,7 @@ function Navigation({ children }: { children: ReactNode }) {
       <Sidebar collapsible="icon">
         <SidebarHeader className="h-16 justify-center">
           <Link
-            href="/mind"
+            href={mindHome}
             aria-label="SESAM MIND, hjem"
             className="flex min-h-11 items-center rounded-lg px-2 outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 focus-visible:ring-3 focus-visible:ring-ring"
           >
@@ -399,7 +405,7 @@ function Navigation({ children }: { children: ReactNode }) {
           </SidebarTrigger>
           <div className="flex flex-1 justify-center md:hidden">
             <Link
-              href="/mind"
+              href={mindHome}
               aria-label="SESAM MIND, hjem"
               className="flex min-h-11 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
@@ -427,7 +433,7 @@ function Navigation({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         <div className="flex w-full max-w-6xl flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
-          {isAllowed(pathname, mind) ? children : <Redirect to="/mind" />}
+          {isAllowed(pathname, mind) ? children : <Redirect to={mindHome} />}
         </div>
       </SidebarInset>
     </SidebarProvider>

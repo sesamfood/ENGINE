@@ -145,7 +145,7 @@ export function MindRecipeEditor({ recipeId }: { recipeId: string }) {
   const remove = useMutation(api.mind.recipes.remove);
   const { run } = useSave();
   if (recipe === undefined) return <PageSpinner />;
-  if (recipe === null) return <Redirect to="/mind/recipes" />;
+  if (recipe === null || !recipe.canEdit) return <Redirect to="/mind/recipes" />;
   return (
     <ContentEditor
       saved={recipe}

@@ -9,33 +9,34 @@ import {
   recipeSummaryValidator,
   recipeValidator,
 } from "../lib/recipes";
-import { requireMind } from "./access";
+import { requireMind, type MindAuth } from "./access";
 import { cleanBlock, fileIds, MAX_BLOCKS, requireEditor } from "./content";
 import { syncImages } from "./images";
 import { moduleStatusValidator, recipeBlockValidator } from "./schema";
 
 const MAX_PRODUCTS = 2_000;
 
+/** Recipes apply to all locations, so editing them and seeing drafts takes access to all. */
+const canEditRecipes = (auth: MindAuth) =>
+  auth.permissions.has("mind.content") && auth.locationScope.all;
+
 export const list = query({
   args: {},
   returns: v.array(recipeSummaryValidator),
   handler: async (ctx) => {
     const auth = await requireMind(ctx);
-    return await loadRecipes(ctx, auth.organizationId, auth.permissions.has("mind.content"));
+    return await loadRecipes(ctx, auth.organizationId, canEditRecipes(auth));
   },
 });
 
 export const get = query({
   args: { recipeId: v.string() },
-  returns: v.union(recipeValidator, v.null()),
+  returns: v.union(recipeValidator.extend({ canEdit: v.boolean() }), v.null()),
   handler: async (ctx, args) => {
     const auth = await requireMind(ctx);
-    return await loadRecipe(
-      ctx,
-      auth.organizationId,
-      args.recipeId,
-      auth.permissions.has("mind.content"),
-    );
+    const canEdit = canEditRecipes(auth);
+    const recipe = await loadRecipe(ctx, auth.organizationId, args.recipeId, canEdit);
+    return recipe && { ...recipe, canEdit };
   },
 });
 

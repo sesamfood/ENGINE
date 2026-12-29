@@ -56,7 +56,11 @@ export async function loadRecipes(ctx: Ctx, organizationId: string, includeHidde
     .query("mindRecipes")
     .withIndex("by_organizationId_and_productId", (q) => q.eq("organizationId", organizationId))
     .take(MAX_RECIPES);
-  const recipes = await Promise.all(rows.map((row) => summarize(ctx, row)));
+  const recipes = await Promise.all(
+    rows
+      .filter((row) => includeHidden || row.status === "published")
+      .map((row) => summarize(ctx, row)),
+  );
   return recipes
     .filter((recipe) => recipe !== null)
     .filter((recipe) => includeHidden || isVisible(recipe))
