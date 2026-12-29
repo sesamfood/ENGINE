@@ -29,6 +29,8 @@ export type ComboboxOption = {
   groupLabel?: string;
   searchText?: string;
   searchName?: string;
+  /** Hidden in CreatableCombobox until two characters are typed, unless nothing else matches. */
+  searchOnly?: boolean;
 };
 
 export type ComboboxOptionGroup = {
@@ -123,7 +125,7 @@ export function CreatableCombobox({
   const visibleOptions = useMemo(() => {
     if (!open) return [];
     const query = inputValue.trim().toLocaleLowerCase("da");
-    const matches = productSearch
+    const allMatches = productSearch
       ? searchProducts(options, inputValue, (option) => ({
           name: option.searchName ?? option.label,
           categoryPath: option.searchText,
@@ -135,6 +137,11 @@ export function CreatableCombobox({
             ),
           )
         : options;
+    const listed =
+      query.length < 2
+        ? allMatches.filter((option) => !option.searchOnly)
+        : allMatches;
+    const matches = listed.length ? listed : allMatches;
     if (
       allowCreate &&
       query &&

@@ -72,7 +72,7 @@ function NewRecipe({
   products,
   onClose,
 }: {
-  products: { id: Id<"products">; name: string; categoryName: string }[];
+  products: NonNullable<FunctionReturnType<typeof api.family.recipes.productOptions>>;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -113,6 +113,7 @@ function NewRecipe({
                 label: product.name,
                 searchName: product.name,
                 searchText: product.categoryName,
+                searchOnly: !product.hasSalesPrice,
               }))}
               value={productId}
               onValueChange={setProductId}

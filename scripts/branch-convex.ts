@@ -41,6 +41,7 @@ type Options = {
 
 const DEFAULT_WAIT_RENAME_MS = 15_000;
 const RENAME_POLL_INTERVAL_MS = 400;
+const IMPORT_ATTEMPTS = 3;
 
 function printHelp() {
   console.log(`Usage: bun run convex:branch [name] [options]
@@ -534,15 +535,29 @@ function cloneSnapshotData(
   );
   runConvexInherit(exportArgs);
 
-  console.log(`Importing snapshot into "${target}"...`);
-  runConvexInherit([
-    "import",
-    snapshotPath,
-    "--deployment",
-    target,
-    "--replace-all",
-    "-y",
-  ]);
+  // Convex aborts an import when someone pushes a schema meanwhile, so try again.
+  for (let attempt = 1; ; attempt++) {
+    console.log(`Importing snapshot into "${target}"...`);
+    try {
+      runConvexInherit([
+        "import",
+        snapshotPath,
+        "--deployment",
+        target,
+        "--replace-all",
+        "-y",
+      ]);
+      return;
+    } catch (error) {
+      if (attempt === IMPORT_ATTEMPTS) {
+        throw new Error(
+          `Could not import data into "${target}". Run \`bun run convex:branch --reseed\` to try again.`,
+          { cause: error },
+        );
+      }
+      console.warn("Import failed; trying again...");
+    }
+  }
 }
 
 async function main() {
