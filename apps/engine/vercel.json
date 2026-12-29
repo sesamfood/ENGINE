@@ -1,4 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "cd ../.. && bun run vercel:build engine"
+  "buildCommand": "cd ../.. && bun run vercel:build engine",
+  "relatedProjects": [
+    "prj_RYbc7DAfz065MRisYwFYarmQZDsG"
+  ]
 }
