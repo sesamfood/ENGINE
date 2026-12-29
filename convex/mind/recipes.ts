@@ -1,20 +1,24 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
+import { recordAudit } from "../lib/audit";
 import {
   deleteRecipe,
+  loadIngredients,
   loadRecipe,
   loadRecipes,
   MAX_RECIPES,
   recipeSummaryValidator,
   recipeValidator,
+  reorderIngredients,
 } from "../lib/recipes";
-import { requireMind, type MindAuth } from "./access";
+import { requireMind, requireText, type MindAuth } from "./access";
 import { cleanBlock, fileIds, MAX_BLOCKS, requireEditor } from "./content";
 import { syncImages } from "./images";
 import { moduleStatusValidator, recipeBlockValidator } from "./schema";
 
 const MAX_PRODUCTS = 2_000;
+const MAX_INGREDIENT_FILES = 4;
 
 /** Recipes apply to all locations, so editing them and seeing drafts takes access to all. */
 const canEditRecipes = (auth: MindAuth) =>
@@ -103,7 +107,7 @@ export const create = mutation({
     if (recipes.length >= MAX_RECIPES) {
       throw new ConvexError(`Der kan højst være ${MAX_RECIPES} opskrifter`);
     }
-    return await ctx.db.insert("mindRecipes", {
+    const recipeId = await ctx.db.insert("mindRecipes", {
       organizationId,
       productId: product._id,
       status: "draft",
@@ -111,6 +115,18 @@ export const create = mutation({
       updatedAt: Date.now(),
       updatedByName: auth.userName,
     });
+    // Starts with a step for each ingredient on the product.
+    const ingredients = await loadIngredients(ctx, await getOwnRecipe(ctx, organizationId, recipeId));
+    await ctx.db.patch("mindRecipes", recipeId, {
+      blocks: ingredients.slice(0, MAX_BLOCKS).map((row) => ({
+        id: row.ingredientProductId,
+        type: "ingredient" as const,
+        productId: row.ingredientProductId,
+        caption: "",
+        media: [],
+      })),
+    });
+    return recipeId;
   },
 });
 
@@ -132,6 +148,8 @@ export const save = mutation({
     expectedUpdatedAt: v.number(),
     status: moduleStatusValidator,
     blocks: v.array(recipeBlockValidator),
+    // Set when the ingredients were moved, so the product gets the same order.
+    reorderIngredients: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -145,22 +163,59 @@ export const save = mutation({
     if (args.blocks.length > MAX_BLOCKS) {
       throw new ConvexError(`En opskrift kan højst have ${MAX_BLOCKS} trin`);
     }
-    if (args.status === "published" && !args.blocks.length) {
+    // Ingredients removed from the product meanwhile are left out.
+    const known = new Set((await loadIngredients(ctx, row)).map((item) => item.ingredientProductId));
+    const kept = args.blocks.filter(
+      (block) => block.type !== "ingredient" || known.has(block.productId),
+    );
+    if (args.status === "published" && !kept.length) {
       throw new ConvexError("Tilføj indhold, før du udgiver opskriften");
     }
     const product = await ctx.db.get("products", row.productId);
-    const blocks = args.blocks.map(
-      (block) =>
-        cleanBlock(
+    const blocks = kept.map((block) => {
+      if (block.type === "ingredient") {
+        if (block.media.length > MAX_INGREDIENT_FILES) {
+          throw new ConvexError(
+            `En ingrediens kan højst have ${MAX_INGREDIENT_FILES} billeder og videoer`,
+          );
+        }
+        return {
+          ...block,
+          id: requireText(block.id, "Id", 60),
+          caption: requireText(block.caption, "Tekst", 300, false),
+        };
+      }
+      return cleanBlock(
           block.type === "image"
             ? // The text beside the picture also describes it to those who cannot see it.
               { ...block, alt: (block.caption.trim() || product?.name || "Trin").slice(0, 200) }
             : block,
-        ) as Infer<typeof recipeBlockValidator>,
-    );
+      ) as Infer<typeof recipeBlockValidator>;
+    });
     if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
       throw new ConvexError("To trin har samme id. Genindlæs siden, og prøv igen");
     }
+    const order = blocks.flatMap((block) => (block.type === "ingredient" ? [block.productId] : []));
+    if (new Set(order).size !== order.length) {
+      throw new ConvexError("Hver ingrediens kan kun være med én gang");
+    }
+    if (args.reorderIngredients && product && (await reorderIngredients(ctx, row, order))) {
+      await ctx.db.patch("products", product._id, {
+        updatedAt: Math.max(Date.now(), product.updatedAt + 1),
+      });
+      await recordAudit(ctx, auth, {
+        action: "catalog.productUpdated",
+        entityTable: "products",
+        entityId: product._id,
+        summary: `Rækkefølgen af ingredienser for ${product.name} blev ændret`,
+      });
+    }
+    const files = (kind: "image" | "video") =>
+      blocks.flatMap((block) =>
+        block.type === "ingredient"
+          ? block.media.filter((file) => file.kind === kind).map((file) => file.storageId)
+          : fileIds([block], kind),
+      );
     await ctx.db.patch("mindRecipes", row._id, {
       status: args.status,
       blocks,
@@ -171,8 +226,8 @@ export const save = mutation({
       ctx,
       auth.organizationId,
       row._id,
-      fileIds(blocks, "image"),
-      fileIds(blocks, "video"),
+      files("image"),
+      files("video"),
     );
     return null;
   },

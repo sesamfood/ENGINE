@@ -18,6 +18,7 @@ import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
+  CarrotIcon,
   ChevronDownIcon,
   CircleHelpIcon,
   DumbbellIcon,
@@ -28,6 +29,7 @@ import {
   LinkIcon,
   ListChecksIcon,
   MessagesSquareIcon,
+  PlusIcon,
   TextIcon,
   VideoIcon,
   XIcon,
@@ -43,12 +45,14 @@ import {
   BlockFields,
   blockProblem,
   newBlock,
+  newIngredientBlock,
   withoutEmptyChoices,
   withoutEmptyRows,
   type Block,
   type BlockType,
   type DraftBlock,
 } from "@/components/mind/module-block-fields";
+import { ingredientAmount, type Ingredient } from "@/components/mind/module-blocks";
 import { ModulePlayer, type PlayerModule } from "@/components/mind/module-player";
 import { useSave } from "@/components/mind/use-save";
 import {
@@ -83,7 +87,8 @@ import { cn } from "@/lib/utils";
 const COVER = "cover";
 const MAX_BLOCKS = 40;
 
-const blockInfo: Record<BlockType, { label: string; help: string; icon: LucideIcon }> = {
+const blockInfo: Record<Block["type"], { label: string; help: string; icon: LucideIcon }> = {
+  ingredient: { label: "Ingrediens", help: "Fra produktet", icon: CarrotIcon },
   text: { label: "Tekst", help: "Et kort afsnit", icon: TextIcon },
   why: { label: "Why", help: "Hvorfor det er vigtigt", icon: HeartIcon },
   image: { label: "Billede", help: "Vis, hvordan det ser ud", icon: ImageIcon },
@@ -97,12 +102,26 @@ const blockInfo: Record<BlockType, { label: string; help: string; icon: LucideIc
 
 type Saved = Pick<
   NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>,
-  "blocks" | "images" | "status" | "updatedAt"
->;
+  "images" | "status" | "updatedAt"
+> & { blocks: Block[] };
+
+function countFiles(media: { kind: string }[], kind: string, one: string, many: string) {
+  const count = media.filter((file) => file.kind === kind).length;
+  return count ? `${count} ${count === 1 ? one : many}` : "";
+}
 
 /** One line that tells blocks apart when they are closed. */
-function blockSummary(block: DraftBlock) {
+function blockSummary(block: DraftBlock, ingredient?: Ingredient) {
   switch (block.type) {
+    case "ingredient":
+      return [
+        ingredient ? ingredientAmount(ingredient) : "Ikke længere på produktet",
+        countFiles(block.media, "image", "billede", "billeder"),
+        countFiles(block.media, "video", "video", "videoer"),
+        block.caption,
+      ]
+        .filter(Boolean)
+        .join(" · ");
     case "text":
       return block.heading || block.body;
     case "why":
@@ -204,6 +223,16 @@ export function ContentEditor({
     images: files,
   };
 
+  // Set for recipes only.
+  const ingredients = previewCover.ingredients ?? [];
+  const ingredientOf = (block: DraftBlock) =>
+    block.type === "ingredient"
+      ? ingredients.find((item) => item.productId === block.productId)
+      : undefined;
+  const unused = ingredients.filter(
+    (item) => !blocks.some((block) => ingredientOf(block) === item),
+  );
+
   /** Turns the preview to the card being edited. */
   function show(id: string, item = 0, list = blocks) {
     const step = playerSteps(list as Block[], {}).findIndex((entry) =>
@@ -234,6 +263,26 @@ export function ContentEditor({
     setOpen(block.id);
     setAdded(block.id);
     show(block.id, 0, next);
+  }
+
+  /** Puts each ingredient where the product has it among the others. */
+  function insertIngredients(items: Ingredient[]) {
+    const next = [...blocks];
+    const place = (block: DraftBlock) => {
+      const item = ingredientOf(block);
+      return item ? ingredients.indexOf(item) : -1;
+    };
+    for (const item of items.slice(0, MAX_BLOCKS - next.length)) {
+      const at = ingredients.indexOf(item);
+      const before = next.findLastIndex((block) => place(block) >= 0 && place(block) < at);
+      const after = next.findIndex((block) => place(block) > at);
+      next.splice(
+        before >= 0 ? before + 1 : Math.max(after, 0),
+        0,
+        newIngredientBlock(item.productId),
+      );
+    }
+    updateBlocks(next);
   }
 
   async function submit(status: Saved["status"], success: string) {
@@ -337,6 +386,18 @@ export function ContentEditor({
             </section>
           ) : null}
 
+          {ingredients.length ? (
+            <p className="text-sm text-muted-foreground">
+              Ingredienserne kommer fra produktet. Når du flytter dem og gemmer, får produktet samme
+              rækkefølge.
+            </p>
+          ) : recipe ? (
+            <p className="text-sm text-muted-foreground">
+              Produktet har ingen ingredienser. Tilføj dem på produktet i ENGINE, så kan de bruges
+              her.
+            </p>
+          ) : null}
+
           <DndContext
             id="mind-content"
             sensors={sensors}
@@ -355,7 +416,8 @@ export function ContentEditor({
               <ol className="flex flex-col gap-3">
                 {blocks.map((block, index) => {
                   const info = blockInfo[block.type];
-                  const label = info.label;
+                  const ingredient = ingredientOf(block);
+                  const label = ingredient?.name ?? info.label;
                   const isOpen = open === block.id;
                   const uploading = uploads.includes(block.id);
                   const problem = showProblems ? blockProblem(withoutEmptyRows(block), recipe) : null;
@@ -384,7 +446,11 @@ export function ContentEditor({
                               <DropdownMenuGroup>
                                 <DropdownMenuItem
                                   className="min-h-11"
-                                  disabled={blocks.length >= MAX_BLOCKS || uploading}
+                                  disabled={
+                                    blocks.length >= MAX_BLOCKS ||
+                                    uploading ||
+                                    block.type === "ingredient"
+                                  }
                                   onClick={() => insert(copyBlock(block), index + 1)}
                                 >
                                   Duplikér
@@ -409,22 +475,27 @@ export function ContentEditor({
                                   disabled={uploading}
                                   onClick={() => {
                                     updateBlocks(blocks.filter((item) => item.id !== block.id));
-                                    toast(`${label} er slettet`, {
-                                      action: {
-                                        label: "Fortryd",
-                                        onClick: () => {
-                                          setDirty(true);
-                                          setBlocks((current) => {
-                                            const next = [...current];
-                                            next.splice(index, 0, block);
-                                            return next;
-                                          });
+                                    toast(
+                                      block.type === "ingredient"
+                                        ? `${label} er fjernet fra opskriften`
+                                        : `${label} er slettet`,
+                                      {
+                                        action: {
+                                          label: "Fortryd",
+                                          onClick: () => {
+                                            setDirty(true);
+                                            setBlocks((current) => {
+                                              const next = [...current];
+                                              next.splice(index, 0, block);
+                                              return next;
+                                            });
+                                          },
                                         },
                                       },
-                                    });
+                                    );
                                   }}
                                 >
-                                  Slet
+                                  {block.type === "ingredient" ? "Fjern fra opskriften" : "Slet"}
                                 </DropdownMenuItem>
                               </DropdownMenuGroup>
                             </DropdownMenuContent>
@@ -445,7 +516,8 @@ export function ContentEditor({
                                   setUploads((current) =>
                                     isUploading
                                       ? [...current, block.id]
-                                      : current.filter((id) => id !== block.id),
+                                      : // An ingredient can have more than one upload running.
+                                        current.filter((_, at) => at !== current.indexOf(block.id)),
                                   )
                                 }
                                 onFile={(storageId, file) =>
@@ -461,7 +533,10 @@ export function ContentEditor({
                                   setBlocks((current) =>
                                     current.map((item) =>
                                       item.id === block.id
-                                        ? ({ ...item, ...patch } as DraftBlock)
+                                        ? ({
+                                            ...item,
+                                            ...(typeof patch === "function" ? patch(item) : patch),
+                                          } as DraftBlock)
                                         : item,
                                     ),
                                   );
@@ -476,7 +551,7 @@ export function ContentEditor({
                         id={`card-${block.id}`}
                         icon={info.icon}
                         label={recipe ? `${index + 1}. ${label}` : label}
-                        summary={uploading ? "Uploader …" : blockSummary(block)}
+                        summary={uploading ? "Uploader …" : blockSummary(block, ingredient)}
                         problem={problem}
                         open={isOpen}
                         onToggle={() => toggle(block.id)}
@@ -490,6 +565,37 @@ export function ContentEditor({
 
           <section className="flex flex-col gap-4 rounded-xl border border-dashed p-4">
             <h2 className="font-semibold">Tilføj indhold</h2>
+            {unused.length ? (
+              <div className="flex flex-col gap-2">
+                <h3 className="text-sm text-muted-foreground">
+                  Ingredienser på produktet, der ikke er med
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  {unused.map((item) => (
+                    <Button
+                      key={item.productId}
+                      type="button"
+                      variant="outline"
+                      disabled={blocks.length >= MAX_BLOCKS}
+                      onClick={() => insertIngredients([item])}
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      {item.name}
+                    </Button>
+                  ))}
+                  {unused.length > 1 ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={blocks.length >= MAX_BLOCKS}
+                      onClick={() => insertIngredients(unused)}
+                    >
+                      Tilføj alle
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
             {groups.map((group) => (
               <div key={group.title} className="flex flex-col gap-2">
                 <h3 className="text-sm text-muted-foreground">{group.title}</h3>

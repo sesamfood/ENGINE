@@ -1,12 +1,14 @@
 import { v } from "convex/values";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { syncImages } from "../mind/images";
 import { moduleStatusValidator, recipeBlockValidator } from "../mind/schema";
+import { applyOrder } from "../../lib/mind/recipes";
 
 type Ctx = QueryCtx | MutationCtx;
 
 export const MAX_RECIPES = 500;
+const MAX_INGREDIENTS = 200;
 
 export const recipeSummaryValidator = v.object({
   id: v.id("mindRecipes"),
@@ -20,17 +22,95 @@ export const recipeSummaryValidator = v.object({
   updatedAt: v.number(),
 });
 
+const amountValidator = v.object({ quantity: v.number(), unitName: v.string() });
+
 export const recipeValidator = recipeSummaryValidator.extend({
+  // In the product's order, also those without a step.
+  ingredients: v.array(
+    amountValidator.extend({
+      productId: v.id("products"),
+      name: v.string(),
+      imageUrl: v.union(v.string(), v.null()),
+      salesChannel: v.union(v.literal("online"), v.literal("store"), v.null()),
+    }),
+  ),
+  // What the amounts add up to.
+  recipeYield: v.union(amountValidator, v.null()),
   blocks: v.array(recipeBlockValidator),
   images: v.array(v.object({ storageId: v.id("_storage"), url: v.string() })),
 });
 
-async function summarize(ctx: Ctx, recipe: Doc<"mindRecipes">) {
+/** The product's ingredient rows in order, with packaging. */
+async function loadIngredientRows(ctx: Ctx, recipe: Doc<"mindRecipes">) {
+  return await ctx.db
+    .query("productIngredients")
+    .withIndex("by_organizationId_and_productId", (q) =>
+      q.eq("organizationId", recipe.organizationId).eq("productId", recipe.productId),
+    )
+    .take(MAX_INGREDIENTS);
+}
+
+/** The product's ingredients in order, without packaging. */
+export async function loadIngredients(ctx: Ctx, recipe: Doc<"mindRecipes">) {
+  return (await loadIngredientRows(ctx, recipe)).filter((row) => !row.packaging);
+}
+
+const blockProduct = (block: Doc<"mindRecipes">["blocks"][number]) =>
+  block.type === "ingredient" ? block.productId : null;
+
+/** The steps as the product is now: removed ingredients are gone, and the order is the product's. */
+async function currentBlocks(
+  ctx: Ctx,
+  recipe: Doc<"mindRecipes">,
+  loaded?: Doc<"productIngredients">[],
+) {
+  if (!recipe.blocks.some((block) => block.type === "ingredient")) return recipe.blocks;
+  const order = (loaded ?? (await loadIngredients(ctx, recipe))).map(
+    (row) => row.ingredientProductId,
+  );
+  const known = new Set(order);
+  return applyOrder(
+    recipe.blocks.filter((block) => block.type !== "ingredient" || known.has(block.productId)),
+    blockProduct,
+    order,
+  );
+}
+
+/** Saves the order on the product. Rows are read in creation order, so they are written again. */
+export async function reorderIngredients(
+  ctx: MutationCtx,
+  recipe: Doc<"mindRecipes">,
+  order: Id<"products">[],
+) {
+  const rows = await loadIngredientRows(ctx, recipe);
+  const next = applyOrder(rows, (row) => row.ingredientProductId, order);
+  if (next.every((row, index) => row === rows[index])) return false;
+  for (const row of rows) await ctx.db.delete("productIngredients", row._id);
+  for (const { _id, _creationTime, ...row } of next) {
+    void _id;
+    void _creationTime;
+    await ctx.db.insert("productIngredients", row);
+  }
+  return true;
+}
+
+async function summarize(
+  ctx: Ctx,
+  recipe: Doc<"mindRecipes">,
+  loaded?: Doc<"productIngredients">[],
+) {
   const product = await ctx.db.get("products", recipe.productId);
   if (product?.organizationId !== recipe.organizationId) return null;
+  const blocks = await currentBlocks(ctx, recipe, loaded);
   const image =
     product.imageStorageId ??
-    recipe.blocks.find((block) => block.type === "image")?.storageId;
+    blocks.flatMap((block) =>
+      block.type === "image"
+        ? [block.storageId]
+        : block.type === "ingredient"
+          ? block.media.filter(({ kind }) => kind === "image").map((file) => file.storageId)
+          : [],
+    )[0];
   const [category, imageUrl] = await Promise.all([
     ctx.db.get("categories", product.categoryId),
     image ? ctx.storage.getUrl(image) : null,
@@ -40,7 +120,7 @@ async function summarize(ctx: Ctx, recipe: Doc<"mindRecipes">) {
     name: product.name,
     categoryName: category?.name ?? "",
     imageUrl,
-    steps: recipe.blocks.length,
+    steps: blocks.length,
     status: recipe.status,
     archived: product.status === "archived",
     updatedAt: recipe.updatedAt,
@@ -76,18 +156,60 @@ export async function loadRecipe(
   const id = ctx.db.normalizeId("mindRecipes", recipeId);
   const row = id && (await ctx.db.get("mindRecipes", id));
   if (!row || row.organizationId !== organizationId) return null;
-  const summary = await summarize(ctx, row);
+  const ingredientRows = await loadIngredients(ctx, row);
+  const summary = await summarize(ctx, row, ingredientRows);
   if (!summary || (!includeHidden && !isVisible(summary))) return null;
+  const [blocks, product] = await Promise.all([
+    currentBlocks(ctx, row, ingredientRows),
+    ctx.db.get("products", row.productId),
+  ]);
   const storageIds = new Set(
-    row.blocks.flatMap((block) => ("storageId" in block ? [block.storageId] : [])),
+    blocks.flatMap((block) =>
+      block.type === "ingredient"
+        ? block.media.map((file) => file.storageId)
+        : "storageId" in block
+          ? [block.storageId]
+          : [],
+    ),
   );
-  const images = await Promise.all(
-    [...storageIds].map(async (storageId) => {
-      const url = await ctx.storage.getUrl(storageId);
-      return url ? [{ storageId, url }] : [];
-    }),
-  );
-  return { ...summary, blocks: row.blocks, images: images.flat() };
+  const [images, ingredients, yieldUnit] = await Promise.all([
+    Promise.all(
+      [...storageIds].map(async (storageId) => {
+        const url = await ctx.storage.getUrl(storageId);
+        return url ? [{ storageId, url }] : [];
+      }),
+    ),
+    Promise.all(
+      ingredientRows.map(async (ingredient) => {
+        const [item, unit] = await Promise.all([
+          ctx.db.get("products", ingredient.ingredientProductId),
+          ctx.db.get("units", ingredient.unitId),
+        ]);
+        if (item?.organizationId !== organizationId) return [];
+        return [
+          {
+            productId: item._id,
+            name: item.name,
+            quantity: ingredient.quantity,
+            unitName: unit?.name ?? "",
+            imageUrl: item.imageStorageId ? await ctx.storage.getUrl(item.imageStorageId) : null,
+            salesChannel: ingredient.salesChannel ?? null,
+          },
+        ];
+      }),
+    ),
+    product && ctx.db.get("units", product.recipeYield?.unitId ?? product.defaultUnitId),
+  ]);
+  return {
+    ...summary,
+    blocks,
+    images: images.flat(),
+    ingredients: ingredients.flat(),
+    recipeYield: yieldUnit && {
+      quantity: product?.recipeYield?.quantity ?? 1,
+      unitName: yieldUnit.name,
+    },
+  };
 }
 
 export async function deleteRecipe(ctx: MutationCtx, recipe: Doc<"mindRecipes">) {

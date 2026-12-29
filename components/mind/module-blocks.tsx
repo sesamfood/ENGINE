@@ -7,10 +7,29 @@ import { LinkButton } from "@/components/mind/link-button";
 import { cn } from "@/lib/utils";
 import type { api } from "@/convex/_generated/api";
 
-export type ModuleBlock = NonNullable<
-  FunctionReturnType<typeof api.mind.journey.getModule>
->["blocks"][number];
+type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
+export type RecipeBlock = Recipe["blocks"][number];
+export type Ingredient = Recipe["ingredients"][number];
+export type ModuleBlock =
+  | NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>["blocks"][number]
+  | RecipeBlock;
 export type ModuleFiles = { storageId: string; url: string }[];
+
+export const formatAmount = ({ quantity, unitName }: { quantity: number; unitName: string }) =>
+  // Very small amounts keep their digits, so they never show as 0.
+  `${quantity.toLocaleString("da-DK", {
+    maximumFractionDigits: 3,
+    maximumSignificantDigits: 3,
+    roundingPriority: "morePrecision",
+  })} ${unitName}`.trim();
+
+const channelLabels = { online: "Kun Wolt", store: "Ikke Wolt" };
+
+/** The amount, and which orders it is for when that is not all of them. */
+export const ingredientAmount = (ingredient: Ingredient) =>
+  [formatAmount(ingredient), ingredient.salesChannel && channelLabels[ingredient.salesChannel]]
+    .filter(Boolean)
+    .join(" · ");
 
 function Heading({ recipe = false, children }: { recipe?: boolean; children: ReactNode }) {
   return (
@@ -38,11 +57,14 @@ function Caption({ recipe, children }: { recipe: boolean; children: ReactNode })
 export function ModuleBlockView({
   block,
   files,
+  ingredients = [],
   point,
   recipe = false,
 }: {
   block: Exclude<ModuleBlock, { type: "quiz" }>;
   files: ModuleFiles;
+  /** Names and amounts for a recipe's ingredients. */
+  ingredients?: Ingredient[];
   point: (itemId: string, content: ReactNode) => ReactNode;
   /** In a recipe the text beside a picture or video is the step itself. */
   recipe?: boolean;
@@ -156,6 +178,62 @@ export function ModuleBlockView({
           ) : null}
         </figure>
       ) : null;
+    case "ingredient": {
+      const ingredient = ingredients.find((item) => item.productId === block.productId);
+      if (!ingredient) return null;
+      const media = block.media.flatMap(({ kind, storageId }) => {
+        const url = files.find((file) => file.storageId === storageId)?.url;
+        return url ? [{ kind, url }] : [];
+      });
+      if (!media.length && ingredient.imageUrl) {
+        media.push({ kind: "image", url: ingredient.imageUrl });
+      }
+      return (
+        <section className="flex flex-col gap-4">
+          {media.length ? (
+            <div className={cn("grid gap-3", media.length > 1 && "@2xl:grid-cols-2")}>
+              {media.map(({ kind, url }) =>
+                kind === "image" ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+                  <img
+                    key={url}
+                    src={url}
+                    alt={ingredient.name}
+                    className="max-h-(--spacing-product-picker) w-full rounded-2xl object-contain"
+                  />
+                ) : (
+                  <video
+                    key={url}
+                    src={url}
+                    controls
+                    playsInline
+                    autoPlay
+                    muted
+                    loop
+                    preload="metadata"
+                    aria-label={ingredient.name}
+                    className="max-h-(--spacing-product-picker) w-full rounded-2xl bg-muted"
+                  />
+                ),
+              )}
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-1">
+            <h2 className="text-2xl font-semibold wrap-break-word @5xl:text-3xl @page:text-4xl">
+              {ingredient.name}
+            </h2>
+            <p className="text-lg text-muted-foreground @5xl:text-xl @page:text-2xl">
+              {ingredientAmount(ingredient)}
+            </p>
+          </div>
+          {block.caption ? (
+            <p className="text-lg leading-relaxed wrap-break-word whitespace-pre-line @5xl:text-xl @page:text-2xl">
+              {block.caption}
+            </p>
+          ) : null}
+        </section>
+      );
+    }
     case "link": {
       const external = !block.url.startsWith("/");
       return (

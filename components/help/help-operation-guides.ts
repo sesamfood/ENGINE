@@ -525,8 +525,10 @@ export const operationFeatures: HelpFeature[] = [
             ],
             steps: [
               "Åbn Opskrifter i SESAM MIND, og vælg Ny opskrift.",
-              "Vælg produktet. Opskriften får produktets navn og billede, og et produkt kan have én opskrift.",
-              "Tilføj trin med Billede, Video eller Tekst, og træk dem i den rigtige rækkefølge.",
+              "Vælg produktet. Opskriften får produktets navn, billede og ingredienser, og et produkt kan have én opskrift.",
+              "Åbn en ingrediens, og tilføj billeder, videoer og en tekst. Navn og mængde kommer fra produktet.",
+              "Tilføj flere trin med Billede, Video eller Tekst, hvis der er brug for det.",
+              "Træk trinnene i den rigtige rækkefølge. Når du gemmer, får ingredienserne på produktet samme rækkefølge.",
               "Vælg Udgiv. En kladde kan kun ses af dem, der kan redigere.",
             ],
           },
