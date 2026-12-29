@@ -19,6 +19,7 @@ import { ConfirmButton } from "@/components/mind/confirm-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { ModuleBlockView, type ModuleBlock } from "@/components/mind/module-blocks";
 import { moduleEditHref } from "@/components/mind/module-editor";
+import { usePlanLink } from "@/components/mind/plan-link";
 import { useSave } from "@/components/mind/use-save";
 import { LinkButton } from "@/components/mind/link-button";
 import { Badge } from "@/components/ui/badge";
@@ -38,8 +39,13 @@ type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 /** With employeeId, the onboarder signs the module off for that person. */
 export function ModuleView({ moduleId, employeeId }: { moduleId: string; employeeId?: string }) {
   const mind = useMind();
+  const { planId, planHref } = usePlanLink();
   const trainee = employeeId as Id<"mindEmployees"> | undefined;
-  const training = useQuery(api.mind.journey.getModule, { moduleId, employeeId: trainee });
+  const training = useQuery(api.mind.journey.getModule, {
+    moduleId,
+    employeeId: trainee,
+    programId: planId,
+  });
   if (training === undefined) return <PageSpinner />;
   if (training === null) notFound();
 
@@ -47,7 +53,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
     ? { href: `/mind/team/${trainee}`, label: training.traineeName ?? "Medarbejder" }
     : training.course
       ? { href: `/mind/courses/${training.course.id}`, label: training.course.title }
-      : { href: "/mind/journey", label: "Mind Camp" };
+      : { href: planHref("/mind/journey"), label: "Mind Camp" };
   const words = moduleWords(training.course);
   const items = signoffItems(training.blocks);
   // The answers stay hidden from those who meet them in the quiz.
@@ -62,7 +68,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
           {back.label}
         </LinkButton>
         {mind.permissions.content && !trainee ? (
-          <LinkButton href={moduleEditHref(training.id, training.course?.id)} variant="ghost">
+          <LinkButton href={planHref(moduleEditHref(training.id, training.course?.id))} variant="ghost">
             <PencilIcon data-icon="inline-start" />
             Redigér {words.one}
           </LinkButton>
@@ -178,7 +184,8 @@ function StudyResult({ training }: { training: Training }) {
 /** Where the employee is with the module, and what to do next. */
 function OwnStatus({ training }: { training: Training }) {
   const { timeZone, permissions } = useMind();
-  const href = `/mind/modules/${training.id}/start`;
+  const { planHref } = usePlanLink();
+  const href = planHref(`/mind/modules/${training.id}/start`);
   if (!training.studiedAt && !training.approvedAt) {
     return (
       <LinkButton href={href} size="lg">

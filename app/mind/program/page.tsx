@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { MindProgram } from "@/components/mind/program";
+import { MindPrograms } from "@/components/mind/programs";
 
-export const metadata: Metadata = { title: "Onboardingplan" };
+export const metadata: Metadata = { title: "Onboardingplaner" };
 
 export default function Page() {
-  return <MindProgram />;
+  return <MindPrograms />;
 }

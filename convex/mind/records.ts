@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { employeeProgram, loadPrograms, programName } from "../lib/programs";
 import { rateLimiter } from "../lib/rateLimits";
 import { DEFAULT_TIME_ZONE, dateKey } from "../../lib/date";
 import {
@@ -283,7 +284,7 @@ export const exportData = mutation({
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [location, signoffs, reads, payroll, contact, log, signature] = await Promise.all([
+    const [location, signoffs, reads, payroll, contact, log, signature, programs] = await Promise.all([
       ctx.db.get("locations", employee.locationId),
       ctx.db
         .query("mindSignoffs")
@@ -303,7 +304,9 @@ export const exportData = mutation({
       readRecord(ctx, employee, "contact"),
       employeeLog(ctx, employee, 500),
       userId ? getSignature(ctx, organizationId, userId) : null,
+      loadPrograms(ctx, organizationId),
     ]);
+    const program = employeeProgram(programs, employee);
     await auditEmployee(ctx, auth, employee._id, "exported", "Oplysningerne blev hentet som fil");
     const date = (at: number | undefined) => (at ? new Date(at).toISOString() : null);
     return JSON.stringify(
@@ -321,6 +324,7 @@ export const exportData = mutation({
           privatlivstekstLaest: date(employee.noticeAt),
           privatlivstekstVersion: employee.noticeVersion ?? null,
           avatar: employee.avatar ?? null,
+          onboardingplan: program && programName(program),
           vagtdatoer: employee.stageDates,
         },
         personOgLoenoplysninger: payroll,

@@ -10,6 +10,7 @@ import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { ModuleFinish } from "@/components/mind/module-finish";
 import { ModulePlayer } from "@/components/mind/module-player";
+import { usePlanLink } from "@/components/mind/plan-link";
 import { useSave } from "@/components/mind/use-save";
 import { api } from "@/convex/_generated/api";
 import { moduleWords } from "@/lib/mind/format";
@@ -20,7 +21,8 @@ type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule
 
 /** The module in full screen. Editors without an onboarding try it without saving. */
 export function ModuleStudy({ moduleId }: { moduleId: string }) {
-  const training = useQuery(api.mind.journey.getModule, { moduleId });
+  const { planId } = usePlanLink();
+  const training = useQuery(api.mind.journey.getModule, { moduleId, programId: planId });
   if (training === undefined) return <PageSpinner />;
   if (training === null) notFound();
   return <Study key={training.id} training={training} />;
@@ -28,6 +30,7 @@ export function ModuleStudy({ moduleId }: { moduleId: string }) {
 
 function Study({ training: latest }: { training: Training }) {
   const mind = useMind();
+  const { planHref } = usePlanLink();
   // Answers belong to one version of the module, so an edit made meanwhile waits for the next time.
   const [{ blocks, images, updatedAt }] = useState(latest);
   const training = { ...latest, blocks, images };
@@ -81,7 +84,7 @@ function Study({ training: latest }: { training: Training }) {
         finishing={pending}
         exit={
           <LinkButton
-            href={lessonOf ? `/mind/courses/${lessonOf.id}` : "/mind/journey"}
+            href={lessonOf ? `/mind/courses/${lessonOf.id}` : planHref("/mind/journey")}
             variant="ghost"
             size="icon"
             aria-label={`Luk ${words.the}`}

@@ -3,11 +3,15 @@
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import { CheckIcon, ChevronDownIcon, PlayIcon } from "lucide-react";
 import type { FunctionReturnType } from "convex/server";
+import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Duration, JourneyProgress, MindTitle, StageTag } from "@/components/mind/brand";
 import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner, useMind } from "@/components/mind/mind-shell";
 import { ModuleRow } from "@/components/mind/module-row";
+import { OptionSelect } from "@/components/mind/option-select";
+import { planHref, usePlanLink } from "@/components/mind/plan-link";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { api } from "@/convex/_generated/api";
 import { dayText, minutesText } from "@/lib/mind/format";
 import { cn } from "@/lib/utils";
@@ -17,18 +21,35 @@ type Stage = FunctionReturnType<typeof api.mind.journey.forEmployee>["stages"][n
 
 export function MindJourney() {
   const mind = useMind();
-  const journey = useQuery(api.mind.journey.mine);
+  const router = useRouter();
+  const { planId } = usePlanLink();
+  const journey = useQuery(api.mind.journey.mine, { programId: planId });
   if (journey === undefined) return <PageSpinner />;
+  const choice =
+    journey.programs.length > 1 ? (
+      <Field className="max-w-sm">
+        <FieldLabel htmlFor="journey-plan">Onboardingplan</FieldLabel>
+        <OptionSelect
+          id="journey-plan"
+          options={journey.programs.map(({ id, name }) => ({ value: id, label: name }))}
+          value={journey.programId ?? ""}
+          onChange={(id) => router.replace(planHref("/mind/journey", id))}
+        />
+      </Field>
+    ) : null;
 
   if (!journey.stages.length) {
     return (
       <>
         <MindTitle sub="Timeline">Mind Camp</MindTitle>
+        {choice}
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {!journey.preview
             ? "Din onboarding er ikke klar endnu. Den kommer her."
             : mind.permissions.content
-              ? "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplan."
+              ? journey.programId
+                ? "Der er ingen trin i planen endnu."
+                : "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplaner."
               : "Der er ingen moduler endnu. De kommer her."}
         </p>
       </>
@@ -51,6 +72,7 @@ export function MindJourney() {
   return (
     <>
       <MindTitle sub="Timeline">Mind Camp</MindTitle>
+      {choice}
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
           {mind.permissions.content
@@ -82,7 +104,9 @@ export function MindJourney() {
       )}
       <Timeline
         stages={journey.stages}
-        moduleHref={ownModuleHref}
+        moduleHref={(item) =>
+          planHref(ownModuleHref(item), journey.preview ? journey.programId : null)
+        }
         currentLabel={journey.preview ? undefined : "Du er her"}
       />
     </>

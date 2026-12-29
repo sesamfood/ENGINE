@@ -12,6 +12,13 @@ import {
   loadLessons,
   loadSignoffs,
 } from "../lib/courses";
+import {
+  employeeProgram,
+  isProgramOpenFor,
+  loadModules,
+  loadPrograms,
+  programName,
+} from "../lib/programs";
 import { resolveTimeZone } from "../lib/timeZone";
 import { isMindOnly } from "../../lib/auth-permissions";
 import { dateKey } from "../../lib/date";
@@ -45,28 +52,7 @@ import {
 } from "./schema";
 
 type Ctx = QueryCtx | MutationCtx;
-const MAX_MODULES = 300;
 const SHIFT_LOOKBACK_MS = 16 * 60 * 60 * 1_000;
-
-export async function loadProgram(ctx: Ctx, organizationId: string) {
-  const [program, modules] = await Promise.all([
-    ctx.db
-      .query("mindPrograms")
-      .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
-      .unique(),
-    ctx.db
-      .query("mindModules")
-      .withIndex("by_organizationId_and_courseId", (q) =>
-        // Lessons belong to a course and are never in the plan.
-        q.eq("organizationId", organizationId).eq("courseId", undefined),
-      )
-      .take(MAX_MODULES),
-  ]);
-  return {
-    stages: program?.stages ?? [],
-    modules: new Map(modules.map((row) => [row._id, row])),
-  };
-}
 
 const mindPermissionsValidator = v.object({
   announce: v.boolean(),
@@ -221,15 +207,24 @@ export function moduleRow(training: Doc<"mindModules">, signoff?: Doc<"mindSigno
   };
 }
 
+/** The plans a person can read without following one. Editors also see templates. */
+function readablePrograms(auth: MindAuth, programs: Doc<"mindPrograms">[]) {
+  return auth.permissions.has("mind.content")
+    ? programs
+    : programs.filter((row) => row.stages.length && isProgramOpenFor(auth, row));
+}
+
 async function buildJourney(
   ctx: Ctx,
   organizationId: string,
+  program: Doc<"mindPrograms"> | null,
   employee: Doc<"mindEmployees"> | null,
 ) {
-  const [{ stages, modules }, signoffs] = await Promise.all([
-    loadProgram(ctx, organizationId),
+  const [modules, signoffs] = await Promise.all([
+    loadModules(ctx, organizationId),
     loadSignoffs(ctx, employee),
   ]);
+  const stages = program?.stages ?? [];
   const approved = new Set(employee?.approvedModuleIds);
   const labels = stageLabels(stages);
   return {
@@ -262,24 +257,48 @@ async function buildJourney(
 }
 
 export const mine = query({
-  args: {},
+  // A plan to read instead of one's own. Employees only have their own, unless they write plans.
+  args: { programId: v.optional(v.string()) },
   returns: journeyValidator.extend({
     // Without an onboarding of their own, people can read the plan, but nothing is saved.
     preview: v.boolean(),
+    programId: v.union(v.id("mindPrograms"), v.null()),
+    // The plans to choose between in a preview.
+    programs: v.array(v.object({ id: v.id("mindPrograms"), name: v.string() })),
     onboarderName: v.union(v.string(), v.null()),
     storeLeadName: v.union(v.string(), v.null()),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const auth = await requireMind(ctx);
-    const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);
+    const [own, programs] = await Promise.all([
+      getEmployeeForUser(ctx, auth.organizationId, auth.userId),
+      loadPrograms(ctx, auth.organizationId),
+    ]);
+    const readable = readablePrograms(auth, programs);
+    const asked =
+      !own || auth.permissions.has("mind.content")
+        ? readable.find((row) => row._id === args.programId)
+        : undefined;
+    const employee = asked ? null : own;
+    const program =
+      asked ??
+      (employee
+        ? employeeProgram(programs, employee)
+        : (readable.find((row) => !row.template) ?? null));
     const [journey, members] = await Promise.all([
-      buildJourney(ctx, auth.organizationId, employee),
+      buildJourney(ctx, auth.organizationId, program, employee),
       employee ? getMembers(ctx, auth.organizationId) : null,
     ]);
     const name = (id: string | undefined) => (id && members?.get(id)?.name) || null;
     return {
       ...journey,
       preview: !employee,
+      programId: program?._id ?? null,
+      programs: employee
+        ? []
+        : readable
+            .filter((row) => !row.template || row === program)
+            .map((row) => ({ id: row._id, name: programName(row) })),
       onboarderName: name(employee?.onboarderUserId),
       storeLeadName: name(employee?.storeLeadUserId),
     };
@@ -291,7 +310,13 @@ export const forEmployee = query({
   returns: journeyValidator,
   handler: async (ctx, args) => {
     const { auth, employee } = await requireTrainee(ctx, args.employeeId);
-    return await buildJourney(ctx, auth.organizationId, employee);
+    const programs = await loadPrograms(ctx, auth.organizationId);
+    return await buildJourney(
+      ctx,
+      auth.organizationId,
+      employeeProgram(programs, employee),
+      employee,
+    );
   },
 });
 
@@ -318,6 +343,8 @@ export const getModule = query({
     moduleId: v.string(),
     // Set by the onboarder to see and sign off a trainee's module.
     employeeId: v.optional(v.id("mindEmployees")),
+    // The plan being read in a preview, which decides the stage and the next module.
+    programId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({
@@ -376,19 +403,26 @@ export const getModule = query({
     const course = training.courseId
       ? await ctx.db.get("mindCourses", training.courseId)
       : null;
-    // Everyone who gets the plan gets its modules, but a course can be for some locations.
+    // Modules are not limited to a plan, but a course can be for some locations.
     const open =
       !training.courseId ||
       (course !== null &&
         (employee ? isOpenAt(course, employee.locationId) : isOpenFor(auth, course)));
     if (!open && !auth.permissions.has("mind.content")) return null;
-    const [{ stages, modules }, signoff, images, members] = await Promise.all([
+    const programs = course ? [] : await loadPrograms(ctx, auth.organizationId);
+    const readable = readablePrograms(auth, programs);
+    const asked =
+      !employee || (!args.employeeId && auth.permissions.has("mind.content"))
+        ? readable.find((row) => row._id === args.programId)
+        : undefined;
+    // Reading a plan as in mine, so nothing is saved on the editor's own onboarding.
+    if (asked) employee = null;
+    const [modules, signoff, images, members] = await Promise.all([
       course
-        ? loadLessons(ctx, course).then((lessons) => ({
-            stages: [],
-            modules: new Map(lessons.map((row) => [row._id, row])),
-          }))
-        : loadProgram(ctx, auth.organizationId),
+        ? loadLessons(ctx, course).then(
+            (lessons) => new Map(lessons.map((row) => [row._id, row])),
+          )
+        : loadModules(ctx, auth.organizationId),
       employee
         ? ctx.db
             .query("mindSignoffs")
@@ -403,6 +437,14 @@ export const getModule = query({
       fileUrls(ctx, training.blocks),
       employee?.onboarderUserId ? getMembers(ctx, auth.organizationId) : null,
     ]);
+    const program =
+      asked ??
+      (employee
+        ? employeeProgram(programs, employee)
+        : readable.find((row) =>
+            row.stages.some((item) => item.moduleIds.includes(training._id)),
+          ));
+    const stages = program?.stages ?? [];
     const finished = new Set([
       ...(employee?.approvedModuleIds ?? []),
       ...(employee?.studiedModuleIds ?? []),
@@ -606,8 +648,11 @@ export const home = query({
   handler: async (ctx, args) => {
     const auth = await requireMind(ctx);
     const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);
+    const programs = employee ? await loadPrograms(ctx, auth.organizationId) : [];
     const [journey, shift, announcements, timeZone] = await Promise.all([
-      employee ? buildJourney(ctx, auth.organizationId, employee) : null,
+      employee
+        ? buildJourney(ctx, auth.organizationId, employeeProgram(programs, employee), employee)
+        : null,
       employee ? nextShift(ctx, employee, args.now) : null,
       // The browser sends the time, so a later one must not reveal scheduled news.
       visibleAnnouncements(ctx, auth, Math.min(args.now, Date.now())),

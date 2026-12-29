@@ -188,7 +188,7 @@ export const permissionCatalog = [
     permissions: [
       { id: "mind.use", label: "Bruge SESAM MIND" },
       { id: "mind.announce", label: "Skrive nyheder" },
-      { id: "mind.content", label: "Redigere onboardingplan, moduler, kurser og opskrifter" },
+      { id: "mind.content", label: "Redigere onboardingplaner, moduler, kurser og opskrifter" },
       { id: "mind.people", label: "Invitere medarbejdere og følge deres onboarding" },
       {
         id: "mind.contactData",

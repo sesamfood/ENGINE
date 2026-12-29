@@ -9,6 +9,7 @@ import { useMind } from "@/components/mind/mind-shell";
 import { Button } from "@/components/ui/button";
 import type { api } from "@/convex/_generated/api";
 import { moduleWords } from "@/lib/mind/format";
+import { usePlanLink } from "@/components/mind/plan-link";
 import { quizItems, signoffItems } from "@/lib/mind/journey";
 import { cn } from "@/lib/utils";
 
@@ -45,11 +46,12 @@ export function ModuleFinish({
   first: boolean;
 }) {
   const { permissions } = useMind();
+  const { planHref } = usePlanLink();
   const [milestone, setMilestone] = useState(false);
   const stage = stages.find((item) => item.modules.some(({ id }) => id === training.id));
   const next = training.next ? (
     <LinkButton
-      href={`/mind/modules/${training.next.id}/start`}
+      href={planHref(`/mind/modules/${training.next.id}/start`)}
       size="lg"
       appearance="raised"
       className="h-auto min-h-12 w-full whitespace-normal"
@@ -60,7 +62,7 @@ export function ModuleFinish({
   ) : null;
   const leave = (
     <LinkButton
-      href={training.course ? `/mind/courses/${training.course.id}` : "/mind/journey"}
+      href={training.course ? `/mind/courses/${training.course.id}` : planHref("/mind/journey")}
       size="lg"
       variant={next ? "ghost" : "default"}
       appearance={next ? undefined : "raised"}

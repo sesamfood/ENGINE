@@ -200,6 +200,7 @@ function Plan({ employee }: { employee: Employee }) {
           rows={[
             ["Start", longDayText(employee.startDate)],
             ["Lokation", employee.locationName],
+            ["Onboardingplan", employee.programName],
             ["Onboarder", employee.onboarderName],
             ["Store Lead", employee.storeLeadName],
           ]}
@@ -235,7 +236,7 @@ function Plan({ employee }: { employee: Employee }) {
       ) : null}
       {!journey.stages.length ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          Der er ikke lavet en onboardingplan endnu.
+          Medarbejderen har ingen onboardingplan med trin endnu.
         </p>
       ) : employee.status === "active" ? (
         <p>

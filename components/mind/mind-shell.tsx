@@ -258,7 +258,7 @@ function useNavigation() {
   const journey = item("/mind/journey", "Mind Camp", MapIcon);
   const content = mind.permissions.content
     ? [
-        item("/mind/program", "Onboardingplan", NotebookPenIcon),
+        item("/mind/program", "Onboardingplaner", NotebookPenIcon),
         item("/mind/media", "Medier", ImagesIcon),
       ]
     : [];

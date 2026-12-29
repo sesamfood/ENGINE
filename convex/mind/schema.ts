@@ -178,7 +178,7 @@ export const mindTables = {
     updatedAt: v.number(),
   }).index("by_organizationId", ["organizationId"]),
 
-  // A module in the onboarding plan, or a lesson when it belongs to a course.
+  // A module in the onboarding plans, or a lesson when it belongs to a course.
   mindModules: defineTable({
     organizationId: v.string(),
     courseId: v.optional(v.id("mindCourses")),
@@ -207,8 +207,14 @@ export const mindTables = {
     updatedByName: v.string(),
   }).index("by_organizationId_and_productId", ["organizationId", "productId"]),
 
+  // Onboarding plans, and the templates new plans are copied from. Modules are shared by all.
   mindPrograms: defineTable({
     organizationId: v.string(),
+    // Missing on plans from before there could be more than one.
+    name: v.optional(v.string()),
+    template: v.optional(v.boolean()),
+    // Where the plan can be chosen. null or missing is every location.
+    locationIds: v.optional(v.union(v.array(v.id("locations")), v.null())),
     stages: v.array(stageValidator),
     updatedAt: v.number(),
     updatedByName: v.string(),
@@ -259,6 +265,8 @@ export const mindTables = {
     locationId: v.id("locations"),
     onboarderUserId: v.optional(v.string()),
     storeLeadUserId: v.optional(v.string()),
+    // Without it, the employee follows the oldest plan at the location.
+    programId: v.optional(v.id("mindPrograms")),
     startDate: v.string(),
     hoursPerWeek: v.number(),
     // The person in the synced shift plan.
@@ -276,6 +284,7 @@ export const mindTables = {
     endedAt: v.optional(v.number()),
   })
     .index("by_organizationId", ["organizationId"])
+    .index("by_organizationId_and_status", ["organizationId", "status"])
     .index("by_organizationId_and_userId", ["organizationId", "userId"])
     .index("by_organizationId_and_locationId", ["organizationId", "locationId"])
     .index("by_invitationId", ["invitationId"])
