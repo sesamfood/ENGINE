@@ -13,17 +13,14 @@ function decode(value: string) {
   return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 }
 
-// The key kept its value when it was renamed, so older data can still be read.
-const dataKey = () => env.FAMILY_DATA_KEY ?? env.MIND_DATA_KEY;
-
 export function hasDataKey() {
-  return (dataKey() ?? "").length >= 32;
+  return (env.FAMILY_DATA_KEY ?? "").length >= 32;
 }
 
 // The key lives in the deployment's environment, not in the database, so a database copy
 // alone cannot be read. Each organization gets its own derived key.
 async function organizationKey(organizationId: string) {
-  const secret = dataKey();
+  const secret = env.FAMILY_DATA_KEY;
   if (!secret || secret.length < 32) {
     throw new ConvexError(
       "Kryptering af medarbejderdata er ikke sat op. Kontakt systemets ejer",
@@ -53,8 +50,7 @@ async function organizationKey(organizationId: string) {
 
 type RecordRef = {
   organizationId: string;
-  // The old table is only read by rename.ts.
-  employeeId: Id<"familyEmployees"> | Id<"mindEmployees">;
+  employeeId: Id<"familyEmployees">;
   group: "payroll" | "contact";
 };
 

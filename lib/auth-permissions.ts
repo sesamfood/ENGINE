@@ -285,21 +285,13 @@ export const defaultRolePermissions: Record<
   ],
 };
 
-/**
- * SESAM FAMILY permissions were called mind.* until family/rename:run renames them. Dropping
- * them instead would leave staff without permissions, and that counts as access to ENGINE.
- */
-export function currentPermissionId(id: string) {
-  return id.replace(/^mind\./, "family.");
-}
-
 export function permissionsForRole(
   role: string,
   configured?: readonly string[],
 ): readonly string[] {
   // Saved roles can still hold permissions that have since been removed.
   return (
-    configured?.map(currentPermissionId).filter(isPermissionId) ?? defaultRolePermissions[role as SystemOrganizationRole] ?? []
+    configured?.filter(isPermissionId) ?? defaultRolePermissions[role as SystemOrganizationRole] ?? []
   );
 }
 

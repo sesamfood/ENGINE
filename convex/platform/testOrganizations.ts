@@ -12,7 +12,6 @@ import {
   type QueryCtx,
 } from "../_generated/server";
 import { getDatabaseAdapter } from "../auth";
-import { legacyTables } from "../family/legacySchema";
 import {
   decryptCredential,
   encryptCredential,
@@ -61,8 +60,6 @@ const skippedTables = new Set<string>([
   "familySignoffs",
   "familyAnnouncementReads",
   "familyAvatars",
-  // Moved to the tables above and their neighbours by family/rename.ts.
-  ...Object.keys(legacyTables),
   "emailSignatures",
   // Wolt rotates OAuth tokens and routes webhooks by venue, so a copied connection would
   // break the source organization. Imported Wolt history is still copied.

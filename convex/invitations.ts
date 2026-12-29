@@ -12,10 +12,8 @@ const invitationLinkStatusValidator = v.union(
     hasAccount: v.boolean(),
     // Invites to SESAM FAMILY alone, without ENGINE.
     isFamily: v.boolean(),
-    // Read by sites from before the rename.
-    isMind: v.boolean(),
   }),
-  v.object({ status: v.literal("expired"), isFamily: v.boolean(), isMind: v.boolean() }),
+  v.object({ status: v.literal("expired"), isFamily: v.boolean() }),
   v.object({ status: v.literal("unavailable") }),
 );
 
@@ -47,13 +45,11 @@ export const getLinkStatus = action({
       return { status: "unavailable" as const };
     }
 
-    // mind-staff is the role's name until family/rename:run has run.
-    const isFamily = [STAFF_ROLE, "mind-staff"].includes(invitation.role ?? "");
+    const isFamily = invitation.role === STAFF_ROLE;
     if (Number(invitation.expiresAt) < Date.now()) {
       return {
         status: "expired" as const,
         isFamily,
-        isMind: isFamily,
       };
     }
 
@@ -68,7 +64,6 @@ export const getLinkStatus = action({
       email: invitation.email,
       hasAccount: user !== null,
       isFamily,
-      isMind: isFamily,
     };
   },
 });
