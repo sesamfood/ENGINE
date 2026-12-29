@@ -10,11 +10,10 @@ import {
   MAX_COURSES,
   requireRoomForLesson,
 } from "../lib/courses";
-import { requireOrganizationLocation } from "../lib/locations";
 import { listScopedLocationOptions } from "../locations";
 import { quizItems, signoffItems } from "../../lib/mind/journey";
 import { getEmployeeForUser, requireMind, requireText, requireTrainee } from "./access";
-import { deleteModule, insertModule, requireEditor } from "./content";
+import { deleteModule, insertModule, readLocationIds, requireEditor } from "./content";
 import { journeyModuleValidator, moduleRow } from "./journey";
 import { courseFields, moduleStatusValidator } from "./schema";
 
@@ -211,14 +210,7 @@ export const save = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const { auth, course } = await requireCourse(ctx, args.courseId);
-    if (args.locationIds) {
-      if (!args.locationIds.length || args.locationIds.length > 200) {
-        throw new ConvexError("Vælg mindst én lokation");
-      }
-      for (const locationId of args.locationIds) {
-        await requireOrganizationLocation(ctx, auth.organizationId, locationId);
-      }
-    }
+    const locationIds = await readLocationIds(ctx, auth.organizationId, args.locationIds);
     const change = { updatedAt: Date.now(), updatedByName: auth.userName };
     if (args.status === "published" && course.status === "draft") {
       const ready = (await loadLessons(ctx, course)).filter((lesson) => lesson.blocks.length);
@@ -233,7 +225,7 @@ export const save = mutation({
     await ctx.db.patch("mindCourses", course._id, {
       title: requireText(args.title, "Titel", 100),
       summary: requireText(args.summary, "Kort beskrivelse", 300, false),
-      locationIds: args.locationIds && [...new Set(args.locationIds)],
+      locationIds,
       status: args.status,
       ...change,
     });

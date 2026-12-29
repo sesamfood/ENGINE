@@ -1,13 +1,22 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import { mutation, query, type MutationCtx } from "../_generated/server";
+import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { requireAllLocationAccess } from "../lib/auth";
 import { requireRoomForLesson } from "../lib/courses";
+import { requireOrganizationLocation } from "../lib/locations";
+import {
+  employeeProgram,
+  loadModules,
+  loadPrograms,
+  MAX_PROGRAMS,
+  programName,
+} from "../lib/programs";
+import { listScopedLocationOptions } from "../locations";
 import { quizItems, signoffItems, stageLabels } from "../../lib/mind/journey";
-import { programTemplate } from "../../lib/mind/template";
+import { programTemplate, STANDARD_TEMPLATE_NAME } from "../../lib/mind/template";
 import { requireMind, requireText } from "./access";
 import { syncImages } from "./images";
-import { fileUrls, loadProgram } from "./journey";
+import { fileUrls } from "./journey";
 import {
   moduleBlockValidator,
   moduleContentFields,
@@ -21,38 +30,140 @@ const MAX_ITEMS = 40;
 const MAX_MODULES = 200;
 const MAX_CHOICES = 6;
 
-// The plan is shared by all locations, so it takes access to all of them.
+// Plans and modules are shared across locations, so it takes access to all of them.
 export async function requireEditor(ctx: MutationCtx) {
   const auth = await requireMind(ctx, "mind.content");
   requireAllLocationAccess(auth);
   return auth;
 }
 
-export const getProgram = query({
+const locationIdsValidator = v.union(v.array(v.id("locations")), v.null());
+
+async function requireProgram(ctx: MutationCtx, programId: Id<"mindPrograms">) {
+  const auth = await requireEditor(ctx);
+  const program = await ctx.db.get("mindPrograms", programId);
+  if (program?.organizationId !== auth.organizationId) {
+    throw new ConvexError("Planen blev ikke fundet");
+  }
+  return { auth, program };
+}
+
+const usesModule = (program: Doc<"mindPrograms">, moduleId: Id<"mindModules">) =>
+  program.stages.some((stage) => stage.moduleIds.includes(moduleId));
+
+/** null is every location. */
+export async function readLocationIds(
+  ctx: MutationCtx,
+  organizationId: string,
+  locationIds: Id<"locations">[] | null,
+) {
+  if (!locationIds) return null;
+  if (!locationIds.length || locationIds.length > 200) {
+    throw new ConvexError("Vælg mindst én lokation");
+  }
+  for (const locationId of locationIds) {
+    await requireOrganizationLocation(ctx, organizationId, locationId);
+  }
+  return [...new Set(locationIds)];
+}
+
+/** Everyone who follows a plan now or has been invited to it. */
+async function currentEmployees(ctx: QueryCtx | MutationCtx, organizationId: string) {
+  const rows = await ctx.db
+    .query("mindEmployees")
+    .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
+    .order("desc")
+    .take(1_000);
+  return rows.filter((row) => row.status !== "ended");
+}
+
+export const listPrograms = query({
   args: {},
   returns: v.object({
-    stages: v.array(stageValidator.extend({ label: v.string() })),
-    modules: v.array(
+    programs: v.array(
       v.object({
-        id: v.id("mindModules"),
-        title: v.string(),
-        minutes: v.number(),
-        required: v.boolean(),
-        status: moduleContentFields.status,
-        // Points for the onboarder, quiz questions and blocks in the module.
-        items: v.number(),
-        questions: v.number(),
-        blocks: v.number(),
+        id: v.id("mindPrograms"),
+        name: v.string(),
+        template: v.boolean(),
+        locationIds: locationIdsValidator,
+        stages: v.number(),
+        modules: v.number(),
+        employees: v.number(),
       }),
     ),
+    locations: v.array(v.object({ id: v.id("locations"), name: v.string() })),
     canEdit: v.boolean(),
   }),
   handler: async (ctx) => {
     const auth = await requireMind(ctx, "mind.content");
-    const { stages, modules } = await loadProgram(ctx, auth.organizationId);
-    const labels = stageLabels(stages);
+    const [programs, employees, locations] = await Promise.all([
+      loadPrograms(ctx, auth.organizationId),
+      currentEmployees(ctx, auth.organizationId),
+      listScopedLocationOptions(ctx, auth.organizationId, { all: true, ids: new Set() }),
+    ]);
+    const known = new Set(locations.map(({ id }) => id));
+    const followed = employees.map((row) => employeeProgram(programs, row)?._id);
     return {
-      stages: stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
+      programs: programs.map((row) => ({
+        id: row._id,
+        name: programName(row),
+        template: row.template ?? false,
+        // Leaves out locations that were deleted later.
+        locationIds: row.locationIds?.filter((id) => known.has(id)) ?? null,
+        stages: row.stages.length,
+        modules: row.stages.reduce((sum, stage) => sum + stage.moduleIds.length, 0),
+        employees: followed.filter((id) => id === row._id).length,
+      })),
+      locations,
+      canEdit: auth.locationScope.all,
+    };
+  },
+});
+
+export const getProgram = query({
+  args: { programId: v.string() },
+  returns: v.union(
+    v.object({
+      id: v.id("mindPrograms"),
+      name: v.string(),
+      template: v.boolean(),
+      stages: v.array(stageValidator.extend({ label: v.string() })),
+      // Every module in the organization, also the ones only used in other plans.
+      modules: v.array(
+        v.object({
+          id: v.id("mindModules"),
+          title: v.string(),
+          minutes: v.number(),
+          required: v.boolean(),
+          status: moduleContentFields.status,
+          // Points for the onboarder, quiz questions and blocks in the module.
+          items: v.number(),
+          questions: v.number(),
+          blocks: v.number(),
+          // Names of the other plans and templates that use it.
+          usedIn: v.array(v.string()),
+        }),
+      ),
+      canEdit: v.boolean(),
+    }),
+    v.null(),
+  ),
+  handler: async (ctx, args) => {
+    const auth = await requireMind(ctx, "mind.content");
+    const id = ctx.db.normalizeId("mindPrograms", args.programId);
+    const program = id && (await ctx.db.get("mindPrograms", id));
+    if (!program || program.organizationId !== auth.organizationId) return null;
+    const [modules, programs] = await Promise.all([
+      loadModules(ctx, auth.organizationId),
+      loadPrograms(ctx, auth.organizationId),
+    ]);
+    const others = programs.filter((row) => row._id !== program._id);
+    const labels = stageLabels(program.stages);
+    return {
+      id: program._id,
+      name: programName(program),
+      template: program.template ?? false,
+      stages: program.stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
       modules: [...modules.values()]
         .map((row) => ({
           id: row._id,
@@ -63,6 +174,7 @@ export const getProgram = query({
           items: signoffItems(row.blocks).length,
           questions: quizItems(row.blocks).length,
           blocks: row.blocks.length,
+          usedIn: others.filter((other) => usesModule(other, row._id)).map(programName),
         }))
         .sort((a, b) => a.title.localeCompare(b.title, "da")),
       canEdit: auth.locationScope.all,
@@ -70,30 +182,110 @@ export const getProgram = query({
   },
 });
 
-async function writeStages(
+async function insertProgram(
   ctx: MutationCtx,
   auth: { organizationId: string; userName: string },
+  fields: Pick<Doc<"mindPrograms">, "name" | "template" | "locationIds" | "stages">,
+) {
+  return await ctx.db.insert("mindPrograms", {
+    organizationId: auth.organizationId,
+    ...fields,
+    updatedAt: Date.now(),
+    updatedByName: auth.userName,
+  });
+}
+
+/** Creates a plan or template, either empty or with the steps of another one. */
+export const createProgram = mutation({
+  args: {
+    name: v.string(),
+    template: v.boolean(),
+    locationIds: locationIdsValidator,
+    // "standard" is the template that comes with the app.
+    source: v.union(v.id("mindPrograms"), v.literal("standard"), v.null()),
+  },
+  returns: v.id("mindPrograms"),
+  handler: async (ctx, args) => {
+    const auth = await requireEditor(ctx);
+    const programs = await loadPrograms(ctx, auth.organizationId);
+    if (programs.length >= MAX_PROGRAMS) {
+      throw new ConvexError(`Der kan højst være ${MAX_PROGRAMS} planer og skabeloner`);
+    }
+    const source = programs.find((row) => row._id === args.source);
+    if (args.source && args.source !== "standard" && !source) {
+      throw new ConvexError("Planen, du vil starte fra, blev ikke fundet");
+    }
+    return await insertProgram(ctx, auth, {
+      name: requireText(args.name, "Navn", 80),
+      template: args.template,
+      locationIds: args.template
+        ? null
+        : await readLocationIds(ctx, auth.organizationId, args.locationIds),
+      stages:
+        args.source === "standard" ? await standardStages(ctx, auth) : (source?.stages ?? []),
+    });
+  },
+});
+
+export const updateProgram = mutation({
+  args: {
+    programId: v.id("mindPrograms"),
+    name: v.string(),
+    locationIds: locationIdsValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { auth, program } = await requireProgram(ctx, args.programId);
+    await ctx.db.patch("mindPrograms", program._id, {
+      name: requireText(args.name, "Navn", 80),
+      locationIds: program.template
+        ? null
+        : await readLocationIds(ctx, auth.organizationId, args.locationIds),
+      updatedAt: Date.now(),
+      updatedByName: auth.userName,
+    });
+    return null;
+  },
+});
+
+/** The modules stay, since other plans may use them. */
+export const removeProgram = mutation({
+  args: { programId: v.id("mindPrograms") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { auth, program } = await requireProgram(ctx, args.programId);
+    const [programs, employees] = await Promise.all([
+      loadPrograms(ctx, auth.organizationId),
+      currentEmployees(ctx, auth.organizationId),
+    ]);
+    if (employees.some((row) => employeeProgram(programs, row)?._id === program._id)) {
+      throw new ConvexError(
+        "Der er medarbejdere på planen. Vælg en anden plan til dem, før du sletter den",
+      );
+    }
+    await ctx.db.delete("mindPrograms", program._id);
+    return null;
+  },
+});
+
+async function writeStages(
+  ctx: MutationCtx,
+  auth: { userName: string },
+  programId: Id<"mindPrograms">,
   stages: Infer<typeof stageValidator>[],
 ) {
-  const program = await ctx.db
-    .query("mindPrograms")
-    .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
-    .unique();
-  const data = { stages, updatedAt: Date.now(), updatedByName: auth.userName };
-  if (program) await ctx.db.patch("mindPrograms", program._id, data);
-  else {
-    await ctx.db.insert("mindPrograms", {
-      organizationId: auth.organizationId,
-      ...data,
-    });
-  }
+  await ctx.db.patch("mindPrograms", programId, {
+    stages,
+    updatedAt: Date.now(),
+    updatedByName: auth.userName,
+  });
 }
 
 export const saveProgram = mutation({
-  args: { stages: v.array(stageValidator) },
+  args: { programId: v.id("mindPrograms"), stages: v.array(stageValidator) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const auth = await requireEditor(ctx);
+    const { auth, program } = await requireProgram(ctx, args.programId);
     if (args.stages.length > MAX_STAGES) {
       throw new ConvexError(`Planen kan højst have ${MAX_STAGES} trin`);
     }
@@ -113,6 +305,7 @@ export const saveProgram = mutation({
     await writeStages(
       ctx,
       auth,
+      program._id,
       args.stages.map((stage) => {
         if (
           stage.kind === "checkin" &&
@@ -131,6 +324,33 @@ export const saveProgram = mutation({
         };
       }),
     );
+    return null;
+  },
+});
+
+/** Deletes a step. Its modules can go with it, except those other plans use. */
+export const removeStage = mutation({
+  args: { programId: v.id("mindPrograms"), stageId: v.string(), removeModules: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { auth, program } = await requireProgram(ctx, args.programId);
+    const removed = program.stages.find((stage) => stage.id === args.stageId);
+    if (!removed) return null;
+    await writeStages(
+      ctx,
+      auth,
+      program._id,
+      program.stages.filter((stage) => stage !== removed),
+    );
+    if (!args.removeModules) return null;
+    const others = (await loadPrograms(ctx, auth.organizationId)).filter(
+      (row) => row._id !== program._id,
+    );
+    for (const moduleId of removed.moduleIds) {
+      if (others.some((row) => usesModule(row, moduleId))) continue;
+      const row = await ctx.db.get("mindModules", moduleId);
+      if (row) await deleteModule(ctx, row);
+    }
     return null;
   },
 });
@@ -334,8 +554,15 @@ export const getModuleForEdit = query({
       images: v.array(v.object({ storageId: v.id("_storage"), url: v.string() })),
       updatedAt: v.number(),
       updatedByName: v.string(),
-      // Where the module sits in the plan, if it is there.
-      stage: v.union(v.object({ id: v.string(), label: v.string() }), v.null()),
+      // The plans and templates that use the module, and where it sits in them.
+      programs: v.array(
+        v.object({
+          id: v.id("mindPrograms"),
+          name: v.string(),
+          template: v.boolean(),
+          stage: v.object({ id: v.string(), label: v.string() }),
+        }),
+      ),
       // The course the lesson is in, and its place there.
       course: v.union(
         v.object({ id: v.id("mindCourses"), title: v.string(), position: v.number() }),
@@ -351,8 +578,7 @@ export const getModuleForEdit = query({
     const row = id && (await ctx.db.get("mindModules", id));
     if (!row || row.organizationId !== auth.organizationId) return null;
     const course = row.courseId ? await ctx.db.get("mindCourses", row.courseId) : null;
-    const { stages } = course ? { stages: [] } : await loadProgram(ctx, auth.organizationId);
-    const stage = stages.find((item) => item.moduleIds.includes(row._id));
+    const programs = course ? [] : await loadPrograms(ctx, auth.organizationId);
     return {
       id: row._id,
       title: row.title,
@@ -364,7 +590,18 @@ export const getModuleForEdit = query({
       images: await fileUrls(ctx, row.blocks),
       updatedAt: row.updatedAt,
       updatedByName: row.updatedByName,
-      stage: stage ? { id: stage.id, label: stageLabels(stages).get(stage.id) ?? "" } : null,
+      programs: programs.flatMap((program) => {
+        const stage = program.stages.find((item) => item.moduleIds.includes(row._id));
+        if (!stage) return [];
+        return [
+          {
+            id: program._id,
+            name: programName(program),
+            template: program.template ?? false,
+            stage: { id: stage.id, label: stageLabels(program.stages).get(stage.id) ?? "" },
+          },
+        ];
+      }),
       course: course && {
         id: course._id,
         title: course.title,
@@ -376,41 +613,48 @@ export const getModuleForEdit = query({
 });
 
 export const createModule = mutation({
-  args: { title: v.string(), stageId: v.union(v.string(), v.null()) },
+  args: { programId: v.id("mindPrograms"), title: v.string(), stageId: v.string() },
   returns: v.id("mindModules"),
   handler: async (ctx, args) => {
-    const auth = await requireEditor(ctx);
-    const { stages, modules } = await loadProgram(ctx, auth.organizationId);
+    const { auth, program } = await requireProgram(ctx, args.programId);
+    if (!program.stages.some((stage) => stage.id === args.stageId)) {
+      throw new ConvexError("Trinnet findes ikke længere i planen");
+    }
+    const modules = await loadModules(ctx, auth.organizationId);
     if (modules.size >= MAX_MODULES) {
       throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
     }
     const moduleId = await insertModule(ctx, auth, args.title);
-    if (args.stageId) {
-      await writeStages(
-        ctx,
-        auth,
-        stages.map((stage) =>
-          stage.id === args.stageId
-            ? { ...stage, moduleIds: [...stage.moduleIds, moduleId] }
-            : stage,
-        ),
-      );
-    }
+    await writeStages(
+      ctx,
+      auth,
+      program._id,
+      program.stages.map((stage) =>
+        stage.id === args.stageId
+          ? { ...stage, moduleIds: [...stage.moduleIds, moduleId] }
+          : stage,
+      ),
+    );
     return moduleId;
   },
 });
 
-/** Copies a module as a draft and puts the copy right after it in the plan or course. */
+/** Copies a module as a draft and puts the copy right after it in the given plan or its course. */
 export const duplicateModule = mutation({
-  args: { moduleId: v.id("mindModules") },
+  args: {
+    moduleId: v.id("mindModules"),
+    programId: v.optional(v.id("mindPrograms")),
+  },
   returns: v.id("mindModules"),
   handler: async (ctx, args) => {
     const auth = await requireEditor(ctx);
     const row = await getOwnModule(ctx, auth.organizationId, args.moduleId);
     const course = row.courseId ? await ctx.db.get("mindCourses", row.courseId) : null;
-    const { stages, modules } = await loadProgram(ctx, auth.organizationId);
+    const { program } = args.programId
+      ? await requireProgram(ctx, args.programId)
+      : { program: null };
     if (course) requireRoomForLesson(course);
-    else if (modules.size >= MAX_MODULES) {
+    else if ((await loadModules(ctx, auth.organizationId)).size >= MAX_MODULES) {
       throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
     }
     const copyId = await ctx.db.insert("mindModules", {
@@ -431,11 +675,12 @@ export const duplicateModule = mutation({
     if (course) {
       await ctx.db.patch("mindCourses", course._id, { lessonIds: withCopy(course.lessonIds) });
     }
-    if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
+    if (program && usesModule(program, row._id)) {
       await writeStages(
         ctx,
         auth,
-        stages.map((stage) => ({ ...stage, moduleIds: withCopy(stage.moduleIds) })),
+        program._id,
+        program.stages.map((stage) => ({ ...stage, moduleIds: withCopy(stage.moduleIds) })),
       );
     }
     return copyId;
@@ -500,12 +745,13 @@ export const removeModule = mutation({
         lessonIds: course.lessonIds.filter((id) => id !== row._id),
       });
     }
-    const { stages } = await loadProgram(ctx, auth.organizationId);
-    if (stages.some((stage) => stage.moduleIds.includes(row._id))) {
+    for (const program of await loadPrograms(ctx, auth.organizationId)) {
+      if (!usesModule(program, row._id)) continue;
       await writeStages(
         ctx,
         auth,
-        stages.map((stage) => ({
+        program._id,
+        program.stages.map((stage) => ({
           ...stage,
           moduleIds: stage.moduleIds.filter((id) => id !== row._id),
         })),
@@ -516,81 +762,107 @@ export const removeModule = mutation({
   },
 });
 
+/**
+ * The template that comes with the app. Modules that already exist with the same title are
+ * used as they are, so nothing is overwritten or made twice.
+ */
+async function standardStages(
+  ctx: MutationCtx,
+  auth: { organizationId: string; userName: string },
+) {
+  const now = Date.now();
+  const existing = await loadModules(ctx, auth.organizationId);
+  const byTitle = new Map([...existing.values()].map((row) => [row.title, row._id]));
+  const missing = programTemplate
+    .flatMap((stage) => stage.modules)
+    .filter((training) => !byTitle.has(training.title));
+  if (existing.size + missing.length > MAX_MODULES) {
+    throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+  }
+  const created = [];
+  for (const [stageIndex, stage] of programTemplate.entries()) {
+    const moduleIds: Id<"mindModules">[] = [];
+    for (const [moduleIndex, training] of stage.modules.entries()) {
+      const known = byTitle.get(training.title);
+      if (known) {
+        moduleIds.push(known);
+        continue;
+      }
+      const content = cleanModule({
+        title: training.title,
+        summary: training.summary,
+        minutes: training.minutes,
+        required: true,
+        status: training.status,
+        blocks: training.blocks.map((block, blockIndex): Block => {
+          const id = `s${stageIndex}m${moduleIndex}b${blockIndex}`;
+          if (block.type === "checklist") {
+            return {
+              ...block,
+              id,
+              items: block.items.map((item, index) => ({ ...item, id: `${id}i${index}` })),
+            };
+          }
+          if (block.type === "questions") {
+            return {
+              ...block,
+              id,
+              items: block.items.map((text, index) => ({ text, id: `${id}i${index}` })),
+            };
+          }
+          if (block.type === "quiz") {
+            return {
+              ...block,
+              id,
+              items: block.items.map((item, index) => ({
+                id: `${id}i${index}`,
+                text: item.text,
+                choices: item.choices.map((text, choice) => ({
+                  id: `${id}i${index}c${choice}`,
+                  text,
+                })),
+                correctId: `${id}i${index}c${item.correct}`,
+                explanation: item.explanation,
+              })),
+            };
+          }
+          return { ...block, id };
+        }),
+      });
+      moduleIds.push(
+        await ctx.db.insert("mindModules", {
+          organizationId: auth.organizationId,
+          ...content,
+          updatedAt: now,
+          updatedByName: auth.userName,
+        }),
+      );
+    }
+    created.push({
+      id: `stage${stageIndex}`,
+      kind: stage.kind,
+      title: stage.title,
+      goal: stage.goal,
+      verify: stage.verify,
+      day: stage.day,
+      moduleIds,
+    });
+  }
+  return created;
+}
+
+/** The first plan, together with the template it came from. */
 export const createFromTemplate = mutation({
   args: {},
-  returns: v.null(),
+  returns: v.id("mindPrograms"),
   handler: async (ctx) => {
     const auth = await requireEditor(ctx);
-    const { stages, modules } = await loadProgram(ctx, auth.organizationId);
-    if (stages.length || modules.size) {
+    if ((await loadPrograms(ctx, auth.organizationId)).length) {
       throw new ConvexError("Der findes allerede en onboardingplan");
     }
-    const now = Date.now();
-    const created = [];
-    for (const [stageIndex, stage] of programTemplate.entries()) {
-      const moduleIds: Id<"mindModules">[] = [];
-      for (const [moduleIndex, training] of stage.modules.entries()) {
-        const content = cleanModule({
-          title: training.title,
-          summary: training.summary,
-          minutes: training.minutes,
-          required: true,
-          status: training.status,
-          blocks: training.blocks.map((block, blockIndex): Block => {
-            const id = `s${stageIndex}m${moduleIndex}b${blockIndex}`;
-            if (block.type === "checklist") {
-              return {
-                ...block,
-                id,
-                items: block.items.map((item, index) => ({ ...item, id: `${id}i${index}` })),
-              };
-            }
-            if (block.type === "questions") {
-              return {
-                ...block,
-                id,
-                items: block.items.map((text, index) => ({ text, id: `${id}i${index}` })),
-              };
-            }
-            if (block.type === "quiz") {
-              return {
-                ...block,
-                id,
-                items: block.items.map((item, index) => ({
-                  id: `${id}i${index}`,
-                  text: item.text,
-                  choices: item.choices.map((text, choice) => ({
-                    id: `${id}i${index}c${choice}`,
-                    text,
-                  })),
-                  correctId: `${id}i${index}c${item.correct}`,
-                  explanation: item.explanation,
-                })),
-              };
-            }
-            return { ...block, id };
-          }),
-        });
-        moduleIds.push(
-          await ctx.db.insert("mindModules", {
-            organizationId: auth.organizationId,
-            ...content,
-            updatedAt: now,
-            updatedByName: auth.userName,
-          }),
-        );
-      }
-      created.push({
-        id: `stage${stageIndex}`,
-        kind: stage.kind,
-        title: stage.title,
-        goal: stage.goal,
-        verify: stage.verify,
-        day: stage.day,
-        moduleIds,
-      });
-    }
-    await writeStages(ctx, auth, created);
-    return null;
+    const stages = await standardStages(ctx, auth);
+    const shared = { name: STANDARD_TEMPLATE_NAME, locationIds: null, stages };
+    await insertProgram(ctx, auth, { ...shared, template: true });
+    return await insertProgram(ctx, auth, { ...shared, template: false });
   },
 });

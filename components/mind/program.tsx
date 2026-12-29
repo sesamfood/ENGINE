@@ -24,23 +24,25 @@ import {
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AddByTitle } from "@/components/mind/add-by-title";
 import { MindPanel, MindTitle, StageTag } from "@/components/mind/brand";
-import { ConfirmButton } from "@/components/mind/confirm-button";
+import { ConfirmDialog } from "@/components/mind/confirm-button";
 import { LinkButton } from "@/components/mind/link-button";
-import { PageSpinner } from "@/components/mind/mind-shell";
+import { PageSpinner, Redirect } from "@/components/mind/mind-shell";
 import { ModuleText } from "@/components/mind/module-text";
 import { OptionSelect } from "@/components/mind/option-select";
+import { planHref } from "@/components/mind/plan-link";
 import { useSave } from "@/components/mind/use-save";
 import {
   SortableListRow,
   sortableListInstructions,
 } from "@/components/organization/sortable-list-row";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -71,7 +73,7 @@ import { stageLabels } from "@/lib/mind/journey";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 
-type Program = FunctionReturnType<typeof api.mind.content.getProgram>;
+type Program = NonNullable<FunctionReturnType<typeof api.mind.content.getProgram>>;
 type Stage = Omit<Program["stages"][number], "label">;
 type Training = Program["modules"][number];
 type ModuleId = Id<"mindModules">;
@@ -113,20 +115,23 @@ function newStage(): Stage {
   };
 }
 
-export function MindProgram() {
-  const program = useQuery(api.mind.content.getProgram);
-  return program ? <Builder program={program} /> : <PageSpinner />;
+export function MindProgram({ programId }: { programId: string }) {
+  const program = useQuery(api.mind.content.getProgram, { programId });
+  if (program === undefined) return <PageSpinner />;
+  if (program === null) return <Redirect to="/mind/program" />;
+  return <Builder key={program.id} program={program} />;
 }
 
 function Builder({ program }: { program: Program }) {
   const saveProgram = useMutation(api.mind.content.saveProgram).withOptimisticUpdate(
     (store, args) => {
-      const current = store.getQuery(api.mind.content.getProgram, {});
+      const key = { programId: args.programId };
+      const current = store.getQuery(api.mind.content.getProgram, key);
       if (!current) return;
       const labels = stageLabels(args.stages);
       store.setQuery(
         api.mind.content.getProgram,
-        {},
+        key,
         {
           ...current,
           stages: args.stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
@@ -134,12 +139,15 @@ function Builder({ program }: { program: Program }) {
       );
     },
   );
-  const createFromTemplate = useMutation(api.mind.content.createFromTemplate);
+  const removeStage = useMutation(api.mind.content.removeStage);
+  const removeModule = useMutation(api.mind.content.removeModule);
   const createModule = useMutation(api.mind.content.createModule);
   const duplicate = useMutation(api.mind.content.duplicateModule);
   const setStatus = useMutation(api.mind.content.setModuleStatus);
   const { pending, run } = useSave();
   const [editing, setEditing] = useState<Stage>();
+  const [removingStage, setRemovingStage] = useState<Stage>();
+  const [removingModule, setRemovingModule] = useState<Training>();
   // The editor links back to the stage its module is in.
   const [linked] = useState(() => window.location.hash.slice(1));
   const [opened, setOpen] = useState<ReadonlySet<string>>();
@@ -152,7 +160,8 @@ function Builder({ program }: { program: Program }) {
     if (linked) document.getElementById(linked)?.scrollIntoView({ block: "start" });
   }, [linked]);
 
-  const { modules, canEdit } = program;
+  const { modules, canEdit, template } = program;
+  const programId = program.id;
   const first = program.stages.find(({ id }) => id === linked) ?? program.stages[0];
   const open = opened ?? new Set(first ? [first.id] : []);
   const byId = new Map(modules.map((item) => [item.id, item]));
@@ -177,13 +186,13 @@ function Builder({ program }: { program: Program }) {
   const allOpen = stages.every((stage) => open.has(stage.id));
 
   const save = (next: Stage[], success: string) =>
-    run(() => saveProgram({ stages: next }), {
+    run(() => saveProgram({ programId, stages: next }), {
       success,
       failure: "Planen kunne ikke gemmes. Prøv igen.",
     });
   /** Shows the new order at once and saves it behind the scenes. */
   function reorder(next: Stage[]) {
-    saveProgram({ stages: next }).catch((error: unknown) =>
+    saveProgram({ programId, stages: next }).catch((error: unknown) =>
       toast.error(getUserErrorMessage(error, "Planen kunne ikke gemmes. Prøv igen.")),
     );
   }
@@ -258,7 +267,7 @@ function Builder({ program }: { program: Program }) {
               <DropdownMenuGroup>
                 <DropdownMenuItem
                   className="min-h-11"
-                  render={<Link href={`/mind/program/modules/${id}`} />}
+                  render={<Link href={planHref(`/mind/program/modules/${id}`, programId)} />}
                 >
                   Redigér
                 </DropdownMenuItem>
@@ -266,7 +275,7 @@ function Builder({ program }: { program: Program }) {
                   className="min-h-11"
                   disabled={pending}
                   onClick={() =>
-                    void run(() => duplicate({ moduleId: id }), {
+                    void run(() => duplicate({ moduleId: id, programId }), {
                       success: "Modulet er kopieret som kladde",
                       failure: "Modulet kunne ikke kopieres. Prøv igen.",
                     })
@@ -318,16 +327,23 @@ function Builder({ program }: { program: Program }) {
                     className="min-h-11"
                     onClick={() => saveLists(moved(saved, id, LOOSE))}
                   >
-                    Tag ud af planen
+                    Tag ud af {template ? "skabelonen" : "planen"}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  className="min-h-11"
+                  variant="destructive"
+                  onClick={() => setRemovingModule(training)}
+                >
+                  Slet modul
+                </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
         }
       >
         <Link
-          href={`/mind/program/modules/${id}`}
+          href={planHref(`/mind/program/modules/${id}`, programId)}
           className="flex min-h-12 min-w-0 flex-1 items-center rounded-lg px-1 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
         >
           <ModuleText training={training} />
@@ -338,67 +354,35 @@ function Builder({ program }: { program: Program }) {
 
   return (
     <>
-      <MindTitle
-        actions={
-          stages.length || modules.length ? (
-            <>
-              <LinkButton href="/mind/journey" size="lg" variant="outline">
-                <EyeIcon data-icon="inline-start" />
-                Se som medarbejder
-              </LinkButton>
-              {canEdit ? (
-                <Button type="button" size="lg" onClick={() => setEditing(newStage())}>
-                  <PlusIcon data-icon="inline-start" />
-                  Nyt trin
-                </Button>
-              ) : null}
-            </>
-          ) : null
-        }
-      >
-        Onboardingplan
-      </MindTitle>
-      {canEdit ? null : (
-        <p>Planen gælder alle lokationer. Kun brugere med adgang til dem alle kan ændre den.</p>
-      )}
+      <div className="flex flex-col items-start gap-4">
+        <LinkButton href="/mind/program" variant="ghost">
+          <ArrowLeftIcon data-icon="inline-start" />
+          Onboardingplaner
+        </LinkButton>
+        <div className="w-full">
+          <MindTitle
+            sub={template ? "Skabelon" : undefined}
+            actions={
+              <>
+                <LinkButton href={planHref("/mind/journey", programId)} size="lg" variant="outline">
+                  <EyeIcon data-icon="inline-start" />
+                  Se som medarbejder
+                </LinkButton>
+                {canEdit ? (
+                  <Button type="button" size="lg" onClick={() => setEditing(newStage())}>
+                    <PlusIcon data-icon="inline-start" />
+                    Nyt trin
+                  </Button>
+                ) : null}
+              </>
+            }
+          >
+            {program.name}
+          </MindTitle>
+        </div>
+      </div>
+      {canEdit ? null : <p>Kun brugere med adgang til alle lokationer kan ændre planen.</p>}
 
-      {!stages.length && !modules.length ? (
-        <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:p-6">
-          <h2 className="text-xl font-semibold">Kom i gang</h2>
-          <p className="max-w-2xl">
-            Skabelonen har Introduction Day, syv vagter og samtaler efter 30, 60 og 90 dage. Moduler
-            om Food safety, maskiner og opskrifter er kladder, så du kan rette dem til jeres egne
-            regler, før de bliver udgivet.
-          </p>
-          {canEdit ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="lg"
-                disabled={pending}
-                onClick={() =>
-                  void run(() => createFromTemplate({}), {
-                    success: "Planen er oprettet",
-                    failure: "Planen kunne ikke oprettes. Prøv igen.",
-                  })
-                }
-              >
-                {pending ? <Spinner data-icon="inline-start" /> : null}
-                Opret fra skabelon
-              </Button>
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setEditing(newStage())}
-              >
-                Start med en tom plan
-              </Button>
-            </div>
-          ) : null}
-        </section>
-      ) : (
         <DndContext
           id="mind-program"
           sensors={sensors}
@@ -434,6 +418,13 @@ function Builder({ program }: { program: Program }) {
                   </Button>
                 ) : null}
               </div>
+              {stages.length ? null : (
+                <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
+                  {canEdit
+                    ? "Der er ingen trin endnu. Vælg Nyt trin, og læg derefter moduler i det."
+                    : "Der er ingen trin endnu."}
+                </p>
+              )}
               <ol className="flex flex-col gap-3">
                 {program.stages.map((stage, index) => (
                   <StageCard
@@ -484,6 +475,16 @@ function Builder({ program }: { program: Program }) {
                                 Flyt ned
                               </DropdownMenuItem>
                             </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                className="min-h-11"
+                                variant="destructive"
+                                onClick={() => setRemovingStage(stages[index])}
+                              >
+                                Slet trin
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       ) : null
@@ -502,7 +503,7 @@ function Builder({ program }: { program: Program }) {
                         label={`Titel på nyt modul i ${stage.title}`}
                         placeholder="Titel på nyt modul"
                         failure="Modulet kunne ikke oprettes. Prøv igen."
-                        onAdd={(title) => createModule({ title, stageId: stage.id })}
+                        onAdd={(title) => createModule({ programId, title, stageId: stage.id })}
                       />
                     ) : null}
                   </StageCard>
@@ -510,7 +511,7 @@ function Builder({ program }: { program: Program }) {
               </ol>
             </div>
             {loose.length ? (
-              <LoosePanel>
+              <LoosePanel template={template}>
                 <SortableContext items={loose} strategy={verticalListSortingStrategy}>
                   <ul className="flex flex-col gap-2">{loose.map((id) => row(id, LOOSE))}</ul>
                 </SortableContext>
@@ -525,7 +526,6 @@ function Builder({ program }: { program: Program }) {
             ) : null}
           </DragOverlay>
         </DndContext>
-      )}
 
       {editing ? (
         <StageDialog
@@ -548,17 +548,99 @@ function Builder({ program }: { program: Program }) {
             setOpen(new Set([...open, stage.id]));
             setEditing(undefined);
           }}
-          onDelete={async () => {
-            const done = await save(
-              stages.filter((item) => item.id !== editing.id),
-              "Trinnet er slettet",
-            );
-            if (done) setEditing(undefined);
-            return done;
+          onDelete={() => {
+            setEditing(undefined);
+            setRemovingStage(stages.find((stage) => stage.id === editing.id));
           }}
         />
       ) : null}
+      {removingStage ? (
+        <RemoveStage
+          stage={removingStage}
+          modules={removingStage.moduleIds.flatMap((id) => byId.get(id) ?? [])}
+          onClose={() => setRemovingStage(undefined)}
+          onConfirm={(removeModules) =>
+            run(() => removeStage({ programId, stageId: removingStage.id, removeModules }), {
+              success: "Trinnet er slettet",
+              failure: "Trinnet kunne ikke slettes. Prøv igen.",
+            })
+          }
+        />
+      ) : null}
+      {removingModule ? (
+        <ConfirmDialog
+          open
+          onClose={() => setRemovingModule(undefined)}
+          title={`Vil du slette ${removingModule.title}?`}
+          description={moduleRemovalText(removingModule.usedIn)}
+          confirm="Slet modul"
+          onConfirm={() =>
+            run(() => removeModule({ moduleId: removingModule.id }), {
+              success: "Modulet er slettet",
+              failure: "Modulet kunne ikke slettes. Prøv igen.",
+            })
+          }
+        />
+      ) : null}
     </>
+  );
+}
+
+/** What deleting a module does, with the other plans it disappears from. */
+export function moduleRemovalText(usedIn: string[]) {
+  return `${
+    usedIn.length ? `Det forsvinder også fra ${usedIn.join(", ")}. ` : ""
+  }Modulet tæller ikke længere med i medarbejdernes fremgang. Tidligere godkendelser er stadig gemt.`;
+}
+
+function RemoveStage({
+  stage,
+  modules,
+  onClose,
+  onConfirm,
+}: {
+  stage: Stage;
+  modules: Training[];
+  onClose: () => void;
+  onConfirm: (removeModules: boolean) => Promise<boolean>;
+}) {
+  const [removeModules, setRemoveModules] = useState(false);
+  const own = modules.filter((item) => !item.usedIn.length).length;
+  const shared = modules.length - own;
+  return (
+    <ConfirmDialog
+      open
+      onClose={onClose}
+      title={`Vil du slette ${stage.title}?`}
+      description={
+        !modules.length
+          ? "Der er ingen moduler i trinnet."
+          : own
+            ? "Modulerne bliver liggende uden for planen, medmindre du også sletter dem."
+            : "Modulerne bliver ikke slettet. De ligger bagefter uden for planen."
+      }
+      confirm="Slet trin"
+      onConfirm={() => onConfirm(removeModules)}
+    >
+      {own ? (
+        <Field orientation="horizontal" className="min-h-11">
+          <Checkbox
+            id="remove-modules"
+            checked={removeModules}
+            onCheckedChange={setRemoveModules}
+          />
+          <FieldLabel htmlFor="remove-modules" appearance="regular">
+            Slet også {countText(own, "modul", "moduler")}
+          </FieldLabel>
+        </Field>
+      ) : null}
+      {shared ? (
+        <p className="text-sm text-muted-foreground">
+          {countText(shared, "modul", "moduler")} bliver ikke slettet, fordi andre planer eller
+          skabeloner bruger {shared === 1 ? "det" : "dem"}.
+        </p>
+      ) : null}
+    </ConfirmDialog>
   );
 }
 
@@ -630,13 +712,14 @@ function StageCard({
   );
 }
 
-function LoosePanel({ children }: { children: ReactNode }) {
+function LoosePanel({ template, children }: { template: boolean; children: ReactNode }) {
   const { setNodeRef } = useDroppable({ id: LOOSE });
   return (
     <div ref={setNodeRef} className="min-w-0 xl:sticky xl:top-24">
-      <MindPanel title="Uden for planen">
+      <MindPanel title={template ? "Uden for skabelonen" : "Uden for planen"}>
         <p className="text-sm text-muted-foreground">
-          Medarbejderne ser ikke modulerne her. Træk dem til et trin for at bruge dem.
+          Modulerne her er ikke med i {template ? "skabelonen" : "planen"}, men kan være brugt i
+          andre. Træk dem til et trin for at bruge dem.
         </p>
         {children}
       </MindPanel>
@@ -657,7 +740,7 @@ function StageDialog({
   pending: boolean;
   onClose: () => void;
   onSave: (stage: Stage) => Promise<void>;
-  onDelete: () => Promise<boolean>;
+  onDelete: () => void;
 }) {
   const [draft, setDraft] = useState(stage);
   const [day, setDay] = useState(String(stage.day ?? 30));
@@ -737,16 +820,15 @@ function StageDialog({
           </FieldGroup>
           <DialogFooter>
             {exists ? (
-              <ConfirmButton
+              <Button
+                type="button"
+                variant="destructive"
                 size="lg"
                 disabled={pending}
-                title="Vil du slette trinnet?"
-                description="Modulerne bliver ikke slettet. De lander under Uden for planen."
-                confirm="Slet trin"
-                onConfirm={onDelete}
+                onClick={onDelete}
               >
                 Slet trin
-              </ConfirmButton>
+              </Button>
             ) : null}
             <Button
               type="submit"

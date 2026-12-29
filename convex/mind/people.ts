@@ -20,6 +20,13 @@ import {
   ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS,
   ORGANIZATION_MEMBERSHIP_LIMIT,
 } from "../lib/memberLifecycle";
+import {
+  employeeProgram,
+  isProgramOpenAt,
+  loadModules,
+  loadPrograms,
+  programName,
+} from "../lib/programs";
 import { rateLimiter } from "../lib/rateLimits";
 import { sendResendEmail } from "../lib/resend";
 import { requireOrganizationLocation } from "../lib/locations";
@@ -44,7 +51,6 @@ import {
 } from "./access";
 import { hasDataKey } from "./crypto";
 import { isTrainingOpen, loadWaitingLessons } from "../lib/courses";
-import { loadProgram } from "./journey";
 import {
   STAFF_ROLE,
   cancelInvitation,
@@ -90,6 +96,8 @@ const employmentFields = {
   storeLeadUserId: v.union(v.string(), v.null()),
   startDate: v.string(),
   hoursPerWeek: v.number(),
+  // Left out when the location has no plan to choose.
+  programId: v.optional(v.id("mindPrograms")),
 };
 const employmentValidator = v.object(employmentFields);
 
@@ -117,7 +125,7 @@ export const list = query({
   }),
   handler: async (ctx) => {
     const auth = await requireMind(ctx);
-    const [rows, program, locations, members] = await Promise.all([
+    const [rows, programs, modules, locations, members] = await Promise.all([
       ctx.db
         .query("mindEmployees")
         .withIndex("by_organizationId", (q) =>
@@ -125,11 +133,12 @@ export const list = query({
         )
         .order("desc")
         .take(MAX_EMPLOYEES),
-      loadProgram(ctx, auth.organizationId),
+      loadPrograms(ctx, auth.organizationId),
+      loadModules(ctx, auth.organizationId),
       listScopedLocationOptions(ctx, auth.organizationId, { all: true, ids: new Set() }),
       getMembers(ctx, auth.organizationId),
     ]);
-    const waitingLessons = await loadWaitingLessons(ctx, auth.organizationId, rows, program.modules);
+    const waitingLessons = await loadWaitingLessons(ctx, auth.organizationId, rows, modules);
     const locationNames = new Map(locations.map(({ id, name }) => [id, name]));
     return {
       employees: rows
@@ -138,7 +147,8 @@ export const list = query({
           (row) =>
             canTrain(auth, row) && (row.status === "active" || canManage(auth, row)),
         )
-        .map((row) => ({
+        .map((row) => ({ row, stages: employeeProgram(programs, row)?.stages ?? [] }))
+        .map(({ row, stages }) => ({
           id: row._id,
           name: row.name,
           title: row.title,
@@ -150,14 +160,10 @@ export const list = query({
             ? (members.get(row.onboarderUserId)?.name ?? null)
             : null,
           avatar: row.avatar ?? null,
-          progress: journeyProgress(
-            program.stages,
-            program.modules,
-            new Set(row.approvedModuleIds),
-          ),
+          progress: journeyProgress(stages, modules, new Set(row.approvedModuleIds)),
           waiting:
             row.status === "active"
-              ? waitingModules(program.stages, program.modules, row).length + waitingLessons(row)
+              ? waitingModules(stages, modules, row).length + waitingLessons(row)
               : 0,
         })),
       canInvite: auth.permissions.has("mind.people"),
@@ -188,6 +194,7 @@ export const get = query({
     infoSubmittedAt: v.union(v.number(), v.null()),
     onboarderName: v.union(v.string(), v.null()),
     storeLeadName: v.union(v.string(), v.null()),
+    programName: v.union(v.string(), v.null()),
     avatar: v.union(avatarValidator, v.null()),
     canViewContact: v.boolean(),
     canViewPayroll: v.boolean(),
@@ -196,10 +203,12 @@ export const get = query({
   handler: async (ctx, args) => {
     const { auth, employee } = await requireTrainee(ctx, args.employeeId);
     const manages = canManage(auth, employee);
-    const [location, members] = await Promise.all([
+    const [location, members, programs] = await Promise.all([
       ctx.db.get("locations", employee.locationId),
       getMembers(ctx, auth.organizationId),
+      loadPrograms(ctx, auth.organizationId),
     ]);
+    const program = employeeProgram(programs, employee);
     const memberName = (userId: string | undefined) =>
       (userId && members.get(userId)?.name) || null;
     const role = employee.userId ? members.get(employee.userId)?.role : undefined;
@@ -216,6 +225,7 @@ export const get = query({
             storeLeadUserId: employee.storeLeadUserId ?? null,
             startDate: employee.startDate,
             hoursPerWeek: employee.hoursPerWeek,
+            programId: program?._id,
             scheduleEmployeeId: employee.scheduleEmployeeId ?? null,
             hasEngineAccess: role !== undefined && role !== STAFF_ROLE,
             endedAt: employee.endedAt ?? null,
@@ -228,6 +238,7 @@ export const get = query({
       infoSubmittedAt: employee.infoSubmittedAt ?? null,
       onboarderName: memberName(employee.onboarderUserId),
       storeLeadName: memberName(employee.storeLeadUserId),
+      programName: program && programName(program),
       avatar: employee.avatar ?? null,
       canViewContact:
         manages &&
@@ -246,16 +257,24 @@ export const formOptions = query({
     canSetUp: v.boolean(),
     locations: v.array(v.object({ id: v.id("locations"), name: v.string() })),
     members: v.array(personValidator),
+    programs: v.array(
+      v.object({
+        id: v.id("mindPrograms"),
+        name: v.string(),
+        locationIds: v.union(v.array(v.id("locations")), v.null()),
+      }),
+    ),
     scheduleEmployees: v.array(
       v.object({ id: v.id("employees"), name: v.string() }),
     ),
   }),
   handler: async (ctx) => {
     const auth = await requireMind(ctx, "mind.people");
-    const [settings, locations, members, scheduleEmployees] = await Promise.all([
+    const [settings, locations, members, programs, scheduleEmployees] = await Promise.all([
       getSettings(ctx, auth.organizationId),
       listScopedLocationOptions(ctx, auth.organizationId, auth.locationScope),
       getMembers(ctx, auth.organizationId),
+      loadPrograms(ctx, auth.organizationId),
       ctx.db
         .query("employees")
         .withIndex("by_organizationId_and_active_and_normalizedName", (q) =>
@@ -271,6 +290,13 @@ export const formOptions = query({
         .filter((member) => !member.isKioskAccount)
         .map(({ userId, name }) => ({ userId, name }))
         .sort((a, b) => a.name.localeCompare(b.name, "da")),
+      programs: programs
+        .filter((row) => !row.template)
+        .map((row) => ({
+          id: row._id,
+          name: programName(row),
+          locationIds: row.locationIds ?? null,
+        })),
       scheduleEmployees: scheduleEmployees.map(({ _id, displayName }) => ({
         id: _id,
         name: displayName,
@@ -283,11 +309,21 @@ async function readEmployment(
   ctx: MutationCtx,
   auth: MindAuth,
   args: Infer<typeof employmentValidator>,
+  employee?: Doc<"mindEmployees">,
 ) {
   requireLocationAccess(auth, args.locationId);
   await requireOrganizationLocation(ctx, auth.organizationId, args.locationId);
   if (!(args.hoursPerWeek >= 0 && args.hoursPerWeek <= 48)) {
     throw new ConvexError("Timer om ugen skal være mellem 0 og 48");
+  }
+  if (args.programId) {
+    const programs = await loadPrograms(ctx, auth.organizationId);
+    const program = programs.find((row) => row._id === args.programId);
+    // An employee can stay on a plan that is no longer offered at the location.
+    const kept = employee && employeeProgram(programs, employee) === program;
+    if (!program || (!kept && !isProgramOpenAt(program, args.locationId))) {
+      throw new ConvexError("Onboardingplanen kan ikke bruges på lokationen. Vælg en anden");
+    }
   }
   const members = await getMembers(ctx, auth.organizationId);
   for (const userId of [args.onboarderUserId, args.storeLeadUserId]) {
@@ -303,6 +339,7 @@ async function readEmployment(
     storeLeadUserId: args.storeLeadUserId ?? undefined,
     startDate: requireDate(args.startDate, "Startdato"),
     hoursPerWeek: args.hoursPerWeek,
+    programId: args.programId ?? employee?.programId,
   };
 }
 
@@ -615,7 +652,7 @@ export const update = mutation({
     const { auth, employee } = await requireManagedEmployee(ctx, employeeId);
     requireNotSelf(auth, employee);
     if (employee.status === "ended") throw new ConvexError("Ansættelsen er afsluttet");
-    const employment = await readEmployment(ctx, auth, args);
+    const employment = await readEmployment(ctx, auth, args, employee);
     if (scheduleEmployeeId) {
       const person = await ctx.db.get("employees", scheduleEmployeeId);
       if (person?.organizationId !== auth.organizationId) {
@@ -649,8 +686,8 @@ export const setStageDate = mutation({
   handler: async (ctx, args) => {
     const { auth, employee } = await requireTrainee(ctx, args.employeeId);
     if (employee.status === "ended") throw new ConvexError("Ansættelsen er afsluttet");
-    const { stages } = await loadProgram(ctx, auth.organizationId);
-    if (!stages.some((stage) => stage.id === args.stageId)) {
+    const program = employeeProgram(await loadPrograms(ctx, auth.organizationId), employee);
+    if (!program?.stages.some((stage) => stage.id === args.stageId)) {
       throw new ConvexError("Vagten findes ikke længere i planen");
     }
     await ctx.db.patch("mindEmployees", employee._id, {

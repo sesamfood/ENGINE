@@ -96,6 +96,8 @@ const feedback = (shift: number) =>
     questions("Hvad gik godt?", "Hvad skal vi øve?", "Hvad er næste skridt?"),
   );
 
+export const STANDARD_TEMPLATE_NAME = "Mind Camp";
+
 export const programTemplate: TemplateStage[] = [
   {
     kind: "introduction",

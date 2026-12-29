@@ -521,7 +521,7 @@ export const operationFeatures: HelpFeature[] = [
             id: "opret",
             title: "Opret og redigér",
             paragraphs: [
-              "Opskrifter skrives i SESAM MIND. Det kræver tilladelsen Redigere onboardingplan, moduler, kurser og opskrifter og adgang til alle lokationer.",
+              "Opskrifter skrives i SESAM MIND. Det kræver tilladelsen Redigere onboardingplaner, moduler, kurser og opskrifter og adgang til alle lokationer.",
             ],
             steps: [
               "Åbn Opskrifter i SESAM MIND, og vælg Ny opskrift.",

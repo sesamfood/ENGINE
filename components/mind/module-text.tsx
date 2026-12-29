@@ -7,7 +7,9 @@ import { countText, minutesText } from "@/lib/mind/format";
 export function ModuleText({
   training,
 }: {
-  training: FunctionReturnType<typeof api.mind.content.getProgram>["modules"][number];
+  training: NonNullable<
+    FunctionReturnType<typeof api.mind.courses.getForEdit>
+  >["lessons"][number];
 }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col py-1">

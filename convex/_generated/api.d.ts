@@ -161,6 +161,7 @@ import type * as lib_productCatalog from "../lib/productCatalog.js";
 import type * as lib_productCategories from "../lib/productCategories.js";
 import type * as lib_productStock from "../lib/productStock.js";
 import type * as lib_productUnits from "../lib/productUnits.js";
+import type * as lib_programs from "../lib/programs.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
 import type * as lib_receiptLines from "../lib/receiptLines.js";
 import type * as lib_recipes from "../lib/recipes.js";
@@ -413,6 +414,7 @@ declare const fullApi: ApiFromModules<{
   "lib/productCategories": typeof lib_productCategories;
   "lib/productStock": typeof lib_productStock;
   "lib/productUnits": typeof lib_productUnits;
+  "lib/programs": typeof lib_programs;
   "lib/rateLimits": typeof lib_rateLimits;
   "lib/receiptLines": typeof lib_receiptLines;
   "lib/recipes": typeof lib_recipes;

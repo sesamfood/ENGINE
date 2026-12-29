@@ -8,6 +8,8 @@ import { useState } from "react";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { ContentEditor } from "@/components/mind/content-editor";
 import { PageSpinner, Redirect } from "@/components/mind/mind-shell";
+import { usePlanLink } from "@/components/mind/plan-link";
+import { moduleRemovalText } from "@/components/mind/program";
 import { useSave } from "@/components/mind/use-save";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,9 +35,10 @@ export const moduleEditHref = (id: string, courseId?: string) =>
 /** With courseId, the module is a lesson in that course. */
 export function MindModuleEditor({ moduleId, courseId }: { moduleId: string; courseId?: string }) {
   const training = useQuery(api.mind.content.getModuleForEdit, { moduleId });
+  const { planId } = usePlanLink();
   if (training === undefined) return <PageSpinner />;
   if (training === null || !training.canEdit) {
-    return <Redirect to={courseId ? `/mind/courses/${courseId}/edit` : "/mind/program"} />;
+    return <Redirect to={courseId ? `/mind/courses/${courseId}/edit` : `/mind/program/${planId ?? ""}`} />;
   }
   return <Editor training={training} />;
 }
@@ -46,7 +49,11 @@ function Editor({ training }: { training: Training }) {
   const remove = useMutation(api.mind.content.removeModule);
   const duplicate = useMutation(api.mind.content.duplicateModule);
   const { pending, run } = useSave();
-  const { course } = training;
+  const { course, programs } = training;
+  // The plan the user came from, or else one the module is in.
+  const { planId = programs[0]?.id, planHref } = usePlanLink();
+  const program = programs.find((item) => item.id === planId);
+  const others = programs.filter((item) => item !== program).map((item) => item.name);
   const words = moduleWords(course);
   const [title, setTitle] = useState(training.title);
   const [summary, setSummary] = useState(training.summary);
@@ -130,11 +137,20 @@ function Editor({ training }: { training: Training }) {
         course
           ? { href: `/mind/courses/${course.id}/edit`, label: course.title }
           : {
-              href: training.stage ? `/mind/program#${training.stage.id}` : "/mind/program",
-              label: "Onboardingplan",
+              href: `/mind/program/${planId ?? ""}${program ? `#${program.stage.id}` : ""}`,
+              label: program?.name ?? (planId ? "Tilbage til planen" : "Onboardingplaner"),
             }
       }
-      context={course ? `Lektion ${course.position}` : (training.stage?.label ?? "Uden for planen")}
+      context={
+        course
+          ? `Lektion ${course.position}`
+          : [
+              program?.stage.label ?? "Uden for planen",
+              others.length && `Bruges også i ${others.join(", ")}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+      }
       groups={[
         { title: "Læs og se", types: ["text", "why", "image", "video", "link"] },
         { title: "Test", types: ["quiz"] },
@@ -151,7 +167,7 @@ function Editor({ training }: { training: Training }) {
         title: title.trim() || (course ? "Ny lektion" : "Nyt modul"),
         summary,
         minutes: minutesProblem ? 0 : count,
-        stageLabel: course ? `Lektion ${course.position}` : (training.stage?.label ?? null),
+        stageLabel: course ? `Lektion ${course.position}` : (program?.stage.label ?? null),
       }}
       previewEnd={
         <>
@@ -179,8 +195,8 @@ function Editor({ training }: { training: Training }) {
             onClick={() =>
               void run(
                 async () => {
-                  const id = await duplicate({ moduleId: training.id });
-                  router.push(moduleEditHref(id, course?.id));
+                  const id = await duplicate({ moduleId: training.id, programId: program?.id });
+                  router.push(planHref(moduleEditHref(id, course?.id)));
                 },
                 {
                   success: `${words.The} er kopieret som kladde`,
@@ -193,9 +209,11 @@ function Editor({ training }: { training: Training }) {
           </Button>
           <ConfirmButton
             title={`Vil du slette ${words.the}?`}
-            description={`${
-              course ? "Den forsvinder fra kurset" : "Det forsvinder fra planen"
-            } og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt.`}
+            description={
+              course
+                ? "Den forsvinder fra kurset og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt."
+                : moduleRemovalText(others)
+            }
             confirm={`Slet ${words.one}`}
             onConfirm={() =>
               run(() => remove({ moduleId: training.id }), {

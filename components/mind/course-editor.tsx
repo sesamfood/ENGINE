@@ -27,6 +27,7 @@ import { MindPanel, MindTitle } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { useLeaveGuard } from "@/components/mind/content-editor";
 import { LinkButton } from "@/components/mind/link-button";
+import { LocationChoice } from "@/components/mind/location-choice";
 import { PageSpinner, Redirect } from "@/components/mind/mind-shell";
 import { moduleEditHref } from "@/components/mind/module-editor";
 import { ModuleText } from "@/components/mind/module-text";
@@ -37,7 +38,6 @@ import {
 } from "@/components/organization/sortable-list-row";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,12 +50,9 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import { countText, minutesText } from "@/lib/mind/format";
@@ -77,17 +74,14 @@ function Editor({ course }: { course: Course }) {
   const { pending, run } = useSave();
   const [title, setTitle] = useState(course.title);
   const [summary, setSummary] = useState(course.summary);
-  const [everyone, setEveryone] = useState(course.locationIds === null);
-  const [locationIds, setLocationIds] = useState(course.locationIds ?? []);
+  const [locationIds, setLocationIds] = useState(course.locationIds);
   const [dirty, setDirty] = useState(false);
   const leaving = useLeaveGuard(dirty, "kurset");
 
   const published = course.status === "published";
   const ready = course.lessons.some((lesson) => lesson.blocks > 0);
   const titleProblem = title.trim() ? null : "Skriv en titel";
-  const locationProblem =
-    everyone || locationIds.length ? null : "Vælg mindst én lokation, eller vælg alle";
-  const invalid = Boolean(titleProblem || locationProblem);
+  const invalid = Boolean(titleProblem) || locationIds?.length === 0;
   function change<T>(set: (value: T) => void) {
     return (value: T) => {
       setDirty(true);
@@ -102,7 +96,7 @@ function Editor({ course }: { course: Course }) {
           courseId: course.id,
           title,
           summary,
-          locationIds: everyone ? null : locationIds,
+          locationIds,
           status,
         }),
       { success, failure: "Kurset kunne ikke gemmes. Prøv igen." },
@@ -164,43 +158,13 @@ function Editor({ course }: { course: Course }) {
                 onChange={(event) => change(setSummary)(event.target.value)}
               />
             </Field>
-            <FieldSet>
-              <FieldLegend>Hvem kan tage kurset?</FieldLegend>
-              <Field orientation="horizontal" className="min-h-11">
-                <Switch
-                  id="course-everyone"
-                  checked={everyone}
-                  onCheckedChange={change(setEveryone)}
-                />
-                <FieldLabel htmlFor="course-everyone">Alle lokationer</FieldLabel>
-              </Field>
-              {everyone ? null : (
-                <div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-1">
-                  {course.locations.map((location) => (
-                    <Field key={location.id} orientation="horizontal" className="min-h-11">
-                      <Checkbox
-                        id={`course-location-${location.id}`}
-                        checked={locationIds.includes(location.id)}
-                        onCheckedChange={(checked) =>
-                          change(setLocationIds)(
-                            checked
-                              ? [...locationIds, location.id]
-                              : locationIds.filter((id) => id !== location.id),
-                          )
-                        }
-                      />
-                      <FieldLabel
-                        htmlFor={`course-location-${location.id}`}
-                        appearance="regular"
-                      >
-                        {location.name}
-                      </FieldLabel>
-                    </Field>
-                  ))}
-                </div>
-              )}
-              <FieldError>{locationProblem}</FieldError>
-            </FieldSet>
+            <LocationChoice
+              id="course"
+              legend="Hvem kan tage kurset?"
+              locations={course.locations}
+              value={locationIds}
+              onChange={change(setLocationIds)}
+            />
           </FieldGroup>
         </MindPanel>
 

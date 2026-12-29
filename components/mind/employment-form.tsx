@@ -20,6 +20,7 @@ export type Employment = {
   storeLeadUserId: string | null;
   startDate: string;
   hoursPerWeek: number;
+  programId?: Id<"mindPrograms">;
   scheduleEmployeeId: Id<"employees"> | null;
 };
 
@@ -55,11 +56,23 @@ export function EmploymentForm({
     storeLeadUserId: initial?.storeLeadUserId ?? NONE,
     startDate: initial?.startDate ?? "",
     hoursPerWeek: initial ? String(initial.hoursPerWeek).replace(".", ",") : "",
+    programId: initial?.programId ?? "",
     scheduleEmployeeId: initial?.scheduleEmployeeId ?? NONE,
   });
   const [attempted, setAttempted] = useState(false);
   const set = (patch: Partial<typeof values>) => setValues({ ...values, ...patch });
   const hours = Number(values.hoursPerWeek.replace(",", "."));
+  // Employees can stay on a plan that is no longer offered at their location.
+  const programs = options.programs.filter(
+    ({ id, locationIds }) =>
+      id === initial?.programId ||
+      (values.locationId !== "" &&
+        (locationIds?.includes(values.locationId as Id<"locations">) ?? true)),
+  );
+  const programId =
+    programs.length === 1
+      ? programs[0].id
+      : programs.find(({ id }) => id === values.programId)?.id;
   const errors = {
     name: values.name.trim() ? undefined : "Skriv medarbejderens navn",
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())
@@ -72,6 +85,7 @@ export function EmploymentForm({
       values.hoursPerWeek.trim() && hours >= 0 && hours <= 48
         ? undefined
         : "Skriv et tal mellem 0 og 48",
+    programId: programs.length && !programId ? "Vælg en onboardingplan" : undefined,
   };
   const shown = (key: keyof typeof errors) => (attempted ? errors[key] : undefined);
   const members = [
@@ -97,6 +111,7 @@ export function EmploymentForm({
         storeLeadUserId: chosen(values.storeLeadUserId),
         startDate: values.startDate,
         hoursPerWeek: hours,
+        programId,
       },
       email: values.email.trim(),
       scheduleEmployeeId: chosen(values.scheduleEmployeeId) as Id<"employees"> | null,
@@ -184,6 +199,27 @@ export function EmploymentForm({
             />
             <FieldError>{shown("hoursPerWeek")}</FieldError>
           </Field>
+          {options.programs.length > 1 ? (
+            <Field className="sm:col-span-2" data-invalid={Boolean(shown("programId"))}>
+              <FieldLabel htmlFor="employment-programId">Onboardingplan</FieldLabel>
+              <OptionSelect
+                id="employment-programId"
+                options={programs.map(({ id, name }) => ({ value: id, label: name }))}
+                value={programId ?? ""}
+                placeholder={
+                  programs.length
+                    ? "Vælg onboardingplan"
+                    : values.locationId
+                      ? "Ingen planer til lokationen"
+                      : "Vælg lokation først"
+                }
+                disabled={!programs.length}
+                invalid={Boolean(shown("programId"))}
+                onChange={(id) => set({ programId: id })}
+              />
+              <FieldError>{shown("programId")}</FieldError>
+            </Field>
+          ) : null}
           <Field>
             <FieldLabel htmlFor="employment-onboarder">Onboarder</FieldLabel>
             <OptionSelect

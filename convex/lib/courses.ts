@@ -29,7 +29,7 @@ export function isOpenFor(auth: MindAuth, course: Course) {
   );
 }
 
-/** Modules in the plan are for everyone. A lesson follows its course. */
+/** Onboarding modules are for everyone. A lesson follows its course. */
 export async function isTrainingOpen(
   ctx: Ctx,
   training: Doc<"mindModules">,
