@@ -232,7 +232,7 @@ export function MindCourse({ courseId }: { courseId: string }) {
             ? "Sådan ser kurset ud for medarbejderne. Kladder vises ikke. Åbn en lektion for at prøve den. Der bliver ikke gemt noget."
             : "Åbn en lektion for at gå i gang. Din fremgang bliver ikke gemt."}
         </p>
-      ) : (
+      ) : course.lessons.length ? (
         <section className="flex max-w-3xl flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
           <CourseProgress course={course} />
           {next ? (
@@ -247,7 +247,7 @@ export function MindCourse({ courseId }: { courseId: string }) {
             </p>
           )}
         </section>
-      )}
+      ) : null}
       <section className="flex max-w-3xl flex-col gap-3">
         <h2 className="text-xl font-semibold">Lektioner</h2>
         {course.lessons.length ? (
@@ -289,7 +289,9 @@ export function CourseLessons({
         <span className="flex min-w-0 flex-col">
           <span className="font-medium wrap-break-word">{course.title}</span>
           <span className="text-sm text-muted-foreground">
-            {done} af {countText(total, "lektion", "lektioner")} gennemført
+            {total
+              ? `${done} af ${countText(total, "lektion", "lektioner")} gennemført`
+              : countText(course.lessons.length, "valgfri lektion", "valgfrie lektioner")}
             {waiting ? `, ${waiting} klar til godkendelse` : null}
           </span>
         </span>
