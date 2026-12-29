@@ -44,7 +44,7 @@ const nextConfig: NextConfig = {
               permanent: false,
             },
             {
-              source: "/mind/:path((?!media$|recipes$|recipes/|manifest\\.webmanifest$).*)",
+              source: "/mind/:path((?!media$|recipes$|recipes/|journey$|modules/|program$|program/|manifest\\.webmanifest$).*)",
               destination: "/mind/recipes",
               permanent: false,
             },

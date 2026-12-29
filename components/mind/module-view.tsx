@@ -46,8 +46,9 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
     ? { href: `/mind/team/${trainee}`, label: training.traineeName ?? "Medarbejder" }
     : { href: "/mind/journey", label: "Mind Camp" };
   const items = signoffItems(training.blocks);
-  // The answers stay hidden from the employee, who meets them in the quiz.
-  const showAnswers = !training.canStudy;
+  // The answers stay hidden from those who meet them in the quiz.
+  const showAnswers =
+    Boolean(trainee) || (mind.permissions.content && !training.canStudy);
 
   return (
     <div className="flex flex-col gap-4">
@@ -171,13 +172,13 @@ function StudyResult({ training }: { training: Training }) {
 
 /** Where the employee is with the module, and what to do next. */
 function OwnStatus({ training }: { training: Training }) {
-  const { timeZone } = useMind();
+  const { timeZone, permissions } = useMind();
   const href = `/mind/modules/${training.id}/start`;
   if (!training.studiedAt && !training.approvedAt) {
     return (
       <LinkButton href={href} size="lg">
         <PlayIcon data-icon="inline-start" />
-        {training.canStudy ? "Start modulet" : "Prøv som medarbejder"}
+        {permissions.content && !training.canStudy ? "Prøv som medarbejder" : "Start modulet"}
       </LinkButton>
     );
   }

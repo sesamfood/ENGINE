@@ -20,16 +20,16 @@ export function MindJourney() {
   const journey = useQuery(api.mind.journey.mine);
   if (journey === undefined) return <PageSpinner />;
 
-  if (!journey || !journey.stages.length) {
+  if (!journey.stages.length) {
     return (
       <>
         <MindTitle sub="Timeline">Mind Camp</MindTitle>
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          {journey?.preview
-            ? "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplan."
-            : journey
-              ? "Din onboarding er ikke klar endnu. Den kommer her."
-              : "Du har ikke en onboarding i SESAM MIND."}
+          {!journey.preview
+            ? "Din onboarding er ikke klar endnu. Den kommer her."
+            : mind.permissions.content
+              ? "Der er ikke lavet en onboardingplan endnu. Lav den under Onboardingplan."
+              : "Der er ingen moduler endnu. De kommer her."}
         </p>
       </>
     );
@@ -53,8 +53,9 @@ export function MindJourney() {
       <MindTitle sub="Timeline">Mind Camp</MindTitle>
       {journey.preview ? (
         <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
-          Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at
-          prøve det. Der bliver ikke gemt noget.
+          {mind.permissions.content
+            ? "Sådan ser onboardingen ud for nye medarbejdere. Kladder vises ikke. Åbn et modul for at prøve det. Der bliver ikke gemt noget."
+            : "Åbn et modul for at gå i gang. Din fremgang bliver ikke gemt."}
         </p>
       ) : (
         <section className="grid items-center gap-6 rounded-xl bg-card p-4 ring-1 ring-foreground/10 md:grid-cols-2">
