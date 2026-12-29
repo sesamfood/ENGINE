@@ -74,10 +74,10 @@ import { MAX_SHIFT, stageLabels, stageProblem } from "@/lib/family/journey";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
 
-type Program = NonNullable<FunctionReturnType<typeof api.mind.content.getProgram>>;
+type Program = NonNullable<FunctionReturnType<typeof api.family.content.getProgram>>;
 type Stage = Omit<Program["stages"][number], "label">;
 type Training = Program["modules"][number];
-type ModuleId = Id<"mindModules">;
+type ModuleId = Id<"familyModules">;
 /** Module ids by stage id, plus the ones outside the plan. */
 type Lists = Record<string, ModuleId[]>;
 
@@ -137,21 +137,21 @@ function newStage(stages: Stage[]): Stage {
 }
 
 export function FamilyProgram({ programId }: { programId: string }) {
-  const program = useQuery(api.mind.content.getProgram, { programId });
+  const program = useQuery(api.family.content.getProgram, { programId });
   if (program === undefined) return <PageSpinner />;
   if (program === null) return <Redirect to="/program" />;
   return <Builder key={program.id} program={program} />;
 }
 
 function Builder({ program }: { program: Program }) {
-  const saveProgram = useMutation(api.mind.content.saveProgram).withOptimisticUpdate(
+  const saveProgram = useMutation(api.family.content.saveProgram).withOptimisticUpdate(
     (store, args) => {
       const key = { programId: args.programId };
-      const current = store.getQuery(api.mind.content.getProgram, key);
+      const current = store.getQuery(api.family.content.getProgram, key);
       if (!current) return;
       const labels = stageLabels(args.stages);
       store.setQuery(
-        api.mind.content.getProgram,
+        api.family.content.getProgram,
         key,
         {
           ...current,
@@ -164,11 +164,11 @@ function Builder({ program }: { program: Program }) {
       );
     },
   );
-  const removeStage = useMutation(api.mind.content.removeStage);
-  const removeModule = useMutation(api.mind.content.removeModule);
-  const createModule = useMutation(api.mind.content.createModule);
-  const duplicate = useMutation(api.mind.content.duplicateModule);
-  const setStatus = useMutation(api.mind.content.setModuleStatus);
+  const removeStage = useMutation(api.family.content.removeStage);
+  const removeModule = useMutation(api.family.content.removeModule);
+  const createModule = useMutation(api.family.content.createModule);
+  const duplicate = useMutation(api.family.content.duplicateModule);
+  const setStatus = useMutation(api.family.content.setModuleStatus);
   const { pending, run } = useSave();
   const [editing, setEditing] = useState<Stage>();
   const [removingStage, setRemovingStage] = useState<Stage>();

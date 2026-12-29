@@ -51,8 +51,8 @@ function withType(file: File, smaller: Blob) {
 
 /** Adds files to the media library. With a kind, only files a lesson can show, made smaller first. */
 export function useMediaUpload(kind?: LessonMediaKind) {
-  const generateUploadUrl = useMutation(api.mind.media.generateUploadUrl);
-  const add = useMutation(api.mind.media.add);
+  const generateUploadUrl = useMutation(api.family.media.generateUploadUrl);
+  const add = useMutation(api.family.media.add);
   const [uploading, setUploading] = useState(0);
   // Set while a video is being compressed.
   const [progress, setProgress] = useState<number>();

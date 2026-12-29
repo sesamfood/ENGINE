@@ -15,7 +15,7 @@ import { api } from "@/convex/_generated/api";
 import { defaultRetention, privacyNotice } from "@/lib/family/privacy";
 
 export function FamilySettings() {
-  const data = useQuery(api.mind.people.getDataSettings);
+  const data = useQuery(api.family.people.getDataSettings);
   if (!data) return <PageSpinner />;
   return (
     <>
@@ -38,7 +38,7 @@ export function FamilySettings() {
 
 function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0] }) {
   const family = useFamily();
-  const save = useMutation(api.mind.people.saveDataSettings);
+  const save = useMutation(api.family.people.saveDataSettings);
   const { pending, run } = useSave();
   const [controllerName, setControllerName] = useState(initial.controllerName);
   const [privacyContact, setPrivacyContact] = useState(initial.privacyContact);

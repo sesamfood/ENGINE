@@ -125,7 +125,7 @@ function PickerContent({
   onPick: (media: Picked) => void;
   onFiles: (files: File[]) => void;
 }) {
-  const data = useQuery(api.mind.media.list);
+  const data = useQuery(api.family.media.list);
   const input = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const uploading = upload.uploading > 0;

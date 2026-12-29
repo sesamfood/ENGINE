@@ -12,9 +12,9 @@ import { usePlanLink } from "@/components/family/plan-link";
 import { quizItems, signoffItems } from "@/lib/family/journey";
 import { cn } from "@/lib/utils";
 
-type Training = NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>;
-type Stage = NonNullable<FunctionReturnType<typeof api.mind.journey.mine>>["stages"][number];
-type Course = NonNullable<FunctionReturnType<typeof api.mind.courses.get>>;
+type Training = NonNullable<FunctionReturnType<typeof api.family.journey.getModule>>;
+type Stage = NonNullable<FunctionReturnType<typeof api.family.journey.mine>>["stages"][number];
+type Course = NonNullable<FunctionReturnType<typeof api.family.courses.get>>;
 type Row = Stage["modules"][number];
 
 const SHOWN_POINTS = 5;

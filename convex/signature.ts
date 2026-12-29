@@ -3,8 +3,8 @@ import { components } from "./_generated/api";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getOrganizationFromDatabase } from "./lib/auth";
 import { defaultOrganizationTheme } from "./lib/organizationTheme";
-import { getEmployeeForUser, isSignedInPerson, loadAvatar, requireText } from "./mind/access";
-import { avatarValidator } from "./mind/schema";
+import { getEmployeeForUser, isSignedInPerson, loadAvatar, requireText } from "./family/access";
+import { avatarValidator } from "./family/schema";
 import { loadBranding } from "./organization";
 import { phonePattern } from "../lib/family/info";
 

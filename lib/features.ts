@@ -2,7 +2,7 @@ import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 // Manager is part of the Dashboard feature, not a switch of its own.
 // Prepplan is part of Bestilling. Økonomi follows the e-conomic integration.
-// SESAM HQ has no page in ENGINE, so it is not in the menu.
+// SESAM HQ is not in the menu.
 export type FeatureId =
   | Exclude<SidebarItemId, "organization" | "manager" | "prepplan" | "finance">
   | "hq";
@@ -22,7 +22,7 @@ export const featureLabels = {
   staffFood: "Staff food",
   count: "Count",
   employees: "Medarbejdere",
-  mind: "SESAM FAMILY",
+  family: "SESAM FAMILY",
   hq: "SESAM HQ",
 } satisfies Record<FeatureId, string>;
 
@@ -41,12 +41,11 @@ const featurePaths = {
   staffFood: "/staff-food",
   count: "/count",
   employees: "/employees",
-  mind: "/mind",
-} satisfies Record<Exclude<FeatureId, "hq">, string>;
+} satisfies Record<Exclude<FeatureId, "family" | "hq">, string>;
 
 export function featureForPath(pathname: string): FeatureId | undefined {
   for (const { id } of sidebarItems) {
-    if (id === "organization" || id === "finance") continue;
+    if (id === "organization" || id === "finance" || id === "family") continue;
     if (id === "manager") {
       if (pathname.startsWith("/manager/staff-food")) return "staffFood";
       if (pathname.startsWith("/manager/shrinkage")) return "count";

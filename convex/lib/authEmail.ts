@@ -203,7 +203,7 @@ export function createInvitationEmail(
   };
 }
 
-export function createMindInvitationEmail(
+export function createFamilyInvitationEmail(
   args: {
     name: string;
     organizationName: string;

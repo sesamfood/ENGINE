@@ -8,7 +8,7 @@ export function ModuleText({
   training,
 }: {
   training: NonNullable<
-    FunctionReturnType<typeof api.mind.courses.getForEdit>
+    FunctionReturnType<typeof api.family.courses.getForEdit>
   >["lessons"][number];
 }) {
   return (

@@ -59,13 +59,13 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: 10 * MINUTE,
     rate: 20,
   },
-  mindInvitation: {
+  familyInvitation: {
     kind: "fixed window",
     period: 10 * MINUTE,
     rate: 30,
   },
   // Slows down copying staff data out one person at a time.
-  mindRecordView: {
+  familyRecordView: {
     kind: "fixed window",
     period: 10 * MINUTE,
     rate: 30,

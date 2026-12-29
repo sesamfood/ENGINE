@@ -37,7 +37,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { toDateTimeLocal } from "@/lib/date";
 import { timestampDayText, timestampText } from "@/lib/family/format";
 
-type Managed = FunctionReturnType<typeof api.mind.announcements.listManaged>;
+type Managed = FunctionReturnType<typeof api.family.announcements.listManaged>;
 type Announcement = Managed["announcements"][number];
 type Category = Announcement["category"];
 
@@ -46,7 +46,7 @@ const audience = (item: Announcement) =>
 
 export function FamilyAnnouncements() {
   const { timeZone } = useFamily();
-  const data = useQuery(api.mind.announcements.listManaged);
+  const data = useQuery(api.family.announcements.listManaged);
   const [now] = useState(() => Date.now());
   if (!data) return <PageSpinner />;
   return (
@@ -97,7 +97,7 @@ export function FamilyAnnouncements() {
 }
 
 export function FamilyAnnouncement({ announcementId }: { announcementId: string }) {
-  const data = useQuery(api.mind.announcements.listManaged);
+  const data = useQuery(api.family.announcements.listManaged);
   if (!data) return <PageSpinner />;
   const announcement = data.announcements.find((item) => item.id === announcementId);
   if (!announcement && announcementId !== "new") return <Redirect to="/announcements" />;
@@ -145,8 +145,8 @@ function AnnouncementForm({
   announcement: Announcement | undefined;
 }) {
   const router = useRouter();
-  const save = useMutation(api.mind.announcements.save);
-  const remove = useMutation(api.mind.announcements.remove);
+  const save = useMutation(api.family.announcements.save);
+  const remove = useMutation(api.family.announcements.remove);
   const { pending, run } = useSave();
   const [title, setTitle] = useState(announcement?.title ?? "");
   const [category, setCategory] = useState<Category>(announcement?.category ?? "news");
@@ -401,9 +401,9 @@ function AnnouncementForm({
   );
 }
 
-function ReadStatus({ announcementId }: { announcementId: Id<"mindAnnouncements"> }) {
+function ReadStatus({ announcementId }: { announcementId: Id<"familyAnnouncements"> }) {
   const { timeZone } = useFamily();
-  const people = useQuery(api.mind.announcements.readStatus, { announcementId });
+  const people = useQuery(api.family.announcements.readStatus, { announcementId });
   if (!people) return <Spinner aria-label="Indlæser" />;
   const read = people.filter((person) => person.readAt !== null).length;
   return (

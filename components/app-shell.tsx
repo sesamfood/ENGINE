@@ -197,7 +197,7 @@ const navigationIcons = {
   staffFood: UtensilsIcon,
   count: ClipboardListIcon,
   employees: UsersRoundIcon,
-  mind: GraduationCapIcon,
+  family: GraduationCapIcon,
   organization: SettingsIcon,
 } satisfies Record<SidebarItemId, typeof LayoutDashboardIcon>;
 

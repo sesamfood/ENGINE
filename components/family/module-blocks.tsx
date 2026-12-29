@@ -11,7 +11,7 @@ type Recipe = NonNullable<FunctionReturnType<typeof api.recipes.get>>;
 export type RecipeBlock = Recipe["blocks"][number];
 export type Ingredient = Recipe["ingredients"][number];
 export type ModuleBlock =
-  | NonNullable<FunctionReturnType<typeof api.mind.journey.getModule>>["blocks"][number]
+  | NonNullable<FunctionReturnType<typeof api.family.journey.getModule>>["blocks"][number]
   | RecipeBlock;
 export type ModuleFiles = { storageId: string; url: string }[];
 

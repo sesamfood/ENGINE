@@ -33,9 +33,9 @@ import { applyOrder } from "@/lib/family/recipes";
 
 export function FamilyRecipes() {
   const family = useFamily();
-  const recipes = useQuery(api.mind.recipes.list);
+  const recipes = useQuery(api.family.recipes.list);
   const products = useQuery(
-    api.mind.recipes.productOptions,
+    api.family.recipes.productOptions,
     family.permissions.content ? {} : "skip",
   );
   const [adding, setAdding] = useState(false);
@@ -76,7 +76,7 @@ function NewRecipe({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const create = useMutation(api.mind.recipes.create);
+  const create = useMutation(api.family.recipes.create);
   const { pending, run } = useSave();
   const [productId, setProductId] = useState<string | null>(null);
   return (
@@ -131,7 +131,7 @@ function NewRecipe({
 }
 
 export function FamilyRecipe({ recipeId }: { recipeId: string }) {
-  const recipe = useQuery(api.mind.recipes.get, { recipeId });
+  const recipe = useQuery(api.family.recipes.get, { recipeId });
   if (recipe === undefined) return <PageSpinner />;
   if (recipe === null) notFound();
   return (
@@ -142,7 +142,7 @@ export function FamilyRecipe({ recipeId }: { recipeId: string }) {
 }
 
 export function FamilyRecipeEditor({ recipeId }: { recipeId: string }) {
-  const recipe = useQuery(api.mind.recipes.get, { recipeId });
+  const recipe = useQuery(api.family.recipes.get, { recipeId });
   if (recipe === undefined) return <PageSpinner />;
   if (recipe === null || !recipe.canEdit) return <Redirect to="/recipes" />;
   return <RecipeEditor key={recipe.id} recipe={recipe} />;
@@ -151,10 +151,10 @@ export function FamilyRecipeEditor({ recipeId }: { recipeId: string }) {
 function RecipeEditor({
   recipe,
 }: {
-  recipe: NonNullable<FunctionReturnType<typeof api.mind.recipes.get>>;
+  recipe: NonNullable<FunctionReturnType<typeof api.family.recipes.get>>;
 }) {
-  const save = useMutation(api.mind.recipes.save);
-  const remove = useMutation(api.mind.recipes.remove);
+  const save = useMutation(api.family.recipes.save);
+  const remove = useMutation(api.family.recipes.remove);
   const { run } = useSave();
   const productOrder = recipe.ingredients.map((item) => item.productId);
   // The order these edits build on, so a save only changes the product when they were moved here.
@@ -214,7 +214,7 @@ const SHOWN_RECIPES = 4;
 
 /** The recipes changed last, for the front page. */
 export function RecipesPanel() {
-  const recipes = useQuery(api.mind.recipes.list)?.filter(
+  const recipes = useQuery(api.family.recipes.list)?.filter(
     (recipe) => recipe.status === "published" && !recipe.archived,
   );
   if (!recipes?.length) return null;

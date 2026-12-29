@@ -38,7 +38,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { countText } from "@/lib/family/format";
 
-type Overview = FunctionReturnType<typeof api.mind.content.listPrograms>;
+type Overview = FunctionReturnType<typeof api.family.content.listPrograms>;
 type Program = Overview["programs"][number];
 type Editing =
   | { kind: "edit"; program: Program }
@@ -49,9 +49,9 @@ const STANDARD = "standard";
 
 export function FamilyPrograms() {
   const router = useRouter();
-  const data = useQuery(api.mind.content.listPrograms);
-  const createFromTemplate = useMutation(api.mind.content.createFromTemplate);
-  const remove = useMutation(api.mind.content.removeProgram);
+  const data = useQuery(api.family.content.listPrograms);
+  const createFromTemplate = useMutation(api.family.content.createFromTemplate);
+  const remove = useMutation(api.family.content.removeProgram);
   const { pending, run } = useSave();
   const [editing, setEditing] = useState<Editing>();
   const [removing, setRemoving] = useState<Program>();
@@ -328,8 +328,8 @@ function ProgramDialog({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const create = useMutation(api.mind.content.createProgram);
-  const update = useMutation(api.mind.content.updateProgram);
+  const create = useMutation(api.family.content.createProgram);
+  const update = useMutation(api.family.content.updateProgram);
   const { pending, run } = useSave();
   const current = editing.kind === "edit" ? editing.program : undefined;
   const from = editing.kind === "create" ? editing.from : undefined;
@@ -377,7 +377,7 @@ function ProgramDialog({
               ? null
               : source === STANDARD
                 ? STANDARD
-                : (source as Id<"mindPrograms">),
+                : (source as Id<"familyPrograms">),
         });
         router.push(`/program/${id}`);
         onClose();

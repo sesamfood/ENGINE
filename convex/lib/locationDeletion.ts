@@ -405,7 +405,7 @@ export async function deleteLocationWithAuth(
         )
         .first(),
       ctx.db
-        .query("mindEmployees")
+        .query("familyEmployees")
         .withIndex("by_organizationId_and_locationId", (q) =>
           q.eq("organizationId", organizationId).eq("locationId", location._id),
         )

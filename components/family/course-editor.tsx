@@ -58,19 +58,19 @@ import { api } from "@/convex/_generated/api";
 import { countText, minutesText } from "@/lib/family/format";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
-type Course = NonNullable<FunctionReturnType<typeof api.mind.courses.getForEdit>>;
+type Course = NonNullable<FunctionReturnType<typeof api.family.courses.getForEdit>>;
 type LessonId = Course["lessons"][number]["id"];
 
 export function FamilyCourseEditor({ courseId }: { courseId: string }) {
-  const course = useQuery(api.mind.courses.getForEdit, { courseId });
+  const course = useQuery(api.family.courses.getForEdit, { courseId });
   if (course === undefined) return <PageSpinner />;
   if (course === null) return <Redirect to="/courses" />;
   return <Editor course={course} />;
 }
 
 function Editor({ course }: { course: Course }) {
-  const save = useMutation(api.mind.courses.save);
-  const remove = useMutation(api.mind.courses.remove);
+  const save = useMutation(api.family.courses.save);
+  const remove = useMutation(api.family.courses.remove);
   const { pending, run } = useSave();
   const [title, setTitle] = useState(course.title);
   const [summary, setSummary] = useState(course.summary);
@@ -242,16 +242,16 @@ function Editor({ course }: { course: Course }) {
 
 /** Changes here are saved right away, unlike the fields about the course. */
 function Lessons({ course }: { course: Course }) {
-  const addLesson = useMutation(api.mind.courses.addLesson);
-  const duplicate = useMutation(api.mind.content.duplicateModule);
-  const setStatus = useMutation(api.mind.content.setModuleStatus);
-  const reorderLessons = useMutation(api.mind.courses.reorderLessons).withOptimisticUpdate(
+  const addLesson = useMutation(api.family.courses.addLesson);
+  const duplicate = useMutation(api.family.content.duplicateModule);
+  const setStatus = useMutation(api.family.content.setModuleStatus);
+  const reorderLessons = useMutation(api.family.courses.reorderLessons).withOptimisticUpdate(
     (store, args) => {
       const key = { courseId: course.id };
-      const current = store.getQuery(api.mind.courses.getForEdit, key);
+      const current = store.getQuery(api.family.courses.getForEdit, key);
       if (!current) return;
       const byId = new Map(current.lessons.map((lesson) => [lesson.id, lesson]));
-      store.setQuery(api.mind.courses.getForEdit, key, {
+      store.setQuery(api.family.courses.getForEdit, key, {
         ...current,
         lessons: args.lessonIds.flatMap((id) => byId.get(id) ?? []),
       });

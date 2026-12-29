@@ -186,20 +186,20 @@ export const permissionCatalog = [
   {
     group: "SESAM FAMILY",
     permissions: [
-      { id: "mind.use", label: "Bruge SESAM FAMILY" },
-      { id: "mind.announce", label: "Skrive nyheder" },
-      { id: "mind.content", label: "Redigere onboardingplaner, lektioner, kurser og opskrifter" },
-      { id: "mind.people", label: "Invitere medarbejdere og følge deres onboarding" },
+      { id: "family.use", label: "Bruge SESAM FAMILY" },
+      { id: "family.announce", label: "Skrive nyheder" },
+      { id: "family.content", label: "Redigere onboardingplaner, lektioner, kurser og opskrifter" },
+      { id: "family.people", label: "Invitere medarbejdere og følge deres onboarding" },
       {
-        id: "mind.contactData",
+        id: "family.contactData",
         label: "Se telefon, nærmeste pårørende og værge",
       },
       {
-        id: "mind.payrollData",
+        id: "family.payrollData",
         label: "Se CPR-nummer, adresse, skattekort og bankkonto",
       },
       {
-        id: "mind.settings",
+        id: "family.settings",
         label: "Administrere databeskyttelse og slette medarbejderdata",
       },
     ],
@@ -254,8 +254,8 @@ export const defaultRolePermissions: Record<
       !id.endsWith(".settings") &&
       !id.startsWith("finance.") &&
       !id.startsWith("hq.") &&
-      id !== "mind.content" &&
-      id !== "mind.payrollData" &&
+      id !== "family.content" &&
+      id !== "family.payrollData" &&
       id !== "integrations.manage" &&
       id !== "apiKeys.manage" &&
       id !== "locations.manage" &&
@@ -281,9 +281,17 @@ export const defaultRolePermissions: Record<
     "employees.schedule",
     "employees.directory",
     "recipes.view",
-    "mind.use",
+    "family.use",
   ],
 };
+
+/**
+ * SESAM FAMILY permissions were called mind.* until family/rename:run renames them. Dropping
+ * them instead would leave staff without permissions, and that counts as access to ENGINE.
+ */
+export function currentPermissionId(id: string) {
+  return id.replace(/^mind\./, "family.");
+}
 
 export function permissionsForRole(
   role: string,
@@ -291,7 +299,7 @@ export function permissionsForRole(
 ): readonly string[] {
   // Saved roles can still hold permissions that have since been removed.
   return (
-    configured?.filter(isPermissionId) ?? defaultRolePermissions[role as SystemOrganizationRole] ?? []
+    configured?.map(currentPermissionId).filter(isPermissionId) ?? defaultRolePermissions[role as SystemOrganizationRole] ?? []
   );
 }
 
@@ -302,7 +310,7 @@ export function permissionsForRole(
  */
 export function isOutsideEngine(permissions: Iterable<string>) {
   const ids = [...permissions];
-  return ids.length > 0 && ids.every((id) => id.startsWith("mind.") || id.startsWith("hq."));
+  return ids.length > 0 && ids.every((id) => id.startsWith("family.") || id.startsWith("hq."));
 }
 
 export function isPermissionId(value: string): value is PermissionId {

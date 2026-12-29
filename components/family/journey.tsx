@@ -19,13 +19,13 @@ import { isOverdue } from "@/lib/family/journey";
 import { cn } from "@/lib/utils";
 
 type JourneyModule = Stage["modules"][number];
-type Stage = FunctionReturnType<typeof api.mind.journey.forEmployee>["stages"][number];
+type Stage = FunctionReturnType<typeof api.family.journey.forEmployee>["stages"][number];
 
 export function FamilyJourney() {
   const family = useFamily();
   const router = useRouter();
   const { planId } = usePlanLink();
-  const journey = useQuery(api.mind.journey.mine, { programId: planId });
+  const journey = useQuery(api.family.journey.mine, { programId: planId });
   if (journey === undefined) return <PageSpinner />;
   const choice =
     journey.programs.length > 1 ? (

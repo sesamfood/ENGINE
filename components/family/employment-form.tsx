@@ -20,7 +20,7 @@ export type Employment = {
   storeLeadUserId: string | null;
   startDate: string;
   hoursPerWeek: number;
-  programId?: Id<"mindPrograms">;
+  programId?: Id<"familyPrograms">;
   scheduleEmployeeId: Id<"employees"> | null;
 };
 
@@ -34,7 +34,7 @@ export function EmploymentForm({
   pending,
   onSubmit,
 }: {
-  options: FunctionReturnType<typeof api.mind.people.formOptions>;
+  options: FunctionReturnType<typeof api.family.people.formOptions>;
   /** Without it, the form creates a new employee. */
   initial?: Employment;
   submitLabel: string;

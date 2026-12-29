@@ -14,8 +14,8 @@ import {
   isApiKeyIdentity,
 } from "./lib/auth";
 import { getCountConfiguration } from "./lib/countWindow";
-import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./mind/access";
-import { avatarValidator } from "./mind/schema";
+import { getEmployeeForUser, isSignedInPerson, loadAvatar } from "./family/access";
+import { avatarValidator } from "./family/schema";
 import { isOutsideEngine } from "../lib/auth-permissions";
 import {
   normalizeHiddenSidebarItems,
@@ -187,7 +187,7 @@ export const getBootContext = query({
       return {
         ...base,
         mindOnly: true,
-        otherSite: auth.permissions.has("mind.use") ? ("family" as const) : ("hq" as const),
+        otherSite: auth.permissions.has("family.use") ? ("family" as const) : ("hq" as const),
         organization: null,
       };
     }

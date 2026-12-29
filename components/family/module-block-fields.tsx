@@ -19,7 +19,7 @@ const MAX_ITEMS = 40;
 const MAX_CHOICES = 6;
 
 export type Block =
-  | FunctionArgs<typeof api.mind.content.saveModule>["content"]["blocks"][number]
+  | FunctionArgs<typeof api.family.content.saveModule>["content"]["blocks"][number]
   | RecipeBlock;
 /** Blocks written from scratch. Ingredients come from the product. */
 export type BlockType = Exclude<Block["type"], "ingredient">;

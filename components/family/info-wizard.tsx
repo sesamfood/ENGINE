@@ -116,8 +116,8 @@ export function InfoWizard({
   onDone: () => void;
 }) {
   const family = useFamily();
-  const saveInfo = useMutation(api.mind.records.saveInfo);
-  const saveAvatar = useMutation(api.mind.journey.saveAvatar);
+  const saveInfo = useMutation(api.family.records.saveInfo);
+  const saveAvatar = useMutation(api.family.journey.saveAvatar);
   const { pending, run } = useSave();
   const [values, setValues] = useState(initial);
   const [noticeRead, setNoticeRead] = useState(false);

@@ -79,7 +79,7 @@ const COVER = "cover";
 const MAX_BLOCKS = 40;
 
 type Saved = Pick<
-  NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>,
+  NonNullable<FunctionReturnType<typeof api.family.content.getModuleForEdit>>,
   "images" | "status" | "updatedAt"
 > & { blocks: Block[] };
 

@@ -27,15 +27,15 @@ export function Recipes() {
   const access = useAccess();
   const kiosk = useKiosk();
   const canView = usePermission("recipes.view", "recipes.view");
-  const canUseFamily = usePermission("mind.use");
-  const canEditContent = usePermission("mind.content");
+  const canUseFamily = usePermission("family.use");
+  const canEditContent = usePermission("family.content");
   const canEdit =
     canUseFamily &&
     canEditContent &&
     access?.locationScope.all &&
     !kiosk?.kioskModeEnabled &&
     !kiosk?.isKioskAccount &&
-    !access.disabledFeatures.includes("mind");
+    !access.disabledFeatures.includes("family");
   const recipes = useQuery(api.recipes.list, canView ? {} : "skip");
   return (
     <>

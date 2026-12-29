@@ -26,7 +26,7 @@ export function FamilyHome() {
     const interval = window.setInterval(() => setNow(Date.now()), REFRESH_MS);
     return () => window.clearInterval(interval);
   }, []);
-  const home = useLastDefined(useQuery(api.mind.journey.home, { now }), "home");
+  const home = useLastDefined(useQuery(api.family.journey.home, { now }), "home");
   const firstName = (family.employee?.name ?? family.userName).split(" ")[0];
 
   if (!home) return <PageSpinner />;
@@ -142,7 +142,7 @@ const SHOWN_WAITING = 5;
 /** The people who have done their part and now need their onboarder. */
 function TeamPanel() {
   const family = useFamily();
-  const team = useQuery(api.mind.people.list);
+  const team = useQuery(api.family.people.list);
   if (!team) return null;
   const waiting = team.employees.filter((employee) => employee.waiting > 0);
   if (!waiting.length && family.employee) return null;
