@@ -102,8 +102,8 @@ const kinds = [
 const NO_DEADLINE = "none";
 const deadlines = [
   { value: NO_DEADLINE, label: "Ingen frist" },
-  { value: "shift", label: "Senest på en bestemt vagt" },
-  { value: "day", label: "Senest på en bestemt dag" },
+  { value: "shift", label: "Inden for et antal vagter" },
+  { value: "day", label: "Inden for et antal dage" },
 ];
 
 /** The module under the pointer, else the stage under it. */
@@ -895,7 +895,7 @@ function StageDialog({
                 {unit === NO_DEADLINE ? null : (
                   <div className="relative">
                     <Input
-                      aria-label={unit === "shift" ? "Frist, vagt nummer" : "Frist, dag i ansættelsen"}
+                      aria-label={unit === "shift" ? "Frist, antal vagter" : "Frist, antal dage"}
                       aria-invalid={Boolean(deadlineProblem)}
                       inputMode="numeric"
                       value={count}
@@ -909,7 +909,9 @@ function StageDialog({
                       >
                         {/* Takes up the width of the number, so the text sits right after it. */}
                         <span className="invisible">{count}</span>
-                        {unit === "shift" ? ". vagt" : ". dag"}
+                        {unit === "shift"
+                          ? count === "1" ? " vagt" : " vagter"
+                          : count === "1" ? " dag" : " dage"}
                       </span>
                     ) : null}
                   </div>
