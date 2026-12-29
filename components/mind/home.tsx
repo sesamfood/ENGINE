@@ -150,8 +150,7 @@ function TeamPanel() {
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-medium wrap-break-word">{employee.name}</span>
                   <span className="text-sm text-muted-foreground">
-                    {employee.waiting} {employee.waiting === 1 ? "modul" : "moduler"} ·{" "}
-                    {employee.locationName}
+                    {employee.waiting} til godkendelse · {employee.locationName}
                   </span>
                 </span>
               </Link>

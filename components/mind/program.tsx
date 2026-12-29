@@ -26,19 +26,20 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { AddByTitle } from "@/components/mind/add-by-title";
 import { MindPanel, MindTitle, StageTag } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner } from "@/components/mind/mind-shell";
+import { ModuleText } from "@/components/mind/module-text";
 import { OptionSelect } from "@/components/mind/option-select";
 import { useSave } from "@/components/mind/use-save";
 import {
   SortableListRow,
   sortableListInstructions,
 } from "@/components/organization/sortable-list-row";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -65,7 +66,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { minutesText } from "@/lib/mind/format";
+import { countText, minutesText } from "@/lib/mind/format";
 import { stageLabels } from "@/lib/mind/journey";
 import { getUserErrorMessage } from "@/lib/user-errors";
 import { cn } from "@/lib/utils";
@@ -99,9 +100,6 @@ const underPointer: CollisionDetection = (args) => {
     ),
   });
 };
-
-const countText = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 function newStage(): Stage {
   return {
@@ -137,6 +135,7 @@ function Builder({ program }: { program: Program }) {
     },
   );
   const createFromTemplate = useMutation(api.mind.content.createFromTemplate);
+  const createModule = useMutation(api.mind.content.createModule);
   const duplicate = useMutation(api.mind.content.duplicateModule);
   const setStatus = useMutation(api.mind.content.setModuleStatus);
   const { pending, run } = useSave();
@@ -498,7 +497,14 @@ function Builder({ program }: { program: Program }) {
                         {lists[stage.id].map((id) => row(id, stage.id))}
                       </ul>
                     </SortableContext>
-                    {canEdit ? <AddModule stageId={stage.id} stageTitle={stage.title} /> : null}
+                    {canEdit ? (
+                      <AddByTitle
+                        label={`Titel på nyt modul i ${stage.title}`}
+                        placeholder="Titel på nyt modul"
+                        failure="Modulet kunne ikke oprettes. Prøv igen."
+                        onAdd={(title) => createModule({ title, stageId: stage.id })}
+                      />
+                    ) : null}
                   </StageCard>
                 ))}
               </ol>
@@ -635,68 +641,6 @@ function LoosePanel({ children }: { children: ReactNode }) {
         {children}
       </MindPanel>
     </div>
-  );
-}
-
-function ModuleText({ training }: { training: Training }) {
-  return (
-    <span className="flex min-w-0 flex-1 flex-col py-1">
-      <span className="font-medium wrap-break-word">{training.title}</span>
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-        {training.blocks
-          ? [
-              minutesText(training.minutes),
-              training.questions && countText(training.questions, "quizspørgsmål", "quizspørgsmål"),
-              training.items && `${countText(training.items, "punkt", "punkter")} til onboarderen`,
-              !training.required && "Valgfrit",
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : "Intet indhold endnu"}
-        {training.status === "draft" ? <Badge variant="paused">Kladde</Badge> : null}
-      </span>
-    </span>
-  );
-}
-
-/** Stays open after each module, so a whole stage can be sketched in one go. */
-function AddModule({ stageId, stageTitle }: { stageId: string; stageTitle: string }) {
-  const create = useMutation(api.mind.content.createModule);
-  const { pending, run } = useSave();
-  const [title, setTitle] = useState("");
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <form
-      className="flex gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!title.trim()) return;
-        void run(() => create({ title, stageId }), {
-          failure: "Modulet kunne ikke oprettes. Prøv igen.",
-        }).then((done) => {
-          if (done) setTitle("");
-          input.current?.focus();
-        });
-      }}
-    >
-      <Input
-        ref={input}
-        aria-label={`Titel på nyt modul i ${stageTitle}`}
-        placeholder="Titel på nyt modul"
-        value={title}
-        maxLength={100}
-        readOnly={pending}
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      <Button type="submit" variant="outline" disabled={pending || !title.trim()}>
-        {pending ? (
-          <Spinner data-icon="inline-start" />
-        ) : (
-          <PlusIcon data-icon="inline-start" />
-        )}
-        Tilføj
-      </Button>
-    </form>
   );
 }
 

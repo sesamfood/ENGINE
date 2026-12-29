@@ -135,6 +135,7 @@ export function ContentEditor({
   cover,
   preview: previewCover,
   previewEnd,
+  finishLabel,
   recipe = false,
   onSave,
   actions,
@@ -157,6 +158,8 @@ export function ContentEditor({
   preview: Omit<PlayerModule, "blocks" | "images">;
   /** What the preview shows after the last card. Without it, the preview starts over. */
   previewEnd?: ReactNode;
+  /** The last button in the preview. */
+  finishLabel?: string;
   recipe?: boolean;
   onSave: (content: {
     status: Saved["status"];
@@ -275,7 +278,7 @@ export function ContentEditor({
         )
       }
       recipe={recipe}
-      finishLabel={recipe ? "Færdig" : undefined}
+      finishLabel={recipe ? "Færdig" : finishLabel}
     >
       <div className="m-auto flex flex-col gap-4 p-6">
         {previewEnd}
@@ -596,7 +599,7 @@ export function ContentEditor({
 }
 
 /** Asks before unsaved changes are lost to a link, a reload or a closed tab. */
-function useLeaveGuard(dirty: boolean, name: string) {
+export function useLeaveGuard(dirty: boolean, name: string) {
   const router = useRouter();
   const [href, setHref] = useState<string>();
   useEffect(() => {

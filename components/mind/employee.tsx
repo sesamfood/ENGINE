@@ -9,6 +9,7 @@ import { useState } from "react";
 import { DatePicker } from "@/components/date-picker";
 import { PixelAvatar } from "@/components/mind/avatar";
 import { JourneyProgress, MindPanel, MindTitle } from "@/components/mind/brand";
+import { CourseLessons } from "@/components/mind/courses";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { EmploymentForm } from "@/components/mind/employment-form";
 import { ContactFacts, Facts, PayrollFacts } from "@/components/mind/info-wizard";
@@ -171,19 +172,20 @@ function EraseButton({
 
 function Plan({ employee }: { employee: Employee }) {
   const journey = useQuery(api.mind.journey.forEmployee, { employeeId: employee.id });
+  const courses = useQuery(api.mind.courses.forEmployee, { employeeId: employee.id });
   const setStageDate = useMutation(api.mind.people.setStageDate);
   const { run } = useSave();
-  if (!journey) return <PageSpinner />;
-  if (!journey.stages.length) {
-    return <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">Der er ikke lavet en onboardingplan endnu.</p>;
-  }
+  if (!journey || !courses) return <PageSpinner />;
   const moduleHref = (item: { id: string }) => `/mind/team/${employee.id}/modules/${item.id}`;
   const ready =
     employee.status === "active"
-      ? journey.stages.flatMap((stage) =>
-          stage.modules
+      ? [
+          ...journey.stages.map((stage) => ({ label: stage.label, items: stage.modules })),
+          ...courses.map((course) => ({ label: course.title, items: course.lessons })),
+        ].flatMap(({ label, items }) =>
+          items
             .filter((item) => item.approvedAt === null && item.studiedAt !== null)
-            .map((item) => ({ ...item, stageLabel: stage.label })),
+            .map((item) => ({ ...item, stageLabel: label })),
         )
       : [];
   return (
@@ -206,7 +208,7 @@ function Plan({ employee }: { employee: Employee }) {
       {ready.length ? (
         <MindPanel title="Klar til godkendelse">
           <p>
-            {employee.name.split(" ")[0]} har gennemgået modulerne her. Tag dem på næste vagt, kryds
+            {employee.name.split(" ")[0]} har gennemgået det her. Tag det på næste vagt, kryds
             punkterne af, og godkend.
           </p>
           <ul>
@@ -224,41 +226,54 @@ function Plan({ employee }: { employee: Employee }) {
           </ul>
         </MindPanel>
       ) : null}
-      {employee.status === "active" ? (
+      {courses.length ? (
+        <MindPanel title="Kurser">
+          {courses.map((course) => (
+            <CourseLessons key={course.id} course={course} moduleHref={moduleHref} />
+          ))}
+        </MindPanel>
+      ) : null}
+      {!journey.stages.length ? (
+        <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">
+          Der er ikke lavet en onboardingplan endnu.
+        </p>
+      ) : employee.status === "active" ? (
         <p>
           Sæt dato på vagterne, og åbn et modul for at krydse af og godkende det sammen med
           medarbejderen.
         </p>
       ) : null}
-      <Timeline
-        stages={journey.stages}
-        forOnboarder
-        moduleHref={moduleHref}
-        currentLabel={employee.status === "active" ? "Næste trin" : undefined}
-        renderDate={
-          employee.status === "ended"
-            ? undefined
-            : (stage) => (
-                <DatePicker
-                  value={stage.date ?? ""}
-                  placeholder="Sæt dato"
-                  className="w-fit"
-                  aria-label={`Dato for ${stage.title}`}
-                  onValueChange={(date) =>
-                    void run(
-                      () =>
-                        setStageDate({
-                          employeeId: employee.id,
-                          stageId: stage.id,
-                          date: date || null,
-                        }),
-                      { failure: "Datoen kunne ikke gemmes. Prøv igen." },
-                    )
-                  }
-                />
-              )
-        }
-      />
+      {journey.stages.length ? (
+        <Timeline
+          stages={journey.stages}
+          forOnboarder
+          moduleHref={moduleHref}
+          currentLabel={employee.status === "active" ? "Næste trin" : undefined}
+          renderDate={
+            employee.status === "ended"
+              ? undefined
+              : (stage) => (
+                  <DatePicker
+                    value={stage.date ?? ""}
+                    placeholder="Sæt dato"
+                    className="w-fit"
+                    aria-label={`Dato for ${stage.title}`}
+                    onValueChange={(date) =>
+                      void run(
+                        () =>
+                          setStageDate({
+                            employeeId: employee.id,
+                            stageId: stage.id,
+                            date: date || null,
+                          }),
+                        { failure: "Datoen kunne ikke gemmes. Prøv igen." },
+                      )
+                    }
+                  />
+                )
+          }
+        />
+      ) : null}
     </div>
   );
 }

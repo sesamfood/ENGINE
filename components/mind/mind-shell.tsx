@@ -7,6 +7,7 @@ import {
   ArrowLeftIcon,
   BookOpenTextIcon,
   FlaskConicalIcon,
+  GraduationCapIcon,
   HouseIcon,
   ImagesIcon,
   LogOutIcon,
@@ -266,6 +267,7 @@ function useNavigation() {
     main: [
       item("/mind", "Hjem", HouseIcon),
       journey,
+      item("/mind/courses", "Kurser", GraduationCapIcon),
       recipes,
       item("/mind/profile", "Profil", UserRoundIcon),
     ],
@@ -318,6 +320,7 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/team")) return mind.showTeam;
   if (pathname.startsWith("/mind/announcements")) return mind.permissions.announce;
   if (pathname.startsWith("/mind/recipes/")) return mind.permissions.content;
+  if (/^\/mind\/courses\/[^/]+\/./.test(pathname)) return mind.permissions.content;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
