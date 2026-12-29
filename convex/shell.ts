@@ -89,7 +89,7 @@ export const getBootContext = query({
       testOrganization: v.union(testOrganizationValidator, v.null()),
       organization: v.union(organizationShellValidator, v.null()),
       // Replaced by otherSite. ENGINE builds from before SESAM HQ still read it.
-      familyOnly: v.boolean(),
+      mindOnly: v.boolean(),
       // Where people without access to ENGINE belong.
       otherSite: v.union(v.literal("family"), v.literal("hq"), v.null()),
     }),
@@ -176,7 +176,7 @@ export const getBootContext = query({
       support,
       activeOrganization,
       testOrganization,
-      familyOnly: false,
+      mindOnly: false,
       otherSite: null,
     };
     if (!activeOrganization) return { ...base, organization: null };
@@ -186,7 +186,7 @@ export const getBootContext = query({
     if (isOutsideEngine(auth.permissions)) {
       return {
         ...base,
-        familyOnly: true,
+        mindOnly: true,
         otherSite: auth.permissions.has("family.use") ? ("family" as const) : ("hq" as const),
         organization: null,
       };
