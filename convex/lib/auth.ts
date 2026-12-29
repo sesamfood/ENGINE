@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { UserIdentity } from "convex/server";
 import {
   hasPermission,
-  isFamilyOnly,
+  isOutsideEngine,
   isPermissionId,
   permissionsForRole,
   systemRoleKeys,
@@ -680,8 +680,9 @@ export async function requireOrganization(
     };
   }
   const auth = await getOrganizationFromDatabase(ctx);
-  // SESAM FAMILY has its own guard in mind/access.ts. Everything else is ENGINE.
-  if (isFamilyOnly(auth.permissions)) throw new ConvexError("Du har ikke adgang");
+  // SESAM FAMILY and SESAM HQ have their own guards in mind/access.ts and hq.ts.
+  // Everything else is ENGINE.
+  if (isOutsideEngine(auth.permissions)) throw new ConvexError("Du har ikke adgang");
   return auth;
 }
 

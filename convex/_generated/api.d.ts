@@ -46,6 +46,7 @@ import type * as foodSafetyTemplates from "../foodSafetyTemplates.js";
 import type * as forecasts from "../forecasts.js";
 import type * as goodsReceipts from "../goodsReceipts.js";
 import type * as googlePlaces from "../googlePlaces.js";
+import type * as hq from "../hq.js";
 import type * as http from "../http.js";
 import type * as integrations from "../integrations.js";
 import type * as integrations_abcatering_api from "../integrations/abcatering/api.js";
@@ -299,6 +300,7 @@ declare const fullApi: ApiFromModules<{
   forecasts: typeof forecasts;
   goodsReceipts: typeof goodsReceipts;
   googlePlaces: typeof googlePlaces;
+  hq: typeof hq;
   http: typeof http;
   integrations: typeof integrations;
   "integrations/abcatering/api": typeof integrations_abcatering_api;

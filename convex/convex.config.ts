@@ -14,6 +14,8 @@ const app = defineApp({
     SITE_URL: v.optional(v.string()),
     // The address of SESAM FAMILY, used in its e-mails and allowed to sign in.
     FAMILY_SITE_URL: v.optional(v.string()),
+    // The address of SESAM HQ, allowed to sign in.
+    HQ_SITE_URL: v.optional(v.string()),
     FORECAST_DISPATCH_DISABLED: v.optional(v.string()),
     // Set to "1" on preview deployments to let kiosks simulate closing time.
     KIOSK_DAY_SIMULATION: v.optional(v.string()),

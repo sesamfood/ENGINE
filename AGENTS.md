@@ -25,7 +25,7 @@ The system should support practical customization without becoming a general-pur
 
 - Check every change that affects the UI visually in a browser before calling it done: phone, tablet, and desktop widths, with no horizontal page scroll. Typecheck and lint passing is not a visual check.
 - Push to the dev Convex deployment (the one in `.env.local`) whenever a visual check needs your backend changes, with `npx convex dev --once`. You don't need to ask first. Production deploys still need explicit approval.
-- Sign in with the test login in `~/.config/engine-test/email` and `~/.config/engine-test/password`. Read the files only inside commands (`$(cat ...)`) or a login form, so their contents stay out of chat, logs, and commits. Sign in from `localhost:3000` for ENGINE or `localhost:3001` for SESAM FAMILY; Better Auth rejects other origins.
+- Sign in with the test login in `~/.config/engine-test/email` and `~/.config/engine-test/password`. Read the files only inside commands (`$(cat ...)`) or a login form, so their contents stay out of chat, logs, and commits. Sign in from `localhost:3000` for ENGINE, `localhost:3001` for SESAM FAMILY, or `localhost:3002` for SESAM HQ; Better Auth rejects other origins.
 - If those files are missing, ask the user for the login with a secure secret-request tool. Never ask for it in a chat message.
 
 ## App terminology
@@ -48,6 +48,7 @@ Use this vocabulary in every user-facing surface, including navigation, help tex
 | Personal areas          | `Profil` and `Indstillinger` as separate siblings |
 | Onboarding plans        | A plan has `Moduler`, and each has `Lektioner`. In code they are `stages` and `mindModules` |
 | Staff platform          | `SESAM FAMILY`; its onboarding is `Onboarding`    |
+| Head office site        | `SESAM HQ`                                        |
 
 - Treat `Transfer`, `Waste`, `Count`, `Staff food`, and `Food safety` as fixed product terms inside Danish copy. Write `Transferhistorik`, `transferdato`, and `transferlinje`. Use a hyphen after the other product terms, for example `Waste-rapport`, `Count-vindue`, `Staff food-regel`, and `Food safety-indstillinger`. Use `transferen` and `transfers` when Danish grammar requires inflection.
 - Write `produkt` in lowercase mid-sentence. Capitalize it at the start of a sentence and in a label that names a screen, such as `Produkter og områder`.
@@ -109,6 +110,10 @@ SESAM FAMILY (`apps/family/`, `components/family/`, `convex/mind/`) is the staff
 - Staff data is personal data under GDPR. Store payroll, CPR, and contact details encrypted through `convex/mind/crypto.ts`, return them only from `convex/mind/records.ts`, and log each view with the person who saw it.
 - When you add a personal field, also add it to the privacy notice (`lib/family/privacy.ts`), the data export, and the retention job in `convex/mind/lifecycle.ts`.
 - Only errors are reported from the site (`lib/analytics-privacy.ts`). Keep it that way.
+
+# SESAM HQ
+
+SESAM HQ (`apps/hq/`, `components/hq/`, `convex/hq.ts`) is the site for head office. It has no content yet. Start every HQ function with `requireHq`. Only `Administrator` has `hq.use` by default, and a user with no ENGINE permission is sent from ENGINE to HQ or FAMILY.
 
 # Organization customization
 

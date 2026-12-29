@@ -13,6 +13,7 @@ const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const sites = {
   engine: { project: "engine", port: 3000 },
   family: { project: "sesam-family", port: 3001 },
+  hq: { project: "sesam-hq", port: 3002 },
 } as const;
 
 export type Site = keyof typeof sites;
