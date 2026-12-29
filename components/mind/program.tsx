@@ -26,7 +26,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowLeftIcon, ChevronDownIcon, EllipsisVerticalIcon, EyeIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AddByTitle } from "@/components/mind/add-by-title";
 import { MindPanel, MindTitle, StageTag } from "@/components/mind/brand";
@@ -62,7 +62,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -82,15 +83,22 @@ type Lists = Record<string, ModuleId[]>;
 
 const LOOSE = "loose";
 const kinds = [
-  { value: "introduction", label: "Introduktion" },
-  { value: "shift", label: "Vagt" },
-  { value: "checkin", label: "Check-in på en bestemt dag" },
+  {
+    value: "introduction",
+    label: "Introduktion",
+    help: "Den første dag. Modulet får automatisk medarbejderens startdato.",
+  },
+  {
+    value: "shift",
+    label: "Vagt",
+    help: "Oplæring på en bestemt vagt sammen med onboarderen.",
+  },
+  {
+    value: "checkin",
+    label: "Check-in på en bestemt dag",
+    help: "En samtale på en bestemt dag i ansættelsen, for eksempel efter 30 dage.",
+  },
 ];
-const kindHelp: Record<Stage["kind"], string> = {
-  introduction: "Den første dag. Modulet får automatisk medarbejderens startdato.",
-  shift: "Oplæring på en bestemt vagt sammen med onboarderen.",
-  checkin: "En samtale på en bestemt dag i ansættelsen, for eksempel efter 30 dage.",
-};
 const NO_DEADLINE = "none";
 const deadlines = [
   { value: NO_DEADLINE, label: "Ingen frist" },
@@ -777,10 +785,11 @@ function StageDialog({
   const startProblem = problem?.field === "start" ? problem.message : null;
   // An empty field is not called wrong before something is written in it.
   const deadlineProblem = problem?.field === "deadline" && count ? problem.message : null;
+  const title = useRef<HTMLInputElement>(null);
   const set = (patch: Partial<Stage>) => setDraft({ ...draft, ...patch });
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="max-h-(--spacing-dialog-dynamic) overflow-y-auto">
+      <DialogContent initialFocus={title} className="max-h-(--spacing-dialog-dynamic) overflow-y-auto sm:max-w-2xl">
         <form
           className="flex flex-col gap-5"
           onSubmit={(event) => {
@@ -791,35 +800,47 @@ function StageDialog({
           <DialogHeader>
             <DialogTitle>{exists ? "Redigér modul" : "Nyt modul"}</DialogTitle>
             <DialogDescription>
-              Et modul er en vagt eller en samtale i onboardingen. Det samler de lektioner, som
-              medarbejderen skal igennem. Du tilføjer lektionerne, når modulet er gemt.
+              Et modul er en vagt eller en samtale. Det samler de lektioner, der hører til.
             </DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="stage-title">Titel</FieldLabel>
+          <FieldGroup className="sm:grid sm:grid-cols-2 sm:items-start">
+            <Field className="sm:col-span-full">
+              <HelpLabel htmlFor="stage-title" label="Titel">
+                Navnet, medarbejderen ser i Mind Camp.
+              </HelpLabel>
               <Input
+                ref={title}
                 id="stage-title"
                 value={draft.title}
                 maxLength={80}
                 placeholder="For eksempel Åbning og morgenvagt"
                 onChange={(event) => set({ title: event.target.value })}
               />
-              <FieldDescription>Navnet, medarbejderen ser i Mind Camp.</FieldDescription>
             </Field>
-            <Field>
-              <FieldLabel htmlFor="stage-kind">Type</FieldLabel>
+            <Field className={cn(draft.kind === "introduction" && "sm:col-span-full")}>
+              <HelpLabel htmlFor="stage-kind" label="Type">
+                <span className="flex flex-col gap-1">
+                  {kinds.map(({ value, label, help }) => (
+                    <span key={value}>
+                      <strong>{label}:</strong> {help}
+                    </span>
+                  ))}
+                </span>
+              </HelpLabel>
               <OptionSelect
                 id="stage-kind"
                 options={kinds}
                 value={draft.kind}
                 onChange={(kind) => set({ kind: kind as Stage["kind"] })}
               />
-              <FieldDescription>{kindHelp[draft.kind]}</FieldDescription>
             </Field>
             {draft.kind === "shift" ? (
               <Field data-invalid={Boolean(startProblem)}>
-                <FieldLabel htmlFor="stage-shift">Vagt nummer</FieldLabel>
+                <HelpLabel htmlFor="stage-shift" label="Vagt nummer">
+                  Den vagt, modulet er planlagt til. Vagt 1 er den første vagt efter
+                  introduktionsdagen. Datoen kommer fra vagtplanen, eller onboarderen sætter den.
+                  Lektionerne kan læses før vagten.
+                </HelpLabel>
                 <Input
                   id="stage-shift"
                   inputMode="numeric"
@@ -829,16 +850,14 @@ function StageDialog({
                   onChange={(event) => setShift(event.target.value)}
                 />
                 <FieldError>{startProblem}</FieldError>
-                <FieldDescription>
-                  Den vagt, modulet er planlagt til. Vagt 1 er den første vagt efter
-                  introduktionsdagen. Datoen kommer fra vagtplanen, eller onboarderen sætter den.
-                  Lektionerne kan læses før vagten.
-                </FieldDescription>
               </Field>
             ) : null}
             {draft.kind === "checkin" ? (
               <Field data-invalid={Boolean(startProblem)}>
-                <FieldLabel htmlFor="stage-day">Dag i ansættelsen</FieldLabel>
+                <HelpLabel htmlFor="stage-day" label="Dag i ansættelsen">
+                  Den dag, samtalen er planlagt til. Startdatoen er dag 1. Lektionerne kan læses før
+                  dagen.
+                </HelpLabel>
                 <Input
                   id="stage-day"
                   inputMode="numeric"
@@ -848,25 +867,32 @@ function StageDialog({
                   onChange={(event) => setDay(event.target.value)}
                 />
                 <FieldError>{startProblem}</FieldError>
-                <FieldDescription>
-                  Den dag, samtalen er planlagt til. Startdatoen er dag 1. Lektionerne kan læses før
-                  dagen.
-                </FieldDescription>
               </Field>
             ) : null}
-            <Field data-invalid={Boolean(deadlineProblem)}>
-              <FieldLabel htmlFor="stage-deadline">Frist</FieldLabel>
-              <OptionSelect
-                id="stage-deadline"
-                options={deadlines}
-                value={unit}
-                onChange={(value) => {
-                  setUnit(value);
-                  setCount(value === "shift" ? "5" : "30");
-                }}
-              />
-              {unit === NO_DEADLINE ? null : (
-                <>
+            <Field className="sm:col-span-full" data-invalid={Boolean(deadlineProblem)}>
+              <HelpLabel htmlFor="stage-deadline" label="Frist">
+                Den sidste vagt eller dag, hvor alle lektioner, der skal gennemføres, skal være
+                godkendt. Efter fristen bliver modulet markeret med rødt hos medarbejderen og
+                onboarderen. Lektionerne kan stadig åbnes.
+              </HelpLabel>
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-5">
+                <OptionSelect
+                  id="stage-deadline"
+                  options={deadlines}
+                  value={unit}
+                  onChange={(value) => {
+                    setUnit(value);
+                    // Starts no earlier than the module itself.
+                    setCount(
+                      String(
+                        value === "shift"
+                          ? Math.max(5, next.shift || 0)
+                          : Math.max(30, next.day || 0),
+                      ),
+                    );
+                  }}
+                />
+                {unit === NO_DEADLINE ? null : (
                   <Input
                     aria-label={unit === "shift" ? "Frist, vagt nummer" : "Frist, dag i ansættelsen"}
                     aria-invalid={Boolean(deadlineProblem)}
@@ -875,39 +901,32 @@ function StageDialog({
                     maxLength={3}
                     onChange={(event) => setCount(event.target.value)}
                   />
-                  <FieldError>{deadlineProblem}</FieldError>
-                </>
-              )}
-              <FieldDescription>
-                {unit === NO_DEADLINE
-                  ? "Sæt en frist, hvis modulet skal være færdigt inden for et antal vagter eller dage."
-                  : `Alle lektioner, der skal gennemføres, skal være godkendt senest på ${unit === "shift" ? "vagt" : "dag"} ${count || "…"}. Efter fristen bliver modulet markeret med rødt hos medarbejderen og onboarderen. Lektionerne kan stadig åbnes.`}
-              </FieldDescription>
+                )}
+              </div>
+              <FieldError>{deadlineProblem}</FieldError>
             </Field>
             <Field>
-              <FieldLabel htmlFor="stage-goal">Mål</FieldLabel>
+              <HelpLabel htmlFor="stage-goal" label="Mål">
+                Det, medarbejderen skal kunne bagefter. Vises til medarbejderen under titlen.
+              </HelpLabel>
               <Textarea
                 id="stage-goal"
                 value={draft.goal}
                 maxLength={600}
                 onChange={(event) => set({ goal: event.target.value })}
               />
-              <FieldDescription>
-                Det, medarbejderen skal kunne bagefter. Vises til medarbejderen under titlen.
-              </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="stage-verify">Det skal onboarderen se</FieldLabel>
+              <HelpLabel htmlFor="stage-verify" label="Det skal onboarderen se">
+                Det, onboarderen skal se medarbejderen gøre, før modulet er lært. Vises til
+                onboarderen på medarbejderens side under Medarbejdere, ikke til medarbejderen.
+              </HelpLabel>
               <Textarea
                 id="stage-verify"
                 value={draft.verify}
                 maxLength={600}
                 onChange={(event) => set({ verify: event.target.value })}
               />
-              <FieldDescription>
-                Det, onboarderen skal se medarbejderen gøre, før modulet er lært. Vises til
-                onboarderen på medarbejderens side under Medarbejdere, ikke til medarbejderen.
-              </FieldDescription>
             </Field>
           </FieldGroup>
           <DialogFooter>
@@ -934,5 +953,22 @@ function StageDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function HelpLabel({
+  htmlFor,
+  label,
+  children,
+}: {
+  htmlFor: string;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel>
+      <HelpTooltip label={label} content={children} />
+    </div>
   );
 }
