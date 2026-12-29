@@ -2,6 +2,7 @@ import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type Site, urlVariable } from "../lib/site-config";
 import {
   type ConvexDeployment,
   createDeployKey,
@@ -436,6 +437,9 @@ async function main() {
     runInherit("bunx", convexDeployArgs(site));
     return;
   }
+
+  // The build type checks every site, and each one's config needs all the addresses.
+  process.env[urlVariable(site as Site)] ??= `https://${process.env.VERCEL_BRANCH_URL}`;
 
   // The `dev` branch mirrors main onto the default dev deployment via its branch-scoped CONVEX_DEPLOY_KEY.
   const existingDeployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();

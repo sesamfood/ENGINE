@@ -28,7 +28,7 @@ const nextConfig: NextConfig = {
       // The staff site was part of ENGINE until it became SESAM FAMILY.
       {
         source: "/mind/:path*",
-        destination: `${siteUrl("family", "engine")}/mind/:path*`,
+        destination: `${siteUrl("family")}/mind/:path*`,
         permanent: false,
       },
     ];

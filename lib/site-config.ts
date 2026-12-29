@@ -17,10 +17,13 @@ const sites = {
 
 export type Site = keyof typeof sites;
 
-const urlVariable = (site: Site) => `NEXT_PUBLIC_${site.toUpperCase()}_URL`;
+export const urlVariable = (site: Site) => `NEXT_PUBLIC_${site.toUpperCase()}_URL`;
 
-/** A preview links to the other sites' previews of the same branch. */
-export function siteUrl(site: Site, current: Site) {
+/**
+ * A preview links to the other sites' previews of the same branch.
+ * `scripts/vercel-build.ts` sets the address of the preview being built.
+ */
+export function siteUrl(site: Site) {
   const configured = process.env[urlVariable(site)]?.trim().replace(/\/$/, "");
   if (configured) return configured;
   if (!process.env.VERCEL_ENV) return `http://localhost:${sites[site].port}`;
@@ -28,10 +31,8 @@ export function siteUrl(site: Site, current: Site) {
     const related = JSON.parse(
       process.env.VERCEL_RELATED_PROJECTS ?? "[]",
     ) as RelatedProject[];
-    const host =
-      site === current
-        ? process.env.VERCEL_BRANCH_URL
-        : related.find(({ project }) => project.name === sites[site].project)?.preview.branch;
+    const host = related.find(({ project }) => project.name === sites[site].project)?.preview
+      .branch;
     if (host) return `https://${host}`;
   }
   throw new Error(`${urlVariable(site)} is not set`);
@@ -50,7 +51,7 @@ export function siteConfig(site: Site): NextConfig {
         "development",
       NEXT_PUBLIC_SITE: site,
       ...Object.fromEntries(
-        (Object.keys(sites) as Site[]).map((key) => [urlVariable(key), siteUrl(key, site)]),
+        (Object.keys(sites) as Site[]).map((key) => [urlVariable(key), siteUrl(key)]),
       ),
     },
     // `bun run build` type checks with TypeScript 7 first, which is much faster.
