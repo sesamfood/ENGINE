@@ -160,22 +160,10 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   if (context.status === "noAccess") {
     return <NoAccess message={context.message} signOut={signOut} />;
   }
-  const isMedia = pathname === "/mind/media";
-  if (isMedia && !context.permissions.content) {
-    return (
-      <NoAccess
-        message="Du har ikke adgang til Medier"
-        canOpenEngine={context.hasEngine}
-        signOut={signOut}
-      />
-    );
-  }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
       {pathname === "/mind/welcome" || /^\/mind\/(modules\/[^/]+\/start|recipes\/[^/]+)\/?$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
-      ) : isMedia ? (
-        <MediaFrame>{children}</MediaFrame>
       ) : (
         <Navigation>{children}</Navigation>
       )}
@@ -183,15 +171,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   );
 }
 
-function NoAccess({
-  message,
-  canOpenEngine = true,
-  signOut,
-}: {
-  message: string;
-  canOpenEngine?: boolean;
-  signOut: () => void;
-}) {
+function NoAccess({ message, signOut }: { message: string; signOut: () => void }) {
   return (
     <FullPage>
       <Empty className="max-w-md">
@@ -203,7 +183,7 @@ function NoAccess({
         </EmptyHeader>
         <EmptyContent>
           <div className="flex flex-wrap justify-center gap-2">
-            {canOpenEngine ? <LinkButton href="/">Gå til forsiden</LinkButton> : null}
+            <LinkButton href="/">Gå til forsiden</LinkButton>
             <Button type="button" variant="outline" onClick={signOut}>
               Log ud
             </Button>
@@ -211,37 +191,6 @@ function NoAccess({
         </EmptyContent>
       </Empty>
     </FullPage>
-  );
-}
-
-/** The media page stands alone, in ENGINE's style and without the MIND sidebar. */
-function MediaFrame({ children }: { children: ReactNode }) {
-  const mind = useMind();
-  return (
-    <div className="flex min-h-svh flex-col bg-background">
-      <header className="sticky top-0 z-40 border-b bg-background">
-        <div className="mx-auto flex h-16 w-full max-w-page items-center gap-2 px-4 sm:px-6">
-          <LinkButton href={mindHome} variant="outline" size="lg">
-            <ArrowLeftIcon data-icon="inline-start" />
-            {mindLimited ? "Opskrifter" : "SESAM MIND"}
-          </LinkButton>
-          {mind.hasEngine ? (
-            <LinkButton href="/" variant="outline" size="lg">
-              <ArrowLeftIcon data-icon="inline-start" />
-              Gå til ENGINE
-            </LinkButton>
-          ) : (
-            <Button type="button" variant="outline" size="lg" onClick={mind.signOut}>
-              <LogOutIcon data-icon="inline-start" />
-              Log ud
-            </Button>
-          )}
-        </div>
-      </header>
-      <main className="mx-auto flex w-full max-w-page flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
-        {children}
-      </main>
-    </div>
   );
 }
 
@@ -322,6 +271,7 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/recipes/")) return mind.permissions.content;
   if (/^\/mind\/courses\/[^/]+\/./.test(pathname)) return mind.permissions.content;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
+  if (pathname.startsWith("/mind/media")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
 }

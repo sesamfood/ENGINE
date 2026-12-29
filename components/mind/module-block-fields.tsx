@@ -3,10 +3,9 @@
 import type { FunctionArgs } from "convex/server";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { ImageField } from "@/components/mind/image-field";
 import { IngredientFields, type IngredientBlock } from "@/components/mind/ingredient-fields";
+import { MediaField } from "@/components/mind/media-picker";
 import type { ModuleFiles, RecipeBlock } from "@/components/mind/module-blocks";
-import { VideoField } from "@/components/mind/video-field";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -14,6 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { LessonMediaKind } from "@/lib/mind/media";
 
 const MAX_ITEMS = 40;
 const MAX_CHOICES = 6;
@@ -175,7 +175,7 @@ export function BlockFields({
 }: {
   block: DraftBlock;
   files: ModuleFiles;
-  /** Puts the cursor in the first field when the block opens. */
+  /** Puts the cursor in the first field, or shows the media picker, when the block opens. */
   focus: boolean;
   showProblems: boolean;
   /** Pictures and videos get a step text instead of a caption and a description. */
@@ -187,16 +187,18 @@ export function BlockFields({
   /** Called with the quiz question being edited. */
   onShowItem: (index: number) => void;
   onUploading: (busy: boolean) => void;
-  onFile: (storageId: Id<"_storage">, file: Blob) => void;
+  onFile: (storageId: Id<"_storage">, url: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  // The picker opens first. The cursor goes to the text once there is a file.
+  const needsFile = "storageId" in block && !block.storageId;
   useEffect(() => {
-    if (!focus) return;
+    if (!focus || needsFile) return;
     root.current?.querySelector<HTMLElement>("input:not([type=file]), textarea")?.focus({
       preventScroll: true,
     });
     root.current?.closest("li")?.scrollIntoView({ block: "center" });
-  }, [focus]);
+  }, [focus, needsFile]);
 
   const line = (key: string, label: string, value: string, maxLength: number, help?: string) => (
     <Field>
@@ -225,14 +227,24 @@ export function BlockFields({
     </Field>
   );
   const stepText = (value: string) => area("caption", "Tekst til trinnet (valgfri)", value, 300, 3);
-  const setFile = (storageId: Id<"_storage"> | null, file: Blob | null) => {
-    if (storageId && file) onFile(storageId, file);
-    onChange({ storageId });
-  };
   const fileUrl =
     "storageId" in block
       ? (files.find((file) => file.storageId === block.storageId)?.url ?? null)
       : null;
+
+  const mediaField = (kind: LessonMediaKind) => (
+    <MediaField
+      id={`${block.id}-file`}
+      kind={kind}
+      url={fileUrl}
+      defaultOpen={focus}
+      onChange={(media) => {
+        if (media) onFile(media.storageId, media.url);
+        onChange({ storageId: media?.storageId ?? null });
+      }}
+      onBusy={onUploading}
+    />
+  );
 
   return <div ref={root}>{fields()}</div>;
 
@@ -265,13 +277,7 @@ export function BlockFields({
       case "image":
         return (
           <FieldGroup>
-            <ImageField
-              label="Billede"
-              purpose="module"
-              url={fileUrl}
-              onChange={setFile}
-              onBusy={onUploading}
-            />
+            {mediaField("image")}
             {recipe ? (
               stepText(block.caption)
             ) : (
@@ -291,12 +297,7 @@ export function BlockFields({
       case "video":
         return (
           <FieldGroup>
-            <VideoField
-              id={`${block.id}-video`}
-              url={fileUrl}
-              onChange={setFile}
-              onBusy={onUploading}
-            />
+            {mediaField("video")}
             {recipe
               ? stepText(block.caption)
               : line("caption", "Videotekst (valgfri)", block.caption, 300)}
