@@ -219,7 +219,7 @@ function MediaFrame({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-40 border-b bg-background">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-2 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 w-full max-w-page items-center gap-2 px-4 sm:px-6">
           <LinkButton href={mindHome} variant="outline" size="lg">
             <ArrowLeftIcon data-icon="inline-start" />
             {mindLimited ? "Opskrifter" : "SESAM MIND"}
@@ -237,7 +237,7 @@ function MediaFrame({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
+      <main className="mx-auto flex w-full max-w-page flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
         {children}
       </main>
     </div>
@@ -432,7 +432,7 @@ function Navigation({ children }: { children: ReactNode }) {
             </Alert>
           </div>
         ) : null}
-        <div className="flex w-full max-w-6xl flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
+        <div className="mx-auto flex w-full max-w-page flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
           {isAllowed(pathname, mind) ? children : <Redirect to={mindHome} />}
         </div>
       </SidebarInset>

@@ -31,6 +31,8 @@ export type PlayerModule = {
 };
 /** The choices land one after the other. */
 const entryDelays = ["", "delay-75", "delay-150", "delay-200", "delay-250", "delay-300"];
+/** A recipe is read from a distance in the kitchen, so it grows with the screen. */
+const recipeWidth = "@5xl:max-w-4xl @page:max-w-6xl";
 type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 
 /** What the employee does with the block, shown above it. */
@@ -121,7 +123,7 @@ export function ModulePlayer({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <div
         className={cn(
           "flex min-h-14 shrink-0 items-center gap-3 px-4 pt-2 sm:px-6",
@@ -167,10 +169,11 @@ export function ModulePlayer({
             "mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6",
             // Questions stay put when the explanation takes room below them.
             step.kind === "question" ? "sm:pt-16" : "my-auto",
+            recipe && recipeWidth,
           )}
         >
           {step.kind === "cover" ? (
-            <Cover training={training} />
+            <Cover training={training} recipe={recipe} />
           ) : step.kind === "block" ? (
             <>
               <ModuleBlockView
@@ -217,7 +220,7 @@ export function ModulePlayer({
               !answered ? "bg-background" : right ? "border-success/20 bg-success/15" : "bg-muted",
             )}
           >
-            <div className="mx-auto w-full max-w-2xl">
+            <div className={cn("mx-auto w-full max-w-2xl", recipe && recipeWidth)}>
               <div role="status">
                 {answered ? (
                   <Feedback
@@ -319,7 +322,7 @@ function Feedback({
   );
 }
 
-function Cover({ training }: { training: PlayerModule }) {
+function Cover({ training, recipe }: { training: PlayerModule; recipe: boolean }) {
   const questions = quizItems(training.blocks).length;
   const points = signoffItems(training.blocks).length;
   return (
@@ -328,7 +331,12 @@ function Cover({ training }: { training: PlayerModule }) {
         {training.stageLabel ? <StageTag>{training.stageLabel}</StageTag> : null}
         {training.minutes ? <Duration minutes={training.minutes} /> : null}
       </div>
-      <h1 className="text-4xl leading-none font-extrabold tracking-tight wrap-break-word hyphens-auto text-primary uppercase">
+      <h1
+        className={cn(
+          "text-4xl leading-none font-extrabold tracking-tight wrap-break-word hyphens-auto text-primary uppercase",
+          recipe && "@5xl:text-6xl",
+        )}
+      >
         {training.title}
       </h1>
       {training.coverUrl ? (

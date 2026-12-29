@@ -311,7 +311,7 @@ export function ContentEditor({
         </div>
       </div>
 
-      <div className="grid items-start gap-8 pb-(--spacing-safe-bottom-bar) xl:grid-cols-(--grid-cols-inspection-wide)">
+      <div className="grid items-start gap-8 pb-(--spacing-safe-bottom-bar) xl:grid-cols-(--grid-cols-inspection-wide) 2xl:grid-cols-(--grid-cols-mind-editor)">
         <div className="flex min-w-0 flex-col gap-3">
           {cover ? (
             <section
@@ -541,7 +541,7 @@ export function ContentEditor({
       </div>
 
       <AppBottomBar>
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-end gap-2 sm:px-4 lg:px-8">
+        <div className="mx-auto flex w-full max-w-page flex-wrap items-center justify-end gap-2 sm:px-4 lg:px-8">
           <p role="status" className="mr-auto hidden text-sm text-muted-foreground sm:block">
             {uploads.length ? "Uploader filer …" : dirty ? "Du har ændringer, der ikke er gemt" : ""}
           </p>

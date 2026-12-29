@@ -3,7 +3,7 @@
 import { ChefHatIcon, PencilIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { ProductCardMedia, productGridClassName } from "@/components/catalog/product-card-media";
+import { ProductCardMedia } from "@/components/catalog/product-card-media";
 import { LinkButton } from "@/components/mind/link-button";
 import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -48,7 +48,7 @@ export function RecipeList({
       }))
     : recipes;
   return (
-    <div className="flex flex-col gap-6">
+    <div className="@container flex flex-col gap-6">
       <InputGroup className="max-w-md">
         <InputGroupAddon>
           <SearchIcon />
@@ -66,7 +66,7 @@ export function RecipeList({
           Ingen opskrifter passer til søgningen.
         </p>
       )}
-      <ul className={productGridClassName}>
+      <ul className="grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @4xl:gap-5 @6xl:grid-cols-5 @page:grid-cols-6 @dashboard:grid-cols-8">
         {matches.map((recipe) => (
           <li
             key={recipe.id}

@@ -12,8 +12,12 @@ export type ModuleBlock = NonNullable<
 >["blocks"][number];
 export type ModuleFiles = { storageId: string; url: string }[];
 
-function Heading({ children }: { children: ReactNode }) {
-  return <h2 className="text-lg font-semibold">{children}</h2>;
+function Heading({ recipe = false, children }: { recipe?: boolean; children: ReactNode }) {
+  return (
+    <h2 className={cn("text-lg font-semibold", recipe && "@5xl:text-2xl @page:text-3xl")}>
+      {children}
+    </h2>
+  );
 }
 
 function Caption({ recipe, children }: { recipe: boolean; children: ReactNode }) {
@@ -21,7 +25,7 @@ function Caption({ recipe, children }: { recipe: boolean; children: ReactNode })
     <figcaption
       className={
         recipe
-          ? "text-lg leading-relaxed wrap-break-word whitespace-pre-line"
+          ? "text-lg leading-relaxed wrap-break-word whitespace-pre-line @5xl:text-xl @page:text-2xl"
           : "text-sm text-muted-foreground"
       }
     >
@@ -50,12 +54,12 @@ export function ModuleBlockView({
   switch (block.type) {
     case "text":
       return (
-        <section className="flex max-w-3xl flex-col gap-2">
-          {block.heading ? <Heading>{block.heading}</Heading> : null}
+        <section className={cn("flex max-w-3xl flex-col gap-2", recipe && "mx-auto w-full")}>
+          {block.heading ? <Heading recipe={recipe}>{block.heading}</Heading> : null}
           <p
             className={cn(
               "leading-relaxed wrap-break-word whitespace-pre-line",
-              recipe ? "text-lg" : "text-base",
+              recipe ? "text-lg @5xl:text-xl @page:text-2xl" : "text-base",
             )}
           >
             {block.body}
