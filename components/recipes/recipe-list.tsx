@@ -70,11 +70,11 @@ export function RecipeList({
         {matches.map((recipe) => (
           <li
             key={recipe.id}
-            className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
+            className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 transition-colors has-[>a:hover]:bg-muted"
           >
             <Link
               href={`${baseHref}/${recipe.id}`}
-              className="flex flex-1 flex-col rounded-xl outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset"
+              className="flex flex-1 flex-col rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset"
             >
               <RecipeImage recipe={recipe} />
               <span className="flex flex-col gap-1 p-3">

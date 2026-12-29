@@ -5,7 +5,7 @@ import { XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LinkButton } from "@/components/family/link-button";
-import { formatAmount } from "@/components/family/module-blocks";
+import { formatAmount, stepIngredients } from "@/components/family/module-blocks";
 import { ModulePlayer, type PlayerModule } from "@/components/family/module-player";
 import type { api } from "@/convex/_generated/api";
 import { newPlayerState } from "@/lib/family/player";
@@ -16,7 +16,9 @@ export function recipeCover(recipe: Recipe): Omit<PlayerModule, "blocks" | "imag
   return {
     title: recipe.name,
     summary:
-      recipe.recipeYield && recipe.blocks.some((block) => block.type === "ingredient")
+      recipe.recipeYield && recipe.blocks.some(
+        (block) => block.type === "ingredient" || stepIngredients(block, recipe.ingredients).length,
+      )
         ? `Mængderne er til ${formatAmount(recipe.recipeYield)}`
         : "",
     minutes: 0,

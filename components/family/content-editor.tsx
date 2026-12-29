@@ -43,7 +43,12 @@ import {
   type BlockType,
   type DraftBlock,
 } from "@/components/family/module-block-fields";
-import { ingredientAmount, type Ingredient } from "@/components/family/module-blocks";
+import {
+  ingredientAmount,
+  ingredientNames,
+  stepIngredients,
+  type Ingredient,
+} from "@/components/family/module-blocks";
 import { ModulePlayer, type PlayerModule } from "@/components/family/module-player";
 import { useSave } from "@/components/family/use-save";
 import {
@@ -72,6 +77,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import type { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { newPlayerState, playerSteps } from "@/lib/family/player";
 import { cn } from "@/lib/utils";
 
@@ -89,11 +95,15 @@ function countFiles(media: { kind: string }[], kind: string, one: string, many: 
 }
 
 /** One line that tells blocks apart when they are closed. */
-function blockSummary(block: DraftBlock, ingredient?: Ingredient) {
+function blockSummary(block: DraftBlock, ingredients: Ingredient[]) {
   switch (block.type) {
     case "ingredient":
       return [
-        ingredient ? ingredientAmount(ingredient) : "Ikke længere på produktet",
+        ingredients.length > 1
+          ? ingredients.map((item) => `${item.name} ${ingredientAmount(item)}`).join(" · ")
+          : ingredients.length
+            ? ingredientAmount(ingredients[0])
+            : "Ikke længere på produktet",
         countFiles(block.media, "image", "billede", "billeder"),
         countFiles(block.media, "video", "video", "videoer"),
         block.caption,
@@ -120,6 +130,13 @@ function blockSummary(block: DraftBlock, ingredient?: Ingredient) {
       return block.label;
   }
 }
+
+/** An ingredient's step as it was added, with nothing of the editor's own in it. */
+const isUntouched = (block: DraftBlock) =>
+  block.type === "ingredient" &&
+  !block.caption.trim() &&
+  !block.media.length &&
+  !block.ingredientIds?.length;
 
 /** Edits the blocks of a module or a recipe beside a live preview. */
 export function ContentEditor({
@@ -207,9 +224,15 @@ export function ContentEditor({
     block.type === "ingredient"
       ? ingredients.find((item) => item.productId === block.productId)
       : undefined;
-  const unused = ingredients.filter(
-    (item) => !blocks.some((block) => ingredientOf(block) === item),
-  );
+  const unusedIn = (list: DraftBlock[]) =>
+    ingredients.filter(
+      (item) =>
+        !list.some(
+          (block) =>
+            ingredientOf(block) === item || stepIngredients(block, ingredients).includes(item),
+        ),
+    );
+  const unused = unusedIn(blocks);
 
   /** Turns the preview to the card being edited. */
   function show(id: string, item = 0, list = blocks) {
@@ -244,8 +267,8 @@ export function ContentEditor({
   }
 
   /** Puts each ingredient where the product has it among the others. */
-  function insertIngredients(items: Ingredient[]) {
-    const next = [...blocks];
+  function withIngredientSteps(list: DraftBlock[], items: Ingredient[]) {
+    const next = [...list];
     const place = (block: DraftBlock) => {
       const item = ingredientOf(block);
       return item ? ingredients.indexOf(item) : -1;
@@ -260,7 +283,32 @@ export function ContentEditor({
         newIngredientBlock(item.productId),
       );
     }
+    return next;
+  }
+
+  /** An ingredient added to another one's step no longer needs its own, unless that was edited. */
+  function setIngredients(block: DraftBlock, ids: Id<"products">[]) {
+    const before = ("ingredientIds" in block && block.ingredientIds) || [];
+    let next = blocks.map((item) =>
+      item.id === block.id ? ({ ...item, ingredientIds: ids } as DraftBlock) : item,
+    );
+    if (block.type === "ingredient") {
+      next = next.filter(
+        (item) =>
+          item.type !== "ingredient" ||
+          !ids.includes(item.productId) ||
+          before.includes(item.productId) ||
+          !isUntouched(item) ||
+          uploads.includes(item.id),
+      );
+      // One that is taken out again gets its step back.
+      next = withIngredientSteps(
+        next,
+        unusedIn(next).filter((item) => before.includes(item.productId)),
+      );
+    }
     updateBlocks(next);
+    show(block.id, 0, next);
   }
 
   async function submit(status: Saved["status"], success: string) {
@@ -398,7 +446,8 @@ export function ContentEditor({
                 {blocks.map((block, index) => {
                   const info = blockInfo[block.type];
                   const ingredient = ingredientOf(block);
-                  const label = ingredient?.name ?? info.label;
+                  const others = stepIngredients(block, ingredients);
+                  const label = ingredient ? ingredientNames([ingredient, ...others]) : info.label;
                   const isOpen = open === block.id;
                   const uploading = uploads.includes(block.id);
                   const problem = showProblems ? blockProblem(withoutEmptyRows(block), recipe) : null;
@@ -501,6 +550,8 @@ export function ContentEditor({
                                 focus={added === block.id}
                                 showProblems={showProblems}
                                 recipe={recipe}
+                                ingredients={ingredients}
+                                onIngredients={(ids) => setIngredients(block, ids)}
                                 onShowItem={(item) => show(block.id, item)}
                                 onUploading={(isUploading) =>
                                   setUploads((current) =>
@@ -537,7 +588,16 @@ export function ContentEditor({
                         id={`card-${block.id}`}
                         icon={info.icon}
                         label={recipe ? `${index + 1}. ${label}` : label}
-                        summary={uploading ? "Uploader …" : blockSummary(block, ingredient)}
+                        summary={
+                          uploading
+                            ? "Uploader …"
+                            : [
+                                blockSummary(block, ingredient ? [ingredient, ...others] : []),
+                                ...(ingredient ? [] : others.map((item) => item.name)),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                        }
                         problem={problem}
                         open={isOpen}
                         onToggle={() => toggle(block.id)}
@@ -563,7 +623,7 @@ export function ContentEditor({
                       type="button"
                       variant="outline"
                       disabled={blocks.length >= MAX_BLOCKS}
-                      onClick={() => insertIngredients([item])}
+                      onClick={() => updateBlocks(withIngredientSteps(blocks, [item]))}
                     >
                       <PlusIcon data-icon="inline-start" />
                       {item.name}
@@ -574,7 +634,7 @@ export function ContentEditor({
                       type="button"
                       variant="secondary"
                       disabled={blocks.length >= MAX_BLOCKS}
-                      onClick={() => insertIngredients(unused)}
+                      onClick={() => updateBlocks(withIngredientSteps(blocks, unused))}
                     >
                       Tilføj alle
                     </Button>

@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { MediaSearch, MediaTile } from "@/components/family/media";
 import { useFileDrop, useMediaUpload } from "@/components/family/use-media-upload";
+import { ClipField, type Clip } from "@/components/family/video-clip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -240,6 +241,8 @@ export function MediaField({
   kind,
   url,
   defaultOpen,
+  clip,
+  onClip,
   onChange,
   onBusy,
 }: {
@@ -247,6 +250,9 @@ export function MediaField({
   kind: LessonMediaKind;
   url: string | null;
   defaultOpen: boolean;
+  clip?: Clip;
+  /** Set when a part of the video can be chosen. */
+  onClip?: (clip: Clip) => void;
   onChange: (media: Picked | null) => void;
   onBusy: (busy: boolean) => void;
 }) {
@@ -262,6 +268,16 @@ export function MediaField({
           src={url}
           alt="Valgt billede"
           className="aspect-video w-full rounded-lg bg-muted object-contain"
+        />
+      ) : onClip ? (
+        <ClipField
+          // A new video has its own length.
+          key={url}
+          url={url}
+          clip={clip}
+          label="Valgt video"
+          className="max-h-64"
+          onChange={onClip}
         />
       ) : (
         <video

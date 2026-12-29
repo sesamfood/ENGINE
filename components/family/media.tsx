@@ -328,6 +328,7 @@ function Preview({ media }: { media: Media }) {
     <video
       src={media.url}
       controls
+      autoPlay
       playsInline
       preload="metadata"
       onError={() => setFailed(true)}
