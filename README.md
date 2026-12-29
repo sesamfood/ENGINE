@@ -12,7 +12,7 @@ Each folder in `apps/` is a Next.js site with its own Vercel project. They share
 | SESAM FAMILY | `apps/family` | http://localhost:3001 |
 | SESAM HQ | `apps/hq` | http://localhost:3002 |
 
-Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. Every project deploys Convex with its own commit before its site goes live.
+Set the Vercel project's Root Directory to the site's folder and keep "Include files outside the root directory" on. ENGINE's build deploys Convex, and the other sites go live only after the backend of the same commit. In every project, turn on On-Demand Concurrent Builds with one build per branch: the sites must be able to build at the same time, and two commits of one branch must not.
 
 The sites link to each other, so set `NEXT_PUBLIC_ENGINE_URL`, `NEXT_PUBLIC_FAMILY_URL` and `NEXT_PUBLIC_HQ_URL` for Production in every project. Previews find each other through `relatedProjects` in `vercel.json`. Set `FAMILY_SITE_URL` and `HQ_SITE_URL` on the Convex deployment, so people can sign in on those sites and links in e-mails open there.
 
@@ -58,8 +58,9 @@ By default, the deployment name is derived from the current git branch (as `dev/
 
 Vercel builds run `bun run vercel:build <site>` (configured in `apps/<site>/vercel.json`):
 
-- **Production** runs `bunx convex deploy --typecheck=disable --cmd "bun run build:<site>"` with your Production `CONVEX_DEPLOY_KEY`.
-- **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists, or creating and seeding it from `dev` on demand) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
+- **ENGINE** runs `bunx convex deploy --typecheck=disable --cmd "bun run build:engine"`, then saves its commit in `DEPLOYED_COMMIT` on the Convex deployment. **The other sites** build meanwhile, and wait up to 10 minutes for their own commit to show up there. If ENGINE's build fails, theirs do too: fix or redeploy ENGINE first.
+- **Production** uses your Production `CONVEX_DEPLOY_KEY` and `NEXT_PUBLIC_CONVEX_URL`.
+- **Preview** targets the branch's isolated `dev/<branch>` deployment (reusing the worktree deployment if it already exists; otherwise ENGINE's build creates it and seeds it from `dev`) so concurrent PR preview deployments never collide on the shared `dev` deployment. To enable this, add `CONVEX_ACCESS_TOKEN` (Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (numeric Convex project ID) to Vercel **Preview** environment variables.
 - **`dev` branch** deploys to the default `dev` Convex deployment instead. `.github/workflows/sync-dev-branch.yml` force-resets `dev` to `main` on every push to `main`, so the `dev` preview always runs `main` against the shared dev database. Do not push to `dev` directly; the next sync discards it. Set a Preview `CONVEX_DEPLOY_KEY` scoped to the `dev` branch to a deploy key for the default dev deployment, and add the branch's Vercel URL to `BETTER_AUTH_TRUSTED_ORIGINS` on that deployment.
 
 When a pull request is merged, `.github/workflows/cleanup-convex-branch.yml` automatically deletes the matching non-default `dev/<branch>` deployment (if one exists) and leaves default `dev` and `prod` deployments untouched. To enable it, configure `CONVEX_ACCESS_TOKEN` (Repository secret — Convex Team or Personal Access Token) and `CONVEX_PROJECT_ID` (Repository variable — numeric Convex project ID) in GitHub repository settings.

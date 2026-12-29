@@ -8,6 +8,7 @@ import {
   createDeployKey,
   createDeployment,
   deleteDeployKey,
+  getDeployment,
   listDeployments,
   parseDeployKeyDeploymentName,
   updateDeployment,
@@ -18,14 +19,12 @@ import {
   toBranchDeploymentRef,
 } from "./lib/convex-branch-ref";
 
-// `bun run build` already type checks convex/, so the deploy skips its own check.
-const convexDeployArgs = (site: string) => [
-  "convex",
-  "deploy",
-  "--typecheck=disable",
-  "--cmd",
-  `bun run build:${site}`,
-];
+// Vercel builds the sites at the same time, so only this one deploys the shared backend.
+const BACKEND_SITE: Site = "engine";
+// Convex environment variable with the commit whose backend is live on a deployment.
+const DEPLOYED_COMMIT = "DEPLOYED_COMMIT";
+const BACKEND_TIMEOUT_MS = 10 * 60 * 1000;
+const BACKEND_POLL_MS = 5 * 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PREVIEW_RETENTION_DAYS = 5;
@@ -35,16 +34,18 @@ const TEMP_DEPLOY_KEY_TTL_MS = 60 * 60 * 1000;
 function printHelp() {
   console.log(`Usage: bun run vercel:build <site>
 
-Vercel build entrypoint that deploys Convex and builds the site in apps/<site>.
-Every site deploys the backend of its own commit, so a site never goes live before
-the functions it calls, whichever project Vercel builds first.
+Vercel build entrypoint for the site in apps/<site>.
 
-- In Production (or non-preview builds), runs \`bunx convex deploy --typecheck=disable --cmd "bun run build:<site>"\`.
-- In Preview builds with CONVEX_ACCESS_TOKEN and CONVEX_PROJECT_ID set, targets
-  (or creates and seeds) the isolated per-branch Convex dev deployment \`dev/<branch>\`
+The engine build also deploys the Convex backend, and then saves its commit in
+${DEPLOYED_COMMIT} on the Convex deployment. The other sites build meanwhile, and finish
+only when the backend of their own commit is live. They fail after 10 minutes without it.
+
+- In Production, uses CONVEX_DEPLOY_KEY and NEXT_PUBLIC_CONVEX_URL.
+- In Preview builds, targets the isolated per-branch Convex dev deployment \`dev/<branch>\`
   so concurrent Vercel preview deployments never collide on a shared dev deployment.
-- Preview builds of the \`dev\` branch run \`bunx convex deploy\` with CONVEX_DEPLOY_KEY,
-  which should be a dev deploy key for the default dev deployment.
+  The engine build creates and seeds it.
+- Preview builds of the \`dev\` branch use CONVEX_DEPLOY_KEY, which should be a dev
+  deploy key for the default dev deployment.
 
 Environment variables (Preview):
   CONVEX_ACCESS_TOKEN         Convex Team or Personal Access Token
@@ -103,6 +104,53 @@ function buildConvexChildEnv(deployKey?: string): NodeJS.ProcessEnv {
     env.CONVEX_DEPLOY_KEY = deployKey;
   }
   return env;
+}
+
+async function pollBackend<T>(what: string, check: () => T | null | Promise<T | null>) {
+  console.log(`Waiting for the ${BACKEND_SITE} build to ${what}...`);
+  const deadline = Date.now() + BACKEND_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result !== null) return result;
+    await new Promise((resolve) => setTimeout(resolve, BACKEND_POLL_MS));
+  }
+  throw new Error(
+    `The ${BACKEND_SITE} build did not ${what} within 10 minutes. Check that build, then redeploy this one.`,
+  );
+}
+
+/** Builds the site. Deploys the backend too, or waits until the engine build has. */
+async function buildSite(site: string, deployKey: string, convexUrl: string) {
+  const commit = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (!commit) throw new Error("VERCEL_GIT_COMMIT_SHA is empty.");
+  const env = buildConvexChildEnv(deployKey);
+
+  if (site === BACKEND_SITE) {
+    // `bun run build` already type checks convex/, so the deploy skips its own check.
+    runInherit(
+      "bunx",
+      ["convex", "deploy", "--typecheck=disable", "--cmd", `bun run build:${site}`],
+      { env },
+    );
+    runInherit("bunx", ["convex", "env", "set", DEPLOYED_COMMIT, commit], { env });
+    return;
+  }
+
+  const deploymentName = parseDeployKeyDeploymentName(deployKey);
+  if (!deploymentName || !convexUrl.startsWith(`https://${deploymentName}.`)) {
+    throw new Error("The Convex address does not belong to the deployment of the deploy key.");
+  }
+  runInherit("bun", ["run", `build:${site}`], {
+    env: {
+      ...env,
+      NEXT_PUBLIC_CONVEX_URL: convexUrl,
+      NEXT_PUBLIC_CONVEX_SITE_URL: convexUrl.replace(/\.convex\.cloud\/?$/, ".convex.site"),
+    },
+  });
+  await pollBackend(`deploy the backend of ${commit.slice(0, 7)}`, () => {
+    const live = runCapture("bunx", ["convex", "env", "get", DEPLOYED_COMMIT], { env });
+    return live.stdout.trim() === commit ? true : null;
+  });
 }
 
 function getGitBranchFallback(): string {
@@ -238,7 +286,6 @@ async function runIsolatedPreviewBuild(
   }
 
   const targetRef = resolvePreviewTargetRef(branchName);
-  const allDeployments = await listDeployments(projectId, token);
 
   const findTarget = (list: ConvexDeployment[]) =>
     list.filter(
@@ -247,6 +294,14 @@ async function runIsolatedPreviewBuild(
         dep.isDefault === false &&
         dep.reference === targetRef,
     );
+
+  const allDeployments =
+    site === BACKEND_SITE
+      ? await listDeployments(projectId, token)
+      : await pollBackend(`create "${targetRef}"`, async () => {
+          const list = await listDeployments(projectId, token);
+          return findTarget(list).length > 0 ? list : null;
+        });
 
   let target: ConvexDeployment;
   let created = false;
@@ -394,12 +449,8 @@ async function runIsolatedPreviewBuild(
       }
     }
 
-    console.log(
-      `Deploying Convex and building Next.js against "${target.name}" (${target.reference})...`,
-    );
-    runInherit("bunx", convexDeployArgs(site), {
-      env: buildConvexChildEnv(targetDeployKey),
-    });
+    console.log(`Building ${site} against "${target.name}" (${target.reference})...`);
+    await buildSite(site, targetDeployKey, target.deploymentUrl ?? "");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
     for (const { deploymentName, keyName } of tempKeys) {
@@ -435,32 +486,26 @@ async function main() {
     throw new Error(`Refusing to deploy "${branch ?? ""}" to production, only main may.`);
   }
 
+  const deployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();
   if (vercelEnv !== "preview") {
-    runInherit("bunx", convexDeployArgs(site));
+    await buildSite(site, deployKey, process.env.NEXT_PUBLIC_CONVEX_URL ?? "");
     return;
   }
 
   // The build type checks every site, and each one's config needs all the addresses.
   process.env[urlVariable(site as Site)] ??= `https://${process.env.VERCEL_BRANCH_URL}`;
 
-  // The `dev` branch mirrors main onto the default dev deployment via its branch-scoped CONVEX_DEPLOY_KEY.
-  const existingDeployKey = (process.env.CONVEX_DEPLOY_KEY ?? "").trim();
-  if (
-    process.env.VERCEL_GIT_COMMIT_REF === "dev" ||
-    existingDeployKey.startsWith("preview:")
-  ) {
-    runInherit("bunx", convexDeployArgs(site));
-    return;
-  }
-
   const token = (process.env.CONVEX_ACCESS_TOKEN ?? "").trim();
   const projectId = (process.env.CONVEX_PROJECT_ID ?? "").trim();
   if (!token || !projectId) {
-    console.warn(
-      "Warning: CONVEX_ACCESS_TOKEN and/or CONVEX_PROJECT_ID are not configured for Vercel Preview. " +
-        "Falling back to CONVEX_DEPLOY_KEY, which targets a single shared deployment and can fail when multiple preview deployments run concurrently.",
-    );
-    runInherit("bunx", convexDeployArgs(site));
+    throw new Error("Preview builds need CONVEX_ACCESS_TOKEN and CONVEX_PROJECT_ID.");
+  }
+
+  // The `dev` branch mirrors main onto the default dev deployment via its branch-scoped CONVEX_DEPLOY_KEY.
+  if (branch === "dev") {
+    const name = parseDeployKeyDeploymentName(deployKey);
+    const deployment = name ? await getDeployment(name, token) : null;
+    await buildSite(site, deployKey, deployment?.deploymentUrl ?? "");
     return;
   }
 
