@@ -24,11 +24,15 @@ export type PlayerModule = {
   summary: string;
   minutes: number;
   stageLabel: string | null;
+  /** Shown on the first screen. */
+  coverUrl?: string | null;
   blocks: ModuleBlock[];
   images: ModuleFiles;
 };
 /** The choices land one after the other. */
 const entryDelays = ["", "delay-75", "delay-150", "delay-200", "delay-250", "delay-300"];
+/** A recipe is read from a distance in the kitchen, so it grows with the screen. */
+const recipeWidth = "@5xl:max-w-4xl @page:max-w-6xl";
 type Question = Extract<ModuleBlock, { type: "quiz" }>["items"][number];
 
 /** What the employee does with the block, shown above it. */
@@ -48,6 +52,8 @@ export function ModulePlayer({
   onChange,
   onFinish,
   finishing = false,
+  finishLabel = "Afslut modul",
+  recipe = false,
   exit,
   children,
 }: {
@@ -56,6 +62,9 @@ export function ModulePlayer({
   onChange: (state: PlayerState) => void;
   onFinish: (missedIds: string[]) => void;
   finishing?: boolean;
+  finishLabel?: string;
+  /** Shows the text beside pictures in full size and plays videos right away. */
+  recipe?: boolean;
   exit?: ReactNode;
   children: ReactNode;
 }) {
@@ -114,7 +123,7 @@ export function ModulePlayer({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <div
         className={cn(
           "flex min-h-14 shrink-0 items-center gap-3 px-4 pt-2 sm:px-6",
@@ -136,7 +145,7 @@ export function ModulePlayer({
                 size="lg"
                 tone={right ? "success" : "default"}
                 className="w-full"
-                aria-label="Fremgang i modulet"
+                aria-label="Fremgang"
               />
             </div>
             <span className="text-sm text-muted-foreground tabular-nums">
@@ -160,15 +169,17 @@ export function ModulePlayer({
             "mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6",
             // Questions stay put when the explanation takes room below them.
             step.kind === "question" ? "sm:pt-16" : "my-auto",
+            recipe && recipeWidth,
           )}
         >
           {step.kind === "cover" ? (
-            <Cover training={training} />
+            <Cover training={training} recipe={recipe} />
           ) : step.kind === "block" ? (
             <>
               <ModuleBlockView
                 block={step.block}
                 files={training.images}
+                recipe={recipe}
                 point={(id, text) => (
                   <li key={id} className="flex items-start gap-3 py-2 text-base leading-relaxed">
                     <span className="flex h-7 items-center">
@@ -209,7 +220,7 @@ export function ModulePlayer({
               !answered ? "bg-background" : right ? "border-success/20 bg-success/15" : "bg-muted",
             )}
           >
-            <div className="mx-auto w-full max-w-2xl">
+            <div className={cn("mx-auto w-full max-w-2xl", recipe && recipeWidth)}>
               <div role="status">
                 {answered ? (
                   <Feedback
@@ -250,7 +261,7 @@ export function ModulePlayer({
                     : checking
                       ? "Tjek svar"
                       : last
-                        ? "Afslut modul"
+                        ? finishLabel
                         : "Næste"}
                   {finishing || checking ? null : <ArrowRightIcon data-icon="inline-end" />}
                 </Button>
@@ -311,7 +322,7 @@ function Feedback({
   );
 }
 
-function Cover({ training }: { training: PlayerModule }) {
+function Cover({ training, recipe }: { training: PlayerModule; recipe: boolean }) {
   const questions = quizItems(training.blocks).length;
   const points = signoffItems(training.blocks).length;
   return (
@@ -320,9 +331,22 @@ function Cover({ training }: { training: PlayerModule }) {
         {training.stageLabel ? <StageTag>{training.stageLabel}</StageTag> : null}
         {training.minutes ? <Duration minutes={training.minutes} /> : null}
       </div>
-      <h1 className="text-4xl leading-none font-extrabold tracking-tight wrap-break-word hyphens-auto text-primary uppercase">
+      <h1
+        className={cn(
+          "text-4xl leading-none font-extrabold tracking-tight wrap-break-word hyphens-auto text-primary uppercase",
+          recipe && "@5xl:text-6xl",
+        )}
+      >
         {training.title}
       </h1>
+      {training.coverUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
+        <img
+          src={training.coverUrl}
+          alt=""
+          className="aspect-4/3 max-h-(--spacing-product-picker) w-full rounded-2xl object-cover"
+        />
+      ) : null}
       {training.summary ? <p className="text-lg">{training.summary}</p> : null}
       {questions || points ? (
         <p className="text-muted-foreground">

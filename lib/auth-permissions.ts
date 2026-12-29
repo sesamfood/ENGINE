@@ -102,6 +102,10 @@ export const permissionCatalog = [
     ],
   },
   {
+    group: "Opskrifter",
+    permissions: [{ id: "recipes.view", label: "Se opskrifter" }],
+  },
+  {
     group: "Transfer",
     permissions: [
       { id: "transfers.view", label: "Se transfers" },
@@ -184,7 +188,7 @@ export const permissionCatalog = [
     permissions: [
       { id: "mind.use", label: "Bruge SESAM MIND" },
       { id: "mind.announce", label: "Skrive nyheder" },
-      { id: "mind.content", label: "Redigere onboardingplan og moduler" },
+      { id: "mind.content", label: "Redigere onboardingplan, moduler og opskrifter" },
       { id: "mind.people", label: "Invitere medarbejdere og følge deres onboarding" },
       {
         id: "mind.contactData",
@@ -271,6 +275,7 @@ export const defaultRolePermissions: Record<
     "staffFood.register",
     "employees.schedule",
     "employees.directory",
+    "recipes.view",
     "mind.use",
   ],
 };

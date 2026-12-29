@@ -66,6 +66,7 @@ const sectionTitles = [
   { value: "dashboard", label: "Dashboard" },
   { value: "manager", label: "Manager" },
   { value: "schedule", label: "Medarbejdere" },
+  { value: "recipes", label: "Opskrifter" },
   { value: "transfers", label: "Transfer" },
   { value: "invoices", label: "Salg" },
   { value: "expenses", label: "Udgift" },

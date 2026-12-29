@@ -1,6 +1,7 @@
 import type { HelpFeature } from "./help-types";
 import {
   ArrowRightLeftIcon,
+  BookOpenTextIcon,
   ClipboardCheckIcon,
   ClipboardListIcon,
   LayoutDashboardIcon,
@@ -489,6 +490,62 @@ export const operationFeatures: HelpFeature[] = [
         ],
         relatedLinks: [
           { integration: "workfeed", href: "/help/integrationer/workfeed", label: "Workfeed" },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "opskrifter",
+    label: "Opskrifter",
+    summary: "Se, hvordan et produkt laves, trin for trin med billeder og video.",
+    icon: BookOpenTextIcon,
+    guides: [
+      {
+        slug: "overblik",
+        label: "Overblik",
+        summary: "Find en opskrift, og følg den ét trin ad gangen.",
+        appHref: "/recipes",
+        appLinkLabel: "Åbn Opskrifter",
+        sections: [
+          {
+            id: "foelg",
+            title: "Følg en opskrift",
+            steps: [
+              "Åbn Opskrifter, og søg efter produktet.",
+              "Vælg opskriften, og tryk Start.",
+              "Tryk Næste for hvert trin. Videoer starter selv uden lyd.",
+              "Tryk Færdig på sidste trin for at komme tilbage til listen.",
+            ],
+          },
+          {
+            id: "opret",
+            title: "Opret og redigér",
+            paragraphs: [
+              "Opskrifter skrives i SESAM MIND. Det kræver tilladelsen Redigere onboardingplan, moduler og opskrifter og adgang til alle lokationer.",
+            ],
+            steps: [
+              "Åbn Opskrifter i SESAM MIND, og vælg Ny opskrift.",
+              "Vælg produktet. Opskriften får produktets navn og billede, og et produkt kan have én opskrift.",
+              "Tilføj trin med Billede, Video eller Tekst, og træk dem i den rigtige rækkefølge.",
+              "Vælg Udgiv. En kladde kan kun ses af dem, der kan redigere.",
+            ],
+          },
+          {
+            id: "adgang",
+            title: "Slå siden til",
+            bullets: [
+              "En Administrator slår siden til eller fra under Administration → Opskrifter.",
+              "Rollen skal have tilladelsen Se opskrifter.",
+              "Vælg Opskrifter under Administration → Kiosk for at vise siden i kiosktilstand. En åben opskrift nulstilles først efter mindst 10 minutter uden aktivitet.",
+            ],
+          },
+        ],
+        troubleshooting: [
+          {
+            question: "Opskriften vises ikke",
+            answer:
+              "Kontrollér, at opskriften er udgivet, og at produktet ikke er arkiveret.",
+          },
         ],
       },
     ],

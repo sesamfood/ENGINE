@@ -50,6 +50,7 @@ import {
   prepStepValidator,
   replacePrepSteps,
 } from "./lib/prepSteps";
+import { deleteProductRecipe } from "./lib/recipes";
 import { invalidateSalesStockMappings } from "./lib/salesStock";
 import { recordAudit } from "./lib/audit";
 import { claimStorageForOrganization, preserveStorageOwnership } from "./lib/storageOwnership";
@@ -1445,6 +1446,7 @@ async function permanentlyDeleteProduct(
     },
   );
   await deletePrepSteps(ctx, product);
+  await deleteProductRecipe(ctx, product);
   await preserveStorageOwnership(ctx, product.organizationId, product.imageStorageId);
   await ctx.db.delete("products", product._id);
   await invalidateSalesStockMappings(ctx, product.organizationId);

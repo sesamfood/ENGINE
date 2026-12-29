@@ -1,7 +1,7 @@
 import type { PermissionId } from "./auth-permissions";
 import { featureForPath, type FeatureId } from "./features";
 import { kioskDestinations } from "./kiosk";
-import { mindMediaOnly } from "./mind/release";
+import { mindLimited } from "./mind/release";
 import { sidebarItems, type SidebarItemId } from "./sidebar-navigation";
 
 const administrationPermissions: PermissionId[] = [
@@ -43,6 +43,7 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
   woltOrders: [{ href: "/wolt-orders", permission: "sales.viewDetail" }],
   ordering: [{ href: "/ordering", permission: "ordering.plan" }],
   prepplan: [{ href: "/prepplan", permission: "prepplan.use" }],
+  recipes: [{ href: "/recipes", permission: "recipes.view" }],
   transfers: [
     { href: "/transfers", permission: "transfers.manage" },
     { href: "/transfers/history", permission: "transfers.view" },
@@ -82,8 +83,8 @@ const routes: Record<SidebarItemId, readonly Route[]> = {
     { href: "/employees/directory", permission: "employees.directory" },
   ],
   mind: [
-    mindMediaOnly
-      ? { href: "/mind/media", permission: "mind.content" }
+    mindLimited
+      ? { href: "/mind/recipes", permission: "mind.content" }
       : { href: "/mind", permission: "mind.use" },
   ],
   organization: administrationPermissions.map((permission) => ({
@@ -187,6 +188,7 @@ export function homeDestination(
     "employees",
     "ordering",
     "prepplan",
+    "recipes",
     "mind",
     "organization",
   ];

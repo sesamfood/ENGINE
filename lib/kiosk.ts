@@ -8,6 +8,7 @@ export const kioskDestinations = [
   { id: "ordering.new", route: "/ordering", label: "Ny bestilling", feature: "ordering" },
   { id: "ordering.history", route: "/ordering/history", label: "Bestillingshistorik", feature: "ordering" },
   { id: "prepplan.view", route: "/prepplan", label: "Prepplan", feature: "ordering" },
+  { id: "recipes.view", route: "/recipes", label: "Opskrifter", feature: "recipes" },
   { id: "transfers.new", route: "/transfers", label: "Ny transfer", feature: "transfers" },
   { id: "transfers.history", route: "/transfers/history", label: "Transferhistorik", feature: "transfers" },
   { id: "invoices.new", route: "/invoices", label: "Registrér salg", feature: "invoices" },
@@ -41,6 +42,7 @@ export function kioskDestinationMatches(id: string, pathname: string) {
     (id === "foodSafety.today" && pathname.startsWith("/food-safety/check/")) ||
     (id === "prepplan.view" &&
       (pathname === "/prepplan/delivery" || pathname === "/prepplan/reports")) ||
+    (id === "recipes.view" && pathname.startsWith("/recipes/")) ||
     (id === "transfers.new" && pathname === "/transfers/orders") ||
     (id === "goodsReceipts.register" && pathname.startsWith("/goods-receipts/")) ||
     (id === "dashboard.view" &&

@@ -7,6 +7,7 @@ export const featureIds = [
   "dateLabels",
   "woltOrders",
   "ordering",
+  "recipes",
   "transfers",
   "invoices",
   "expenses",
@@ -161,6 +162,7 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "foodSafety.clearBacklog": "foodSafety",
   // Prepplan is built from internal orders under Bestilling.
   "prepplan.use": "ordering",
+  "recipes.view": "recipes",
   "transfers.view": "transfers",
   "transfers.manage": "transfers",
   "transfers.export": "transfers",

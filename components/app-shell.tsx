@@ -22,6 +22,7 @@ import {
   WalletIcon,
   LandmarkIcon,
   SettingsIcon,
+  BookOpenTextIcon,
   BriefcaseBusinessIcon,
   MonitorIcon,
   PackageCheckIcon,
@@ -184,6 +185,7 @@ const navigationIcons = {
   woltOrders: ShoppingBagIcon,
   ordering: ShoppingCartIcon,
   prepplan: ChefHatIcon,
+  recipes: BookOpenTextIcon,
   transfers: ArrowRightLeftIcon,
   invoices: ReceiptTextIcon,
   expenses: WalletIcon,
@@ -261,6 +263,7 @@ const END_OF_DAY_DISMISSED_KEY = "engine.kiosk-day.dismissed";
 
 const APPROVAL_PROMPT_KEY = "engine.receipt-approvals.prompted";
 
+const RECIPE_INACTIVITY_SECONDS = 10 * 60;
 const KIOSK_WAKE_LOCK_KEY = "engine.kiosk.keep-screen-on";
 
 function useKioskWakeLock(enabled: boolean) {
@@ -606,9 +609,14 @@ function KioskBehavior({ children }: { children: React.ReactNode }) {
   }, [countLocked, disabled, home, onDayTasks, pathname, pending, router, runtime]);
 
   useEffect(() => {
-    const seconds = runtime?.kioskModeEnabled
+    const inactivitySeconds = runtime?.kioskModeEnabled
       ? runtime.settings?.inactivitySeconds
       : null;
+    // Nobody touches the screen while they follow a recipe step.
+    const seconds =
+      inactivitySeconds && pathname.startsWith("/recipes/")
+        ? Math.max(inactivitySeconds, RECIPE_INACTIVITY_SECONDS)
+        : inactivitySeconds;
     const atHome =
       pathname === idleTarget ||
       (idleTarget === "/dashboard" && kioskDestinationMatches("dashboard.view", pathname));
@@ -1842,6 +1850,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const showPageHeader =
     pathname === "/profile" ||
     pathname === "/date-labels" ||
+    pathname === "/recipes" ||
     pathname === "/prepplan" ||
     pathname.startsWith("/prepplan/") ||
     showOrderingHeader ||

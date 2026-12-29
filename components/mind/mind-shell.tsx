@@ -5,6 +5,7 @@ import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowLeftIcon,
+  BookOpenTextIcon,
   FlaskConicalIcon,
   HouseIcon,
   ImagesIcon,
@@ -63,7 +64,10 @@ import { pauseSessionRecording, resetAnalytics } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 import { sidebarStartsOpen } from "@/lib/boot-script";
 import { clearLocalDrafts } from "@/lib/local-draft";
+import { mindLimited } from "@/lib/mind/release";
 import { forgetPageQueries } from "@/lib/page-queries";
+
+const mindHome = mindLimited ? "/mind/recipes" : "/mind";
 
 type Context = FunctionReturnType<typeof api.mind.journey.getContext>;
 type Mind = Extract<Context, { status: "ready" }> & { signOut: () => void };
@@ -167,7 +171,7 @@ function MindFrame({ children, signOut }: { children: ReactNode; signOut: () => 
   }
   return (
     <MindContext.Provider value={{ ...context, signOut }}>
-      {pathname === "/mind/welcome" || /^\/mind\/modules\/[^/]+\/start$/.test(pathname) ? (
+      {pathname === "/mind/welcome" || /^\/mind\/(modules\/[^/]+\/start|recipes\/[^/]+)\/?$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
       ) : isMedia ? (
         <MediaFrame>{children}</MediaFrame>
@@ -209,13 +213,17 @@ function NoAccess({
   );
 }
 
-/** The media page stands alone, in ENGINE's style and without the MIND navigation. */
+/** The media page stands alone, in ENGINE's style and without the MIND sidebar. */
 function MediaFrame({ children }: { children: ReactNode }) {
   const mind = useMind();
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-40 border-b bg-background">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center px-4 sm:px-6">
+        <div className="mx-auto flex h-16 w-full max-w-page items-center gap-2 px-4 sm:px-6">
+          <LinkButton href={mindHome} variant="outline" size="lg">
+            <ArrowLeftIcon data-icon="inline-start" />
+            {mindLimited ? "Opskrifter" : "SESAM MIND"}
+          </LinkButton>
           {mind.hasEngine ? (
             <LinkButton href="/" variant="outline" size="lg">
               <ArrowLeftIcon data-icon="inline-start" />
@@ -229,7 +237,7 @@ function MediaFrame({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
+      <main className="mx-auto flex w-full max-w-page flex-1 flex-col px-4 pt-6 pb-12 sm:px-6">
         {children}
       </main>
     </div>
@@ -245,20 +253,23 @@ function useNavigation() {
     icon,
     active: href === "/mind" ? pathname === href : pathname.startsWith(href),
   });
+  const recipes = item("/mind/recipes", "Opskrifter", BookOpenTextIcon);
+  const media = item("/mind/media", "Medier", ImagesIcon);
+  if (mindLimited) {
+    return { main: [recipes], manage: mind.permissions.content ? [media] : [] };
+  }
   return {
     main: [
       item("/mind", "Hjem", HouseIcon),
       item("/mind/journey", "Mind Camp", MapIcon),
+      recipes,
       item("/mind/profile", "Profil", UserRoundIcon),
     ],
     manage: [
       ...(mind.showTeam ? [item("/mind/team", "Medarbejdere", UsersRoundIcon)] : []),
       ...(mind.permissions.announce ? [item("/mind/announcements", "Nyheder", MegaphoneIcon)] : []),
       ...(mind.permissions.content
-        ? [
-            item("/mind/program", "Onboardingplan", NotebookPenIcon),
-            item("/mind/media", "Medier", ImagesIcon),
-          ]
+        ? [item("/mind/program", "Onboardingplan", NotebookPenIcon), media]
         : []),
       ...(mind.permissions.settings
         ? [item("/mind/settings", "Databeskyttelse", ShieldCheckIcon)]
@@ -304,6 +315,7 @@ function isAllowed(pathname: string, mind: Mind) {
   if (pathname.startsWith("/mind/team/new")) return mind.permissions.people;
   if (pathname.startsWith("/mind/team")) return mind.showTeam;
   if (pathname.startsWith("/mind/announcements")) return mind.permissions.announce;
+  if (pathname.startsWith("/mind/recipes/")) return mind.permissions.content;
   if (pathname.startsWith("/mind/program")) return mind.permissions.content;
   if (pathname.startsWith("/mind/settings")) return mind.permissions.settings;
   return true;
@@ -328,7 +340,7 @@ function Navigation({ children }: { children: ReactNode }) {
       <Sidebar collapsible="icon">
         <SidebarHeader className="h-16 justify-center">
           <Link
-            href="/mind"
+            href={mindHome}
             aria-label="SESAM MIND, hjem"
             className="flex min-h-11 items-center rounded-lg px-2 outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 focus-visible:ring-3 focus-visible:ring-ring"
           >
@@ -393,21 +405,23 @@ function Navigation({ children }: { children: ReactNode }) {
           </SidebarTrigger>
           <div className="flex flex-1 justify-center md:hidden">
             <Link
-              href="/mind"
+              href={mindHome}
               aria-label="SESAM MIND, hjem"
               className="flex min-h-11 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               <MindLogo />
             </Link>
           </div>
-          <Link
-            href="/mind/profile"
-            className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
-          >
-            <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
-            <span className="sr-only sm:hidden">Profil</span>
-            <PixelAvatar config={mind.avatar} className="size-12" />
-          </Link>
+          {mindLimited ? null : (
+            <Link
+              href="/mind/profile"
+              className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
+            >
+              <span className="hidden truncate sm:block">{mind.employee?.name ?? mind.userName}</span>
+              <span className="sr-only sm:hidden">Profil</span>
+              <PixelAvatar config={mind.avatar} className="size-12" />
+            </Link>
+          )}
         </header>
         {mind.isTestOrganization ? (
           <div className="px-4 pt-4">
@@ -418,8 +432,8 @@ function Navigation({ children }: { children: ReactNode }) {
             </Alert>
           </div>
         ) : null}
-        <div className="flex w-full max-w-6xl flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
-          {isAllowed(pathname, mind) ? children : <Redirect to="/mind" />}
+        <div className="mx-auto flex w-full max-w-page flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
+          {isAllowed(pathname, mind) ? children : <Redirect to={mindHome} />}
         </div>
       </SidebarInset>
     </SidebarProvider>

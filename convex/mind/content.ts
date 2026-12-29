@@ -15,7 +15,7 @@ import {
 } from "./schema";
 
 const MAX_STAGES = 40;
-const MAX_BLOCKS = 40;
+export const MAX_BLOCKS = 40;
 const MAX_ITEMS = 40;
 const MAX_MODULES = 200;
 const MAX_CHOICES = 6;
@@ -136,7 +136,7 @@ export const saveProgram = mutation({
 
 type Block = Infer<typeof moduleBlockValidator>;
 
-function cleanBlock(block: Block): Block {
+export function cleanBlock(block: Block): Block {
   const id = requireText(block.id, "Id", 60);
   switch (block.type) {
     case "text":
@@ -267,7 +267,7 @@ function cleanModule(input: Infer<typeof contentValidator>) {
   };
 }
 
-function fileIds(blocks: Block[], type: "image" | "video") {
+export function fileIds(blocks: Block[], type: "image" | "video") {
   return blocks.flatMap((block) => (block.type === type ? [block.storageId] : []));
 }
 

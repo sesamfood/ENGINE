@@ -15,6 +15,20 @@ export const imageBlockValidator = v.object({
   caption: v.string(),
 });
 
+const textBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("text"),
+  heading: v.string(),
+  body: v.string(),
+});
+
+const videoBlockValidator = v.object({
+  id: v.string(),
+  type: v.literal("video"),
+  storageId: v.id("_storage"),
+  caption: v.string(),
+});
+
 export const linkBlockValidator = v.object({
   id: v.string(),
   type: v.literal("link"),
@@ -25,12 +39,7 @@ export const linkBlockValidator = v.object({
 // The training format. The employee goes through every block alone. Checklists, questions
 // and exercises are then signed off by the onboarder.
 export const moduleBlockValidator = v.union(
-  v.object({
-    id: v.string(),
-    type: v.literal("text"),
-    heading: v.string(),
-    body: v.string(),
-  }),
+  textBlockValidator,
   v.object({
     id: v.string(),
     type: v.literal("why"),
@@ -69,13 +78,15 @@ export const moduleBlockValidator = v.union(
     ),
   }),
   imageBlockValidator,
-  v.object({
-    id: v.string(),
-    type: v.literal("video"),
-    storageId: v.id("_storage"),
-    caption: v.string(),
-  }),
+  videoBlockValidator,
   linkBlockValidator,
+);
+
+// Recipes have no questions or sign-off, only something to read and look at.
+export const recipeBlockValidator = v.union(
+  textBlockValidator,
+  imageBlockValidator,
+  videoBlockValidator,
 );
 
 export const moduleStatusValidator = v.union(
@@ -167,6 +178,16 @@ export const mindTables = {
     updatedByName: v.string(),
   }).index("by_organizationId", ["organizationId"]),
 
+  // How a product is made, step by step. The name and photo come from the product.
+  mindRecipes: defineTable({
+    organizationId: v.string(),
+    productId: v.id("products"),
+    status: moduleStatusValidator,
+    blocks: v.array(recipeBlockValidator),
+    updatedAt: v.number(),
+    updatedByName: v.string(),
+  }).index("by_organizationId_and_productId", ["organizationId", "productId"]),
+
   mindPrograms: defineTable({
     organizationId: v.string(),
     stages: v.array(stageValidator),
@@ -182,7 +203,7 @@ export const mindTables = {
     updatedAt: v.number(),
   }).index("by_organizationId_and_publishAt", ["organizationId", "publishAt"]),
 
-  // One row per image or video in a module or announcement, so storage cleanup can find it.
+  // One row per image or video in a module, recipe or announcement, so storage cleanup can find it.
   mindImages: defineTable({
     organizationId: v.string(),
     ownerId: v.string(),
