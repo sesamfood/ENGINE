@@ -528,7 +528,7 @@ export const operationFeatures: HelpFeature[] = [
               "Vælg produktet. Opskriften får produktets navn, billede og ingredienser, og et produkt kan have én opskrift.",
               "Åbn en ingrediens, og vælg Billede, Video eller Tekst. Du kan tilføje flere. Navn og mængde kommer fra produktet.",
               "Tilføj flere trin med Billede, Video eller Tekst, hvis der er brug for det.",
-              "Bruger trinnet kun en del af videoen, så træk i enderne under Udsnit. Du kan også afspille videoen og vælge Start her og Slut her.",
+              "Bruger trinnet kun en del af videoen, så træk i enderne under Udsnit. Vælg Hele videoen for at fjerne udsnittet igen.",
               "Bruger trinnet flere ingredienser, så vælg dem under videoen, billedet eller teksten.",
               "Træk trinnene i den rigtige rækkefølge. Når du gemmer, får ingredienserne på produktet samme rækkefølge.",
               "Vælg Udgiv. En kladde kan kun ses af dem, der kan redigere.",

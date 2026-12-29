@@ -196,7 +196,10 @@ export const save = mutation({
           ...block,
           id: requireText(block.id, "Id", 60),
           caption: requireText(block.caption, "Tekst", 300, false),
-          media: block.media.map((file) => ({ ...file, clip: requireClip(file.clip) })),
+          media: block.media.map((file) => ({
+            ...file,
+            clip: file.kind === "video" ? requireClip(file.clip) : undefined,
+          })),
           ingredientIds,
         };
       }

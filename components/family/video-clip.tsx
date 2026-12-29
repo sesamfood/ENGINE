@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RecipeBlock } from "@/components/family/module-blocks";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -8,12 +8,12 @@ import { cn } from "@/lib/utils";
 
 export type Clip = Extract<RecipeBlock, { type: "video" }>["clip"];
 
-const MIN_SECONDS = 1;
+/** Clips are picked in tenths of a second, so whole numbers keep the comparisons exact. */
+const MIN_TENTHS = 10;
 /** Browsers do not always land exactly on the time they are asked for. */
 const TOLERANCE = 0.5;
 
-const formatTime = (seconds: number) => {
-  const tenths = Math.round(seconds * 10);
+const formatTime = (tenths: number) => {
   const rest = ((tenths % 600) / 10).toLocaleString("da-DK", {
     minimumIntegerDigits: 2,
     minimumFractionDigits: 1,
@@ -23,11 +23,23 @@ const formatTime = (seconds: number) => {
 
 /** Plays a recipe's video over and over, or only the chosen part of it. */
 export function RecipeVideo({ url, clip, label }: { url: string; clip: Clip; label: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const start = clip?.start;
+  const end = clip?.end;
   const restart = (video: HTMLVideoElement) => {
-    video.currentTime = clip?.start ?? 0;
+    video.currentTime = start ?? 0;
   };
+  // The editor's preview follows a changed clip, also while it is paused.
+  useEffect(() => {
+    const video = ref.current;
+    if (!video?.readyState || start === undefined || end === undefined) return;
+    if (video.currentTime < start || video.currentTime >= end) {
+      video.currentTime = start;
+    }
+  }, [start, end]);
   return (
     <video
+      ref={ref}
       src={url}
       controls
       playsInline
@@ -72,14 +84,13 @@ export function ClipField({
   const video = useRef<HTMLVideoElement>(null);
   const [duration, setDuration] = useState(0);
   // Rounded down, so the end never lies after the video.
-  const max = Math.floor(duration * 10) / 10;
-  const start = Math.min(clip?.start ?? 0, Math.max(max - MIN_SECONDS, 0));
-  const end = Math.min(clip?.end ?? max, max);
+  const max = Math.floor(duration * 10);
+  const start = Math.min(Math.round((clip?.start ?? 0) * 10), Math.max(max - MIN_TENTHS, 0));
+  const end = clip ? Math.min(Math.round(clip.end * 10), max) : max;
 
   function change(from: number, to: number) {
-    onChange(from <= 0 && to >= max ? undefined : { start: from, end: to });
+    onChange(from <= 0 && to >= max ? undefined : { start: from / 10, end: to / 10 });
   }
-  const now = () => Math.round((video.current?.currentTime ?? 0) * 10) / 10;
 
   return (
     <div className="flex flex-col gap-3">
@@ -98,20 +109,20 @@ export function ClipField({
         }
         className={cn("w-full rounded-lg bg-muted", className)}
       />
-      {max > MIN_SECONDS ? (
-        <div role="group" aria-label={`Udsnit af ${label.toLowerCase()}`} className="flex flex-col gap-3">
+      {max > MIN_TENTHS ? (
+        <div role="group" aria-label={`Udsnit af ${label.toLowerCase()}`} className="flex flex-col gap-1">
           <div className="flex flex-wrap justify-between gap-x-3 text-sm">
             <span className="font-medium">Udsnit</span>
             <span className="text-muted-foreground tabular-nums">
-              {clip ? `${formatTime(start)} – ${formatTime(end)}` : "Hele videoen"}
+              {formatTime(start)} – {formatTime(end)}
             </span>
           </div>
-          <div className="px-1 py-2">
+          <div className="flex items-center gap-2 pl-1">
             <Slider
+              className="flex-1"
               min={0}
               max={max}
-              step={0.1}
-              minStepsBetweenValues={MIN_SECONDS * 10}
+              minStepsBetweenValues={MIN_TENTHS}
               value={[start, end]}
               getAriaLabel={(index) => (index === 0 ? "Udsnittets start" : "Udsnittets slutning")}
               onValueChange={(value) => {
@@ -120,38 +131,19 @@ export function ClipField({
                 // Shows the picture at the end being moved.
                 if (video.current) {
                   video.current.pause();
-                  video.current.currentTime = from !== start ? from : to;
+                  video.current.currentTime = (from !== start ? from : to) / 10;
                 }
                 change(from, to);
               }}
             />
-          </div>
-          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              variant="outline"
-              onClick={() => {
-                const from = Math.min(now(), max - MIN_SECONDS);
-                change(from, end - from >= MIN_SECONDS ? end : max);
-              }}
+              variant="ghost"
+              disabled={!clip}
+              onClick={() => onChange(undefined)}
             >
-              Start her
+              Hele videoen
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                const to = Math.min(Math.max(now(), MIN_SECONDS), max);
-                change(to - start >= MIN_SECONDS ? start : 0, to);
-              }}
-            >
-              Slut her
-            </Button>
-            {clip ? (
-              <Button type="button" variant="ghost" onClick={() => onChange(undefined)}>
-                Hele videoen
-              </Button>
-            ) : null}
           </div>
         </div>
       ) : null}
