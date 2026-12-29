@@ -16,13 +16,11 @@ const MAX_BYTES = 10 * 1024 * 1024;
 /** Uploads right away and hands back the stored file. */
 export function ImageField({
   label,
-  purpose,
   url,
   onChange,
   onBusy,
 }: {
   label: string;
-  purpose: "module" | "announcement";
   /** The image already saved, if any. */
   url: string | null;
   onChange: (storageId: Id<"_storage"> | null, file: File | null) => void;
@@ -43,7 +41,7 @@ export function ImageField({
     try {
       onChange(
         await uploadToStorage({
-          uploadUrl: await generateUploadUrl({ for: purpose }),
+          uploadUrl: await generateUploadUrl({ for: "announcement" }),
           file: next,
         }),
         next,

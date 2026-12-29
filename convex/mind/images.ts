@@ -6,10 +6,8 @@ import {
   claimVideo,
   preserveStorageOwnership,
 } from "../lib/storageOwnership";
+import { lessonMediaProblem } from "../../lib/mind/media";
 import { requireMind } from "./access";
-
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export const generateUploadUrl = mutation({
   args: { for: v.union(v.literal("module"), v.literal("announcement")) },
@@ -47,12 +45,11 @@ export async function syncImages(
     // Claimed first, so another organization's file is rejected before it is inspected.
     await claimStorageForOrganization(ctx, organizationId, storageId);
     const file = await ctx.db.system.get("_storage", storageId);
-    if (!file || !IMAGE_TYPES.includes(file.contentType ?? "")) {
-      throw new ConvexError("Brug et billede i JPEG, PNG, WebP eller AVIF");
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      throw new ConvexError("Billedet må højst fylde 10 MB");
-    }
+    const problem = lessonMediaProblem("image", {
+      type: file?.contentType ?? "",
+      size: file?.size ?? 0,
+    });
+    if (problem) throw new ConvexError(problem);
     await ctx.db.insert("mindImages", { organizationId, ownerId, storageId });
   }
   for (const row of rows) {

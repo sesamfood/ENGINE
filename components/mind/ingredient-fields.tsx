@@ -3,9 +3,8 @@
 import { XIcon } from "lucide-react";
 import { useState } from "react";
 import { BlockOption } from "@/components/mind/block-option";
-import { ImageField } from "@/components/mind/image-field";
+import { MediaPicker } from "@/components/mind/media-picker";
 import type { ModuleFiles, RecipeBlock } from "@/components/mind/module-blocks";
-import { VideoField } from "@/components/mind/video-field";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,33 +29,21 @@ export function IngredientFields({
   /** Uploads finish later, so this changes the newest list. */
   onMedia: (change: (media: Media) => Media) => void;
   onCaption: (caption: string) => void;
-  onFile: (storageId: Id<"_storage">, file: Blob) => void;
+  onFile: (storageId: Id<"_storage">, url: string) => void;
   onUploading: (busy: boolean) => void;
 }) {
   const { id, media, caption } = block;
-  const [adding, setAdding] = useState<Media[number]["kind"]>();
+  const [picking, setPicking] = useState(false);
+  const [kind, setKind] = useState<Media[number]["kind"]>("image");
   const [uploading, setUploading] = useState(false);
   // Stays open when the text is cleared.
   const [text, setText] = useState(Boolean(caption));
   const [focusText, setFocusText] = useState(false);
   const full = media.length >= MAX_FILES;
   const options = [
-    ...(full ? [] : (["image", "video"] as const).filter((kind) => kind !== adding)),
+    ...(full ? [] : (["image", "video"] as const)),
     ...(text ? [] : (["text"] as const)),
   ];
-  const upload = {
-    url: null,
-    onBusy: (busy: boolean) => {
-      setUploading(busy);
-      onUploading(busy);
-    },
-    onChange: (storageId: Id<"_storage"> | null, file: Blob | null) => {
-      if (!adding || !storageId || !file) return;
-      onFile(storageId, file);
-      onMedia((current) => [...current, { kind: adding, storageId }]);
-      setAdding(undefined);
-    },
-  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -101,11 +88,20 @@ export function IngredientFields({
           })}
         </ul>
       ) : null}
-      {adding === "image" ? (
-        <ImageField label="Billede" purpose="module" {...upload} />
-      ) : adding === "video" ? (
-        <VideoField id={`${id}-video`} {...upload} />
-      ) : null}
+      <MediaPicker
+        kind={kind}
+        open={picking}
+        taken={media.map((file) => file.storageId)}
+        onOpenChange={setPicking}
+        onPick={({ kind, storageId, url }) => {
+          onFile(storageId, url);
+          onMedia((current) => [...current, { kind, storageId }]);
+        }}
+        onBusy={(busy) => {
+          setUploading(busy);
+          onUploading(busy);
+        }}
+      />
       {text ? (
         <Field>
           <FieldLabel htmlFor={`${id}-caption`}>Tekst til trinnet (valgfri)</FieldLabel>
@@ -127,7 +123,11 @@ export function IngredientFields({
               type={type}
               disabled={type !== "text" && uploading}
               onClick={() => {
-                if (type !== "text") return setAdding(type);
+                if (type !== "text") {
+                  setKind(type);
+                  setPicking(true);
+                  return;
+                }
                 setText(true);
                 setFocusText(true);
               }}

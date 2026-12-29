@@ -509,11 +509,8 @@ export function ContentEditor({
                                       : current.filter((id) => id !== block.id),
                                   )
                                 }
-                                onFile={(storageId, file) =>
-                                  setFiles((current) => [
-                                    ...current,
-                                    { storageId, url: URL.createObjectURL(file) },
-                                  ])
+                                onFile={(storageId, url) =>
+                                  setFiles((current) => [...current, { storageId, url }])
                                 }
                                 onChange={(patch) => {
                                   setDirty(true);

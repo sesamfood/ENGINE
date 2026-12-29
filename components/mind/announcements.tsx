@@ -265,7 +265,6 @@ function AnnouncementForm({
               </Field>
               <ImageField
                 label="Billede (valgfrit)"
-                purpose="announcement"
                 url={slide.storageId && slide.storageId === slide.savedId ? slide.savedUrl : null}
                 onChange={(storageId) => patchSlide(slide.key, { storageId })}
                 onBusy={(busy) => setUploads((count) => count + (busy ? 1 : -1))}

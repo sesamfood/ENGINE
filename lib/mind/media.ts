@@ -17,6 +17,22 @@ export function mediaProblem({ type, size }: { type: string; size: number }) {
   return null;
 }
 
+export type LessonMediaKind = "image" | "video";
+export const lessonImageTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+const MAX_LESSON_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/** Why a lesson, recipe or announcement cannot show the file, or null. */
+export function lessonMediaProblem(
+  kind: LessonMediaKind,
+  { type, size }: { type: string; size: number },
+) {
+  if (kind === "video") {
+    return mediaKind(type) === "video" ? mediaProblem({ type, size }) : "Vælg en video";
+  }
+  if (!lessonImageTypes.includes(type)) return "Brug et billede i JPEG, PNG, WebP eller AVIF";
+  return size > MAX_LESSON_IMAGE_BYTES ? "Billedet må højst fylde 10 MB" : null;
+}
+
 /** "Menu 2026.pdf" becomes the name "Menu 2026" and the format "PDF". */
 export function splitFileName(fileName: string) {
   const match = /^(.+)\.([a-z0-9]{1,10})$/i.exec(fileName.trim());

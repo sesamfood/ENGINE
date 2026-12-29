@@ -1,11 +1,12 @@
 import { ConvexError, v } from "convex/values";
-import type { Id } from "../_generated/dataModel";
-import { mutation, query, type MutationCtx } from "../_generated/server";
+import type { Doc, Id } from "../_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import {
   claimStorageForOrganization,
   preserveStorageOwnership,
 } from "../lib/storageOwnership";
 import {
+  lessonMediaProblem,
   MAX_MEDIA_NAME_LENGTH,
   mediaKind,
   mediaProblem,
@@ -23,11 +24,14 @@ export const list = query({
     items: v.array(
       v.object({
         id: v.id("mindMedia"),
+        storageId: v.id("_storage"),
         kind: mediaKindValidator,
         name: v.string(),
         format: v.optional(v.string()),
         url: v.union(v.string(), v.null()),
         uploadedAt: v.number(),
+        // Why a lesson or recipe cannot show the image or video.
+        lessonProblem: v.optional(v.string()),
       }),
     ),
     canEdit: v.boolean(),
@@ -43,17 +47,26 @@ export const list = query({
       items: await Promise.all(
         rows.map(async (row) => ({
           id: row._id,
+          storageId: row.storageId,
           kind: row.kind,
           name: row.name,
           format: row.format,
           url: await ctx.storage.getUrl(row.storageId),
           uploadedAt: row._creationTime,
+          lessonProblem: await loadLessonProblem(ctx, row),
         })),
       ),
       canEdit: auth.locationScope.all,
     };
   },
 });
+
+async function loadLessonProblem(ctx: QueryCtx, { kind, storageId }: Doc<"mindMedia">) {
+  if (kind !== "image" && kind !== "video") return undefined;
+  const file = await ctx.db.system.get("_storage", storageId);
+  if (!file) return undefined;
+  return lessonMediaProblem(kind, { type: file.contentType ?? "", size: file.size }) ?? undefined;
+}
 
 export const generateUploadUrl = mutation({
   args: {},

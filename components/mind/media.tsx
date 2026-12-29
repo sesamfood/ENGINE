@@ -13,13 +13,14 @@ import {
   SearchIcon,
   UploadIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { PageTitle } from "@/components/app-page-header";
+import { MindTitle } from "@/components/mind/brand";
 import { ConfirmButton } from "@/components/mind/confirm-button";
 import { LinkButton } from "@/components/mind/link-button";
 import { PageSpinner } from "@/components/mind/mind-shell";
 import { OptionSelect } from "@/components/mind/option-select";
+import { useFileDrop, useMediaUpload } from "@/components/mind/use-media-upload";
 import { useSave } from "@/components/mind/use-save";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,9 +43,7 @@ import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
-import { MAX_MEDIA_NAME_LENGTH, mediaProblem } from "@/lib/mind/media";
-import { uploadToStorage } from "@/lib/upload-to-storage";
-import { getUserErrorMessage } from "@/lib/user-errors";
+import { MAX_MEDIA_NAME_LENGTH } from "@/lib/mind/media";
 
 type Media = FunctionReturnType<typeof api.mind.media.list>["items"][number];
 
@@ -70,68 +69,20 @@ function describe(media: Media) {
 
 export function MindMedia() {
   const data = useQuery(api.mind.media.list);
-  const generateUploadUrl = useMutation(api.mind.media.generateUploadUrl);
-  const add = useMutation(api.mind.media.add);
+  const { uploading, upload: uploadFiles } = useMediaUpload();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [open, setOpen] = useState<Media>();
-  const canDrop = Boolean(data?.canEdit) && !uploading && !open;
+  const dragging = useFileDrop(Boolean(data?.canEdit) && !uploading && !open, (files) =>
+    void upload(files),
+  );
 
   async function upload(files: File[]) {
-    setUploading(files.length);
-    let added = 0;
-    for (const file of files) {
-      const problem = mediaProblem(file);
-      if (problem) {
-        toast.error(`${file.name}: ${problem}`);
-      } else {
-        try {
-          const storageId = await uploadToStorage({ uploadUrl: await generateUploadUrl(), file });
-          await add({ storageId, fileName: file.name });
-          added += 1;
-        } catch (error) {
-          toast.error(
-            `${file.name}: ${getUserErrorMessage(error, "Filen kunne ikke uploades. Prøv igen.")}`,
-          );
-        }
-      }
-      setUploading((left) => left - 1);
-    }
+    const added = (await uploadFiles(files)).length;
     if (added) toast.success(added === 1 ? "Mediet er uploadet" : `${added} medier er uploadet`);
   }
 
-  const onDragOver = useEffectEvent((event: DragEvent) => {
-    if (!event.dataTransfer?.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
-    setDragging(canDrop);
-  });
-  const onDrop = useEffectEvent((event: DragEvent) => {
-    if (!event.dataTransfer?.types.includes("Files")) return;
-    event.preventDefault();
-    setDragging(false);
-    const files = [...event.dataTransfer.files];
-    if (canDrop && files.length) void upload(files);
-  });
-  // The whole window takes files. Otherwise the browser opens one dropped beside the content.
-  useEffect(() => {
-    const over = (event: DragEvent) => onDragOver(event);
-    const drop = (event: DragEvent) => onDrop(event);
-    const leave = (event: DragEvent) => {
-      if (!event.relatedTarget) setDragging(false);
-    };
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    window.addEventListener("dragleave", leave);
-    return () => {
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-      window.removeEventListener("dragleave", leave);
-    };
-  }, []);
   if (!data) return <PageSpinner />;
 
   const { items, canEdit } = data;
@@ -143,54 +94,53 @@ export function MindMedia() {
   );
 
   return (
-    <div className="flex flex-1 flex-col gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1">
-          <PageTitle>Medier</PageTitle>
-          {canEdit ? (
-            <HelpTooltip
-              label="medier"
-              content={
-                <>
-                  Upload billeder, videoer, lyd, PDF og andre filer. Billeder må højst fylde 20 MB
-                  og andre filer 200 MB.
-                  <span className="pointer-coarse:hidden"> Du kan også trække filer ind på siden.</span>
-                </>
-              }
-            />
-          ) : null}
-        </div>
-        {canEdit ? (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden="true"
-              multiple
-              onChange={(event) => {
-                const files = [...(event.target.files ?? [])];
-                event.target.value = "";
-                if (files.length) void upload(files);
-              }}
-            />
-            <Button
-              type="button"
-              size="lg"
-              disabled={uploading > 0}
-              onClick={() => fileInput.current?.click()}
-            >
-              {uploading ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <UploadIcon data-icon="inline-start" />
-              )}
-              {uploading ? `Uploader (${uploading})` : "Upload"}
-            </Button>
-          </>
-        ) : null}
-      </header>
+    <>
+      <MindTitle
+        actions={
+          canEdit ? (
+            <>
+              <HelpTooltip
+                label="medier"
+                content={
+                  <>
+                    Upload billeder, videoer, lyd, PDF og andre filer. Billeder må højst fylde 20 MB
+                    og andre filer 200 MB.
+                    <span className="pointer-coarse:hidden"> Du kan også trække filer ind på siden.</span>
+                  </>
+                }
+              />
+              <input
+                ref={fileInput}
+                type="file"
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
+                multiple
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = "";
+                  if (files.length) void upload(files);
+                }}
+              />
+              <Button
+                type="button"
+                size="lg"
+                disabled={uploading > 0}
+                onClick={() => fileInput.current?.click()}
+              >
+                {uploading ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <UploadIcon data-icon="inline-start" />
+                )}
+                {uploading ? `Uploader (${uploading})` : "Upload"}
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        Medier
+      </MindTitle>
       {canEdit ? null : (
         <p className="text-muted-foreground">
           Kun brugere med adgang til alle lokationer kan uploade og ændre medier.
@@ -199,20 +149,7 @@ export function MindMedia() {
 
       {items.length ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="relative">
-            <SearchIcon
-              className="pointer-events-none absolute top-3.5 left-3 size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              appearance="search"
-              aria-label="Søg efter medie"
-              placeholder="Søg"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
+          <MediaSearch value={search} onChange={setSearch} />
           <div>
             <label htmlFor="media-filter" className="sr-only">
               Vis
@@ -226,17 +163,7 @@ export function MindMedia() {
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {shown.map((item) => (
             <li key={item.id} className="min-w-0">
-              <button
-                type="button"
-                onClick={() => setOpen(item)}
-                className="flex w-full flex-col overflow-hidden rounded-lg border bg-card text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
-              >
-                <Thumbnail media={item} />
-                <span className="flex w-full min-w-0 flex-col p-2">
-                  <span className="truncate text-sm font-medium">{item.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{describe(item)}</span>
-                </span>
-              </button>
+              <MediaTile media={item} onClick={() => setOpen(item)} />
             </li>
           ))}
         </ul>
@@ -267,7 +194,64 @@ export function MindMedia() {
       {open ? (
         <MediaDialog media={open} canEdit={canEdit} onClose={() => setOpen(undefined)} />
       ) : null}
+    </>
+  );
+}
+
+export function MediaSearch({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="relative">
+      <SearchIcon
+        className="pointer-events-none absolute top-3.5 left-3 size-4 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        type="search"
+        appearance="search"
+        aria-label="Søg efter medie"
+        placeholder="Søg"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
     </div>
+  );
+}
+
+export function MediaTile({
+  media,
+  problem,
+  disabled,
+  onClick,
+}: {
+  media: Media;
+  /** Shown instead of the details when the file cannot be chosen. */
+  problem?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full flex-col overflow-hidden rounded-lg border bg-card text-left outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
+    >
+      <Thumbnail media={media} />
+      <span className="flex w-full min-w-0 flex-col p-2">
+        <span className="truncate text-sm font-medium">{media.name}</span>
+        {problem ? (
+          <span className="text-xs">{problem}</span>
+        ) : (
+          <span className="truncate text-xs text-muted-foreground">{describe(media)}</span>
+        )}
+      </span>
+    </button>
   );
 }
 

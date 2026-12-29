@@ -263,7 +263,7 @@ export const mindTables = {
     .index("by_organizationId_and_ownerId", ["organizationId", "ownerId"])
     .index("by_storageId", ["storageId"]),
 
-  // The media library. Files stand alone and are not tied to modules or announcements.
+  // The media library. Lessons and recipes that use a file keep it through mindImages.
   mindMedia: defineTable({
     organizationId: v.string(),
     storageId: v.id("_storage"),
