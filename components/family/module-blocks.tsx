@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { LinkButton } from "@/components/family/link-button";
+import { RecipeVideo, type Clip } from "@/components/family/video-clip";
 import { cn } from "@/lib/utils";
 import type { api } from "@/convex/_generated/api";
 
@@ -53,6 +54,29 @@ function Caption({ recipe, children }: { recipe: boolean; children: ReactNode })
   );
 }
 
+/** The ingredients a recipe step uses, in the product's order. */
+export const stepIngredients = (
+  block: { type: string; ingredientIds?: string[] },
+  ingredients: Ingredient[],
+) => ingredients.filter((item) => block.ingredientIds?.includes(item.productId));
+
+function IngredientList({ items }: { items: Ingredient[] }) {
+  if (!items.length) return null;
+  return (
+    <ul
+      aria-label="Ingredienser i trinnet"
+      className="flex flex-col divide-y text-lg @5xl:text-xl @page:text-2xl"
+    >
+      {items.map((item) => (
+        <li key={item.productId} className="flex flex-wrap justify-between gap-x-4 py-2">
+          <span className="min-w-0 font-medium wrap-break-word">{item.name}</span>
+          <span className="text-muted-foreground">{ingredientAmount(item)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** One block of a module. The caller decides how sign-off points look. */
 export function ModuleBlockView({
   block,
@@ -73,11 +97,13 @@ export function ModuleBlockView({
     "storageId" in block
       ? files.find((file) => file.storageId === block.storageId)?.url
       : undefined;
+  const used = <IngredientList items={stepIngredients(block, ingredients)} />;
   switch (block.type) {
     case "text":
       return (
         <section className={cn("flex max-w-3xl flex-col gap-2", recipe && "mx-auto w-full")}>
           {block.heading ? <Heading recipe={recipe}>{block.heading}</Heading> : null}
+          {used}
           <p
             className={cn(
               "leading-relaxed wrap-break-word whitespace-pre-line",
@@ -154,6 +180,7 @@ export function ModuleBlockView({
               recipe && "max-h-(--spacing-product-picker) object-contain",
             )}
           />
+          {used}
           {block.caption ? (
             <Caption recipe={recipe}>{block.caption}</Caption>
           ) : null}
@@ -162,17 +189,23 @@ export function ModuleBlockView({
     case "video":
       return fileUrl ? (
         <figure className="flex flex-col gap-2">
-          <video
-            src={fileUrl}
-            controls
-            playsInline
-            autoPlay={recipe}
-            muted={recipe}
-            loop={recipe}
-            preload="metadata"
-            aria-label={block.caption || "Video"}
-            className="max-h-(--spacing-product-picker) w-full rounded-2xl bg-muted"
-          />
+          {recipe ? (
+            <RecipeVideo
+              url={fileUrl}
+              clip={"clip" in block ? block.clip : undefined}
+              label={block.caption || "Video"}
+            />
+          ) : (
+            <video
+              src={fileUrl}
+              controls
+              playsInline
+              preload="metadata"
+              aria-label={block.caption || "Video"}
+              className="max-h-(--spacing-product-picker) w-full rounded-2xl bg-muted"
+            />
+          )}
+          {used}
           {block.caption ? (
             <Caption recipe={recipe}>{block.caption}</Caption>
           ) : null}
@@ -181,10 +214,12 @@ export function ModuleBlockView({
     case "ingredient": {
       const ingredient = ingredients.find((item) => item.productId === block.productId);
       if (!ingredient) return null;
-      const media = block.media.flatMap(({ kind, storageId }) => {
-        const url = files.find((file) => file.storageId === storageId)?.url;
-        return url ? [{ kind, url }] : [];
-      });
+      const media: { kind: string; url: string; clip?: Clip }[] = block.media.flatMap(
+        ({ kind, storageId, clip }) => {
+          const url = files.find((file) => file.storageId === storageId)?.url;
+          return url ? [{ kind, url, clip }] : [];
+        },
+      );
       if (!media.length && ingredient.imageUrl) {
         media.push({ kind: "image", url: ingredient.imageUrl });
       }
@@ -192,7 +227,7 @@ export function ModuleBlockView({
         <section className="flex flex-col gap-4">
           {media.length ? (
             <div className={cn("grid gap-3", media.length > 1 && "@2xl:grid-cols-2")}>
-              {media.map(({ kind, url }) =>
+              {media.map(({ kind, url, clip }) =>
                 kind === "image" ? (
                   // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
                   <img
@@ -202,18 +237,7 @@ export function ModuleBlockView({
                     className="max-h-(--spacing-product-picker) w-full rounded-2xl object-contain"
                   />
                 ) : (
-                  <video
-                    key={url}
-                    src={url}
-                    controls
-                    playsInline
-                    autoPlay
-                    muted
-                    loop
-                    preload="metadata"
-                    aria-label={ingredient.name}
-                    className="max-h-(--spacing-product-picker) w-full rounded-2xl bg-muted"
-                  />
+                  <RecipeVideo key={url} url={url} clip={clip} label={ingredient.name} />
                 ),
               )}
             </div>
@@ -226,6 +250,7 @@ export function ModuleBlockView({
               {ingredientAmount(ingredient)}
             </p>
           </div>
+          {used}
           {block.caption ? (
             <p className="text-lg leading-relaxed wrap-break-word whitespace-pre-line @5xl:text-xl @page:text-2xl">
               {block.caption}

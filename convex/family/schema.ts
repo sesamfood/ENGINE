@@ -82,6 +82,12 @@ export const moduleBlockValidator = v.union(
   linkBlockValidator,
 );
 
+// The part of a video to show, in seconds. Missing is all of it.
+const clipValidator = v.optional(v.object({ start: v.number(), end: v.number() }));
+
+// Ingredients used in a step, besides the one an ingredient step is about.
+const stepIngredients = { ingredientIds: v.optional(v.array(v.id("products"))) };
+
 // An ingredient of the recipe's product. Name and amount are read from the product.
 export const ingredientBlockValidator = v.object({
   id: v.string(),
@@ -92,16 +98,18 @@ export const ingredientBlockValidator = v.object({
     v.object({
       kind: v.union(v.literal("image"), v.literal("video")),
       storageId: v.id("_storage"),
+      clip: clipValidator,
     }),
   ),
+  ...stepIngredients,
 });
 
 // Recipes have no questions or sign-off, only something to read and look at.
 export const recipeBlockValidator = v.union(
   ingredientBlockValidator,
-  textBlockValidator,
-  imageBlockValidator,
-  videoBlockValidator,
+  textBlockValidator.extend(stepIngredients),
+  imageBlockValidator.extend(stepIngredients),
+  videoBlockValidator.extend({ ...stepIngredients, clip: clipValidator }),
 );
 
 export const moduleStatusValidator = v.union(

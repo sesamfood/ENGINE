@@ -16,7 +16,9 @@ export function recipeCover(recipe: Recipe): Omit<PlayerModule, "blocks" | "imag
   return {
     title: recipe.name,
     summary:
-      recipe.recipeYield && recipe.blocks.some((block) => block.type === "ingredient")
+      recipe.recipeYield && recipe.blocks.some(
+        (block) => block.type === "ingredient" || block.ingredientIds?.length,
+      )
         ? `Mængderne er til ${formatAmount(recipe.recipeYield)}`
         : "",
     minutes: 0,

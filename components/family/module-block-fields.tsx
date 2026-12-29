@@ -3,9 +3,13 @@
 import type { FunctionArgs } from "convex/server";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { IngredientFields, type IngredientBlock } from "@/components/family/ingredient-fields";
+import {
+  IngredientFields,
+  StepIngredientsField,
+  type IngredientBlock,
+} from "@/components/family/ingredient-fields";
 import { MediaField } from "@/components/family/media-picker";
-import type { ModuleFiles, RecipeBlock } from "@/components/family/module-blocks";
+import type { Ingredient, ModuleFiles, RecipeBlock } from "@/components/family/module-blocks";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -168,6 +172,7 @@ export function BlockFields({
   focus,
   showProblems,
   recipe = false,
+  ingredients = [],
   onChange,
   onShowItem,
   onUploading,
@@ -180,6 +185,8 @@ export function BlockFields({
   showProblems: boolean;
   /** Pictures and videos get a step text instead of a caption and a description. */
   recipe?: boolean;
+  /** The product's ingredients, in a recipe. */
+  ingredients?: Ingredient[];
   /** A function gets the newest block. */
   onChange: (
     patch: Record<string, unknown> | ((block: DraftBlock) => Record<string, unknown>),
@@ -194,7 +201,7 @@ export function BlockFields({
   const needsFile = "storageId" in block && !block.storageId;
   useEffect(() => {
     if (!focus || needsFile) return;
-    root.current?.querySelector<HTMLElement>("input:not([type=file]), textarea")?.focus({
+    root.current?.querySelector<HTMLElement>("input:not([type=file], [type=range]), textarea")?.focus({
       preventScroll: true,
     });
     root.current?.closest("li")?.scrollIntoView({ block: "center" });
@@ -240,13 +247,28 @@ export function BlockFields({
       defaultOpen={focus}
       onChange={(media) => {
         if (media) onFile(media.storageId, media.url);
-        onChange({ storageId: media?.storageId ?? null });
+        onChange({ storageId: media?.storageId ?? null, clip: undefined });
       }}
+      clip={"clip" in block ? block.clip : undefined}
+      onClip={recipe ? (clip) => onChange({ clip }) : undefined}
       onBusy={onUploading}
     />
   );
 
-  return <div ref={root}>{fields()}</div>;
+  const main = block.type === "ingredient" ? block.productId : undefined;
+  return (
+    <div ref={root} className="flex flex-col gap-5">
+      {fields()}
+      {recipe ? (
+        <StepIngredientsField
+          label={main ? "Flere ingredienser i trinnet (valgfri)" : "Ingredienser i trinnet (valgfri)"}
+          ingredients={ingredients.filter((item) => item.productId !== main)}
+          value={"ingredientIds" in block ? block.ingredientIds : undefined}
+          onChange={(ingredientIds) => onChange({ ingredientIds })}
+        />
+      ) : null}
+    </div>
+  );
 
   function fields() {
     switch (block.type) {

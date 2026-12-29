@@ -43,7 +43,11 @@ import {
   type BlockType,
   type DraftBlock,
 } from "@/components/family/module-block-fields";
-import { ingredientAmount, type Ingredient } from "@/components/family/module-blocks";
+import {
+  ingredientAmount,
+  stepIngredients,
+  type Ingredient,
+} from "@/components/family/module-blocks";
 import { ModulePlayer, type PlayerModule } from "@/components/family/module-player";
 import { useSave } from "@/components/family/use-save";
 import {
@@ -208,7 +212,11 @@ export function ContentEditor({
       ? ingredients.find((item) => item.productId === block.productId)
       : undefined;
   const unused = ingredients.filter(
-    (item) => !blocks.some((block) => ingredientOf(block) === item),
+    (item) =>
+      !blocks.some(
+        (block) =>
+          ingredientOf(block) === item || stepIngredients(block, ingredients).includes(item),
+      ),
   );
 
   /** Turns the preview to the card being edited. */
@@ -501,6 +509,7 @@ export function ContentEditor({
                                 focus={added === block.id}
                                 showProblems={showProblems}
                                 recipe={recipe}
+                                ingredients={ingredients}
                                 onShowItem={(item) => show(block.id, item)}
                                 onUploading={(isUploading) =>
                                   setUploads((current) =>
@@ -537,7 +546,16 @@ export function ContentEditor({
                         id={`card-${block.id}`}
                         icon={info.icon}
                         label={recipe ? `${index + 1}. ${label}` : label}
-                        summary={uploading ? "Uploader …" : blockSummary(block, ingredient)}
+                        summary={
+                          uploading
+                            ? "Uploader …"
+                            : [
+                                blockSummary(block, ingredient),
+                                ...stepIngredients(block, ingredients).map((item) => item.name),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                        }
                         problem={problem}
                         open={isOpen}
                         onToggle={() => toggle(block.id)}

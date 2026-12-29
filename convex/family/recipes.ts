@@ -20,6 +20,15 @@ import { moduleStatusValidator, recipeBlockValidator } from "./schema";
 const MAX_PRODUCTS = 2_000;
 const MAX_INGREDIENT_FILES = 4;
 
+type RecipeBlock = Infer<typeof recipeBlockValidator>;
+
+function requireClip(clip: Extract<RecipeBlock, { type: "video" }>["clip"]) {
+  if (clip && !(clip.start >= 0 && clip.end > clip.start && Number.isFinite(clip.end))) {
+    throw new ConvexError("Videoklippets slutning skal ligge efter starten");
+  }
+  return clip;
+}
+
 /** Recipes apply to all locations, so editing them and seeing drafts takes access to all. */
 const canEditRecipes = (auth: FamilyAuth) =>
   auth.permissions.has("family.content") && auth.locationScope.all;
@@ -172,7 +181,11 @@ export const save = mutation({
       throw new ConvexError("Tilføj indhold, før du udgiver opskriften");
     }
     const product = await ctx.db.get("products", row.productId);
-    const blocks = kept.map((block) => {
+    const blocks = kept.map((block): RecipeBlock => {
+      const main = block.type === "ingredient" ? block.productId : null;
+      const ingredientIds = [...new Set(block.ingredientIds)].filter(
+        (id) => id !== main && known.has(id),
+      );
       if (block.type === "ingredient") {
         if (block.media.length > MAX_INGREDIENT_FILES) {
           throw new ConvexError(
@@ -183,14 +196,19 @@ export const save = mutation({
           ...block,
           id: requireText(block.id, "Id", 60),
           caption: requireText(block.caption, "Tekst", 300, false),
+          media: block.media.map((file) => ({ ...file, clip: requireClip(file.clip) })),
+          ingredientIds,
         };
       }
-      return cleanBlock(
-          block.type === "image"
-            ? // The text beside the picture also describes it to those who cannot see it.
-              { ...block, alt: (block.caption.trim() || product?.name || "Trin").slice(0, 200) }
-            : block,
-      ) as Infer<typeof recipeBlockValidator>;
+      const cleaned = cleanBlock(
+        block.type === "image"
+          ? // The text beside the picture also describes it to those who cannot see it.
+            { ...block, alt: (block.caption.trim() || product?.name || "Trin").slice(0, 200) }
+          : block,
+      ) as Exclude<RecipeBlock, { type: "ingredient" }>;
+      return cleaned.type === "video" && block.type === "video"
+        ? { ...cleaned, ingredientIds, clip: requireClip(block.clip) }
+        : { ...cleaned, ingredientIds };
     });
     if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
       throw new ConvexError("To trin har samme id. Genindlæs siden, og prøv igen");
