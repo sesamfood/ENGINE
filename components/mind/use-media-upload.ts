@@ -5,12 +5,46 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { compressImage } from "@/lib/compress-image";
 import { compressFoodSafetyVideo } from "@/lib/food-safety-video";
-import { lessonMediaProblem, mediaProblem, type LessonMediaKind } from "@/lib/mind/media";
+import {
+  lessonImageTypes,
+  lessonMediaProblem,
+  mediaProblem,
+  type LessonMediaKind,
+} from "@/lib/mind/media";
 import { uploadToStorage } from "@/lib/upload-to-storage";
 import { getUserErrorMessage } from "@/lib/user-errors";
 
-/** Adds files to the media library. With a kind, only files a lesson can show, and smaller videos. */
+const LARGE_IMAGE_BYTES = 1024 * 1024;
+
+async function shrinkImage(file: File) {
+  // Redrawing a GIF would stop its animation.
+  if (
+    file.size <= LARGE_IMAGE_BYTES ||
+    file.type === "image/gif" ||
+    !lessonImageTypes.includes(file.type)
+  ) {
+    return file;
+  }
+  const image = await compressImage(file, {
+    maxWidth: 2000,
+    maxHeight: 2000,
+    // Safari cannot write WebP and would turn a photo into a large PNG.
+    type: file.type === "image/jpeg" ? "image/jpeg" : "image/webp",
+  });
+  return image.size < file.size ? withType(file, image) : file;
+}
+
+/** The smaller version under the original name. */
+function withType(file: File, smaller: Blob) {
+  const extension = smaller.type.split("/")[1].replace("jpeg", "jpg");
+  return new File([smaller], `${file.name.replace(/\.[^.]*$/, "")}.${extension}`, {
+    type: smaller.type,
+  });
+}
+
+/** Adds files to the media library. With a kind, only files a lesson can show, made smaller first. */
 export function useMediaUpload(kind?: LessonMediaKind) {
   const generateUploadUrl = useMutation(api.mind.media.generateUploadUrl);
   const add = useMutation(api.mind.media.add);
@@ -18,12 +52,11 @@ export function useMediaUpload(kind?: LessonMediaKind) {
   // Set while a video is being compressed.
   const [progress, setProgress] = useState<number>();
 
-  async function compress(file: File) {
+  async function shrinkVideo(file: File) {
     setProgress(0);
     try {
       const video = await compressFoodSafetyVideo(file, setProgress);
-      if (video === file) return file;
-      return new File([video], `${file.name.replace(/\.[^.]*$/, "")}.mp4`, { type: video.type });
+      return video === file ? file : withType(file, video);
     } finally {
       setProgress(undefined);
     }
@@ -36,8 +69,10 @@ export function useMediaUpload(kind?: LessonMediaKind) {
       try {
         const file =
           kind === "video" && original.type.startsWith("video/")
-            ? await compress(original)
-            : original;
+            ? await shrinkVideo(original)
+            : kind === "image"
+              ? await shrinkImage(original)
+              : original;
         const problem = kind ? lessonMediaProblem(kind, file) : mediaProblem(file);
         if (problem) {
           toast.error(`${original.name}: ${problem}`);

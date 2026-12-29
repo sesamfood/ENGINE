@@ -35,7 +35,7 @@ const copy = {
     change: "Skift billede",
     remove: "Fjern billede",
     upload: "Upload billede",
-    limits: "JPEG, PNG, WebP eller AVIF. Højst 10 MB.",
+    limits: "JPEG, PNG, WebP, AVIF eller GIF. Store billeder bliver gjort mindre, før de uploades.",
     empty: "Ingen billeder endnu",
     accept: lessonImageTypes.join(","),
     icon: ImageIcon,
