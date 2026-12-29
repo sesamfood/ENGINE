@@ -12,7 +12,7 @@ import {
   programName,
 } from "../lib/programs";
 import { listScopedLocationOptions } from "../locations";
-import { quizItems, signoffItems, stageLabels } from "../../lib/mind/journey";
+import { quizItems, signoffItems, stageLabels, stageProblem, stageShifts } from "../../lib/mind/journey";
 import { programTemplate, STANDARD_TEMPLATE_NAME } from "../../lib/mind/template";
 import { requireMind, requireText } from "./access";
 import { syncImages } from "./images";
@@ -164,11 +164,16 @@ export const getProgram = query({
     ]);
     const others = programs.filter((row) => row._id !== program._id);
     const labels = stageLabels(program.stages);
+    const shifts = stageShifts(program.stages);
     return {
       id: program._id,
       name: programName(program),
       template: program.template ?? false,
-      stages: program.stages.map((stage) => ({ ...stage, label: labels.get(stage.id) ?? "" })),
+      stages: program.stages.map((stage) => ({
+        ...stage,
+        shift: shifts.get(stage.id) ?? null,
+        label: labels.get(stage.id) ?? "",
+      })),
       modules: [...modules.values()]
         .map((row) => ({
           id: row._id,
@@ -303,19 +308,19 @@ export const saveProgram = mutation({
   handler: async (ctx, args) => {
     const { auth, program } = await requireProgram(ctx, args.programId);
     if (args.stages.length > MAX_STAGES) {
-      throw new ConvexError(`Planen kan højst have ${MAX_STAGES} trin`);
+      throw new ConvexError(`Planen kan højst have ${MAX_STAGES} moduler`);
     }
     if (new Set(args.stages.map((stage) => stage.id)).size !== args.stages.length) {
-      throw new ConvexError("To trin har samme id. Genindlæs siden, og prøv igen");
+      throw new ConvexError("To moduler har samme id. Genindlæs siden, og prøv igen");
     }
     const used = args.stages.flatMap((stage) => stage.moduleIds);
     if (new Set(used).size !== used.length) {
-      throw new ConvexError("Et modul kan kun ligge ét sted i planen");
+      throw new ConvexError("En lektion kan kun ligge ét sted i planen");
     }
     for (const moduleId of used) {
       const training = await ctx.db.get("mindModules", moduleId);
       if (training?.organizationId !== auth.organizationId || training.courseId) {
-        throw new ConvexError("Et modul i planen blev ikke fundet");
+        throw new ConvexError("En lektion i planen blev ikke fundet");
       }
     }
     await writeStages(
@@ -323,19 +328,17 @@ export const saveProgram = mutation({
       auth,
       program._id,
       args.stages.map((stage) => {
-        if (
-          stage.kind === "checkin" &&
-          !(stage.day !== null && Number.isInteger(stage.day) && stage.day >= 1 && stage.day <= 730)
-        ) {
-          throw new ConvexError("Vælg en dag mellem 1 og 730 for hvert check-in");
-        }
+        const problem = stageProblem(stage);
+        if (problem) throw new ConvexError(`${stage.title}: ${problem.message}`);
         return {
           id: requireText(stage.id, "Id", 60),
           kind: stage.kind,
-          title: requireText(stage.title, "Titel på trin", 80),
+          title: requireText(stage.title, "Titel på modul", 80),
           goal: requireText(stage.goal, "Mål", 600, false),
           verify: requireText(stage.verify, "Kontrol", 600, false),
+          shift: stage.kind === "shift" ? (stage.shift ?? null) : null,
           day: stage.kind === "checkin" ? stage.day : null,
+          deadline: stage.deadline ?? null,
           moduleIds: stage.moduleIds,
         };
       }),
@@ -481,7 +484,7 @@ function cleanModule(input: Infer<typeof contentValidator>) {
     throw new ConvexError("Varigheden skal være mellem 0 og 480 minutter");
   }
   if (input.blocks.length > MAX_BLOCKS) {
-    throw new ConvexError(`Et modul kan højst have ${MAX_BLOCKS} blokke`);
+    throw new ConvexError(`En lektion kan højst have ${MAX_BLOCKS} blokke`);
   }
   const blocks = input.blocks.map(cleanBlock);
   if (input.status === "published" && !blocks.length) {
@@ -556,7 +559,7 @@ async function getOwnModule(
 ) {
   const row = await ctx.db.get("mindModules", moduleId);
   if (!row || row.organizationId !== organizationId) {
-    throw new ConvexError("Modulet blev ikke fundet");
+    throw new ConvexError("Lektionen blev ikke fundet");
   }
   return row;
 }
@@ -634,11 +637,11 @@ export const createModule = mutation({
   handler: async (ctx, args) => {
     const { auth, program } = await requireProgram(ctx, args.programId);
     if (!program.stages.some((stage) => stage.id === args.stageId)) {
-      throw new ConvexError("Trinnet findes ikke længere i planen");
+      throw new ConvexError("Modulet findes ikke længere i planen");
     }
     const modules = await loadModules(ctx, auth.organizationId);
     if (modules.size >= MAX_MODULES) {
-      throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+      throw new ConvexError(`Der kan højst være ${MAX_MODULES} lektioner`);
     }
     const moduleId = await insertModule(ctx, auth, args.title);
     await writeStages(
@@ -671,7 +674,7 @@ export const duplicateModule = mutation({
       : { program: null };
     if (course) requireRoomForLesson(course);
     else if ((await loadModules(ctx, auth.organizationId)).size >= MAX_MODULES) {
-      throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+      throw new ConvexError(`Der kan højst være ${MAX_MODULES} lektioner`);
     }
     const copyId = await ctx.db.insert("mindModules", {
       organizationId: auth.organizationId,
@@ -793,7 +796,7 @@ async function standardStages(
     .flatMap((stage) => stage.modules)
     .filter((training) => !byTitle.has(training.title));
   if (existing.size + missing.length > MAX_MODULES) {
-    throw new ConvexError(`Der kan højst være ${MAX_MODULES} moduler`);
+    throw new ConvexError(`Der kan højst være ${MAX_MODULES} lektioner`);
   }
   const created = [];
   for (const [stageIndex, stage] of programTemplate.entries()) {

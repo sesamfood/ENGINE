@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
-import { moduleWords } from "@/lib/mind/format";
 
 type Training = NonNullable<FunctionReturnType<typeof api.mind.content.getModuleForEdit>>;
 
@@ -54,7 +53,6 @@ function Editor({ training }: { training: Training }) {
   const { planId = programs[0]?.id, planHref } = usePlanLink();
   const program = programs.find((item) => item.id === planId);
   const others = programs.filter((item) => item !== program).map((item) => item.name);
-  const words = moduleWords(course);
   const [title, setTitle] = useState(training.title);
   const [summary, setSummary] = useState(training.summary);
   const [minutes, setMinutes] = useState(String(training.minutes));
@@ -131,7 +129,7 @@ function Editor({ training }: { training: Training }) {
   return (
     <ContentEditor
       saved={training}
-      name={words.the}
+      name="lektionen"
       blockName="blok"
       back={
         course
@@ -164,21 +162,21 @@ function Editor({ training }: { training: Training }) {
         fields,
       }}
       preview={{
-        title: title.trim() || (course ? "Ny lektion" : "Nyt modul"),
+        title: title.trim() || "Ny lektion",
         summary,
         minutes: minutesProblem ? 0 : count,
         stageLabel: course ? `Lektion ${course.position}` : (program?.stage.label ?? null),
       }}
       previewEnd={
         <>
-          <h2 className="text-2xl font-semibold">{words.The} er slut</h2>
+          <h2 className="text-2xl font-semibold">Lektionen er slut</h2>
           <p>
             Her ser medarbejderen, hvad der skal gennemgås med onboarderen, og kan gå videre til
-            næste {words.one}.
+            næste lektion.
           </p>
         </>
       }
-      finishLabel={`Afslut ${words.one}`}
+      finishLabel="Afslut lektion"
       onSave={({ status, blocks, expectedUpdatedAt }) =>
         save({
           moduleId: training.id,
@@ -206,30 +204,30 @@ function Editor({ training }: { training: Training }) {
                   router.push(planHref(moduleEditHref(id, course?.id)));
                 },
                 {
-                  success: `${words.The} er kopieret som kladde`,
-                  failure: `${words.The} kunne ikke kopieres. Prøv igen.`,
+                  success: "Lektionen er kopieret som kladde",
+                  failure: "Lektionen kunne ikke kopieres. Prøv igen.",
                 },
               )
             }
           >
-            Duplikér {words.one}
+            Duplikér lektion
           </Button>
           <ConfirmButton
-            title={`Vil du slette ${words.the}?`}
+            title="Vil du slette lektionen?"
             description={
               course
                 ? "Den forsvinder fra kurset og fra medarbejdernes fremgang. Tidligere godkendelser er stadig gemt."
                 : moduleRemovalText(others)
             }
-            confirm={`Slet ${words.one}`}
+            confirm="Slet lektion"
             onConfirm={() =>
               run(() => remove({ moduleId: training.id }), {
-                success: `${words.The} er slettet`,
-                failure: `${words.The} kunne ikke slettes. Prøv igen.`,
+                success: "Lektionen er slettet",
+                failure: "Lektionen kunne ikke slettes. Prøv igen.",
               })
             }
           >
-            Slet {words.one}
+            Slet lektion
           </ConfirmButton>
         </>
       )}

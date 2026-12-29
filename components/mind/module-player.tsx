@@ -55,7 +55,7 @@ export function ModulePlayer({
   onChange,
   onFinish,
   finishing = false,
-  finishLabel = "Afslut modul",
+  finishLabel = "Afslut lektion",
   recipe = false,
   exit,
   children,

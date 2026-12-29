@@ -21,13 +21,14 @@ import {
 } from "../lib/programs";
 import { resolveTimeZone } from "../lib/timeZone";
 import { isMindOnly } from "../../lib/auth-permissions";
-import { dateKey } from "../../lib/date";
+import { dateKey, zonedStart } from "../../lib/date";
 import { isAvatar } from "../../lib/mind/avatar";
 import {
   journeyProgress,
+  numberedShiftDays,
+  planDates,
   quizItems,
   signoffItems,
-  stageDate,
   stageLabels,
   waitingModules,
 } from "../../lib/mind/journey";
@@ -46,6 +47,7 @@ import {
 import { visibleAnnouncements } from "./announcements";
 import {
   avatarValidator,
+  deadlineValidator,
   moduleBlockValidator,
   moduleStatusValidator,
   stageKindValidator,
@@ -164,6 +166,12 @@ export const journeyModuleValidator = v.object({
   quiz: v.union(v.object({ correct: v.number(), total: v.number() }), v.null()),
 });
 
+const journeyDeadlineValidator = v.union(
+  // The date is missing while the shift is not in the shift plan yet.
+  deadlineValidator.extend({ date: v.union(v.string(), v.null()) }),
+  v.null(),
+);
+
 const journeyValidator = v.object({
   stages: v.array(
     v.object({
@@ -174,6 +182,7 @@ const journeyValidator = v.object({
       goal: v.string(),
       verify: v.string(),
       date: v.union(v.string(), v.null()),
+      deadline: journeyDeadlineValidator,
       minutes: v.number(),
       completed: v.boolean(),
       modules: v.array(journeyModuleValidator),
@@ -214,17 +223,50 @@ function readablePrograms(auth: MindAuth, programs: Doc<"mindPrograms">[]) {
     : programs.filter((row) => row.stages.length && isProgramOpenFor(auth, row));
 }
 
+/** Enough for the shifts a plan can number, also with more than one on some days. */
+const MAX_PLANNED_SHIFTS = 400;
+
+/** The days the employee has been or is going to be at work, from the shift plan. */
+async function loadShiftDays(ctx: Ctx, employee: Doc<"mindEmployees">) {
+  const { scheduleEmployeeId, organizationId, startDate } = employee;
+  if (!scheduleEmployeeId) return [];
+  const location = await ctx.db.get("locations", employee.locationId);
+  const timeZone = await resolveTimeZone(ctx, organizationId, location ?? undefined);
+  const shifts = await ctx.db
+    .query("scheduledShifts")
+    .withIndex("by_organizationId_and_employeeId_and_startsAt", (q) =>
+      q
+        .eq("organizationId", organizationId)
+        .eq("employeeId", scheduleEmployeeId)
+        .gte("startsAt", zonedStart(startDate, timeZone)),
+    )
+    .take(MAX_PLANNED_SHIFTS);
+  return shifts.map((shift) => dateKey(shift.startsAt, timeZone));
+}
+
 async function buildJourney(
   ctx: Ctx,
   organizationId: string,
   program: Doc<"mindPrograms"> | null,
   employee: Doc<"mindEmployees"> | null,
 ) {
-  const [modules, signoffs] = await Promise.all([
+  const stages = program?.stages ?? [];
+  const usesShifts = stages.some(
+    (stage) => stage.kind === "shift" || stage.deadline?.unit === "shift",
+  );
+  const [modules, signoffs, shiftDays] = await Promise.all([
     loadModules(ctx, organizationId),
     loadSignoffs(ctx, employee),
+    employee && usesShifts ? loadShiftDays(ctx, employee) : [],
   ]);
-  const stages = program?.stages ?? [];
+  const dates =
+    employee &&
+    planDates(
+      stages,
+      employee.startDate,
+      employee.stageDates,
+      numberedShiftDays(shiftDays, stages, employee.startDate, employee.stageDates),
+    );
   const approved = new Set(employee?.approvedModuleIds);
   const labels = stageLabels(stages);
   return {
@@ -242,8 +284,9 @@ async function buildJourney(
         title: stage.title,
         goal: stage.goal,
         verify: stage.verify,
-        date: employee
-          ? stageDate(stage, employee.startDate, employee.stageDates)
+        date: dates?.stage(stage) ?? null,
+        deadline: stage.deadline
+          ? { ...stage.deadline, date: dates?.deadline(stage.deadline) ?? null }
           : null,
         minutes: list.reduce((sum, item) => sum + item.minutes, 0),
         completed:
@@ -518,7 +561,7 @@ export const completeModule = mutation({
       training.status !== "published" ||
       !(await isTrainingOpen(ctx, training, employee.locationId))
     ) {
-      throw new ConvexError("Modulet blev ikke fundet");
+      throw new ConvexError("Lektionen blev ikke fundet");
     }
     const signoff = await ctx.db
       .query("mindSignoffs")
@@ -618,6 +661,7 @@ export const home = query({
           journeyModuleValidator.extend({
             stageLabel: v.string(),
             date: v.union(v.string(), v.null()),
+            deadline: journeyDeadlineValidator,
           }),
         ),
       }),
@@ -666,7 +710,12 @@ export const home = query({
           .flatMap((stage) =>
             stage.modules
               .filter((item) => item.approvedAt === null && item.studiedAt === null)
-              .map((item) => ({ ...item, stageLabel: stage.label, date: stage.date })),
+              .map((item) => ({
+                ...item,
+                stageLabel: stage.label,
+                date: stage.date,
+                deadline: stage.deadline,
+              })),
           )
           .slice(0, 3),
       },

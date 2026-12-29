@@ -28,7 +28,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { moduleWords, timestampDayText, timestampText } from "@/lib/mind/format";
+import { timestampDayText, timestampText } from "@/lib/mind/format";
 import { signoffItems } from "@/lib/mind/journey";
 import { updateLoadedQueries } from "@/lib/optimistic";
 import { cn } from "@/lib/utils";
@@ -54,7 +54,6 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
     : training.course
       ? { href: `/mind/courses/${training.course.id}`, label: training.course.title }
       : { href: planHref("/mind/journey"), label: "Mind Camp" };
-  const words = moduleWords(training.course);
   const items = signoffItems(training.blocks);
   // The answers stay hidden from those who meet them in the quiz.
   const showAnswers =
@@ -70,7 +69,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
         {mind.permissions.content && !trainee ? (
           <LinkButton href={planHref(moduleEditHref(training.id, training.course?.id))} variant="ghost">
             <PencilIcon data-icon="inline-start" />
-            Redigér {words.one}
+            Redigér lektion
           </LinkButton>
         ) : null}
       </div>
@@ -96,7 +95,7 @@ export function ModuleView({ moduleId, employeeId }: { moduleId: string; employe
               </p>
             ) : trainee && items.length ? (
               <p className="text-sm text-muted-foreground">
-                Kryds punkterne af sammen med {training.traineeName}. Godkend {words.the}, når alt er
+                Kryds punkterne af sammen med {training.traineeName}. Godkend lektionen, når alt er
                 gennemgået.
               </p>
             ) : null}
@@ -164,14 +163,14 @@ function StudyResult({ training }: { training: Training }) {
   if (!training.studiedAt) {
     return training.approvedAt ? null : (
       <p className="text-sm text-muted-foreground">
-        {training.traineeName} har ikke gennemgået {moduleWords(training.course).the} i SESAM MIND endnu.
+        {training.traineeName} har ikke gennemgået lektionen i SESAM MIND endnu.
       </p>
     );
   }
   const { quiz } = training;
   return (
     <p className="text-sm font-medium">
-      {training.traineeName} gennemgik {moduleWords(training.course).the}{" "}
+      {training.traineeName} gennemgik lektionen{" "}
       {timestampDayText(training.studiedAt, timeZone)}
       {quiz
         ? ` og havde ${quiz.total - quiz.missed.length} af ${quiz.total} rigtige i quizzen i første forsøg`
@@ -192,7 +191,7 @@ function OwnStatus({ training }: { training: Training }) {
         <PlayIcon data-icon="inline-start" />
         {permissions.content && !training.canStudy
           ? "Prøv som medarbejder"
-          : `Start ${moduleWords(training.course).the}`}
+          : "Start lektionen"}
       </LinkButton>
     );
   }
@@ -304,11 +303,10 @@ function SignOff({
   const withdraw = useMutation(api.mind.people.withdrawApproval);
   const { pending, run } = useSave();
   const args = { employeeId, moduleId: training.id };
-  const words = moduleWords(training.course);
   if (!training.canSign) {
     return (
       <p className="text-sm text-muted-foreground">
-        Du kan godkende {words.the}, når medarbejderen har oprettet sin konto, og {words.the} er
+        Du kan godkende lektionen, når medarbejderen har oprettet sin konto, og lektionen er
         udgivet.
       </p>
     );
@@ -320,8 +318,8 @@ function SignOff({
         title="Vil du trække godkendelsen tilbage?"
         description={
           itemCount
-            ? `${words.The} kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af.`
-            : `Medarbejderen skal gennemgå ${words.the} igen.`
+            ? "Lektionen kommer tilbage på listen over det, der mangler. Punkterne er stadig krydset af."
+            : "Medarbejderen skal gennemgå lektionen igen."
         }
         confirm="Træk tilbage"
         onConfirm={() =>
@@ -347,14 +345,14 @@ function SignOff({
         aria-describedby="approve-hint"
         onClick={async () => {
           const done = await run(() => approve(args), {
-            success: `${words.The} er godkendt`,
-            failure: `${words.The} kunne ikke godkendes. Prøv igen.`,
+            success: "Lektionen er godkendt",
+            failure: "Lektionen kunne ikke godkendes. Prøv igen.",
           });
           if (done) router.push(`/mind/team/${employeeId}`);
         }}
       >
         {pending ? <Spinner data-icon="inline-start" /> : <CheckIcon data-icon="inline-start" />}
-        Godkend {words.one}
+        Godkend lektion
       </Button>
       <p id="approve-hint" className="text-sm text-muted-foreground">
         {missing > 0

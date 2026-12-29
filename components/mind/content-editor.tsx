@@ -138,7 +138,7 @@ export function ContentEditor({
   actions,
 }: {
   saved: Saved;
-  /** What is being edited, such as "modulet". */
+  /** What is being edited, such as "lektionen". */
   name: string;
   /** What one block is called, such as "blok". */
   blockName: string;

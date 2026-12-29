@@ -41,21 +41,73 @@ export function quizItems<Item extends QuizItem>(
   );
 }
 
+/** The last shift or day in the employment to finish a stage on. */
+type Deadline = { unit: "shift" | "day"; count: number };
+
 type Stage<ModuleId extends string> = {
   id: string;
   kind: "introduction" | "shift" | "checkin";
+  shift?: number | null;
   day: number | null;
   moduleIds: readonly ModuleId[];
 };
 
+export const MAX_SHIFT = 200;
+export const MAX_DAY = 730;
+
+/** The shift number of each shift stage. Those without one follow the stage before. */
+export function stageShifts(stages: readonly Pick<Stage<string>, "id" | "kind" | "shift">[]) {
+  let last = 0;
+  return new Map(
+    stages.flatMap((stage) =>
+      stage.kind === "shift" ? [[stage.id, (last = stage.shift ?? last + 1)] as const] : [],
+    ),
+  );
+}
+
+const inRange = (value: number | null, max: number) =>
+  value !== null && Number.isInteger(value) && value >= 1 && value <= max;
+
+/** What is wrong with the numbers on a stage, and in which field. */
+export function stageProblem(
+  stage: Pick<Stage<string>, "kind" | "shift" | "day"> & { deadline?: Deadline | null },
+) {
+  const { kind, shift = null, day, deadline } = stage;
+  if (kind === "shift" && shift !== null && !inRange(shift, MAX_SHIFT)) {
+    return { field: "start", message: `Skriv et vagtnummer fra 1 til ${MAX_SHIFT}` };
+  }
+  if (kind === "checkin" && !inRange(day, MAX_DAY)) {
+    return { field: "start", message: `Skriv en dag fra 1 til ${MAX_DAY}` };
+  }
+  if (!deadline) return null;
+  const max = deadline.unit === "shift" ? MAX_SHIFT : MAX_DAY;
+  if (!inRange(deadline.count, max)) {
+    return { field: "deadline", message: `Skriv en frist fra 1 til ${max}` };
+  }
+  const start =
+    kind === "shift" && deadline.unit === "shift"
+      ? shift
+      : kind === "checkin" && deadline.unit === "day"
+        ? day
+        : null;
+  return start !== null && deadline.count < start
+    ? {
+        field: "deadline",
+        message: `Fristen kan ikke ligge før ${kind === "shift" ? "vagt" : "dag"} ${start}, hvor modulet er planlagt`,
+      }
+    : null;
+}
+
 /** "SHIFT 2" for the second shift, and so on. */
-export function stageLabels(stages: readonly Pick<Stage<string>, "id" | "kind" | "day">[]) {
-  let shift = 0;
+export function stageLabels(
+  stages: readonly Pick<Stage<string>, "id" | "kind" | "shift" | "day">[],
+) {
+  const shifts = stageShifts(stages);
   return new Map(
     stages.map((stage) => [
       stage.id,
       stage.kind === "shift"
-        ? `SHIFT ${(shift += 1)}`
+        ? `SHIFT ${shifts.get(stage.id)}`
         : stage.kind === "checkin"
           ? `DAY ${stage.day ?? "?"}`
           : "DAY ONE",
@@ -63,17 +115,54 @@ export function stageLabels(stages: readonly Pick<Stage<string>, "id" | "kind" |
   );
 }
 
-/** Check-ins follow the start date, which is day 1. Shifts use the planned date. */
-export function stageDate(
-  stage: Pick<Stage<string>, "id" | "kind" | "day">,
+type Planned = readonly { stageId: string; date: string }[];
+
+/** Days with a shift in the shift plan. The introduction is not one of the numbered shifts. */
+export function numberedShiftDays(
+  days: readonly string[],
+  stages: readonly Pick<Stage<string>, "id" | "kind">[],
   startDate: string,
-  planned: readonly { stageId: string; date: string }[],
+  planned: Planned,
 ) {
-  const own = planned.find((item) => item.stageId === stage.id)?.date;
-  if (own) return own;
-  if (stage.kind === "checkin" && stage.day) return addDays(startDate, stage.day - 1);
-  return stage.kind === "introduction" ? startDate : null;
+  const introductions = new Set(
+    stages
+      .filter((stage) => stage.kind === "introduction")
+      .map((stage) => planned.find((item) => item.stageId === stage.id)?.date ?? startDate),
+  );
+  return [...new Set(days)].filter((day) => !introductions.has(day)).sort();
 }
+
+/**
+ * Dates for the stages and deadlines of one employee. The start date is day 1. A date set by
+ * the onboarder comes before the one from the shift plan.
+ */
+export function planDates(
+  stages: readonly Pick<Stage<string>, "id" | "kind" | "shift" | "day">[],
+  startDate: string,
+  planned: Planned,
+  shiftDays: readonly string[],
+) {
+  const shifts = stageShifts(stages);
+  const own = new Map(planned.map((item) => [item.stageId, item.date]));
+  const shiftDate = (shift: number) => {
+    const set = stages.find((stage) => shifts.get(stage.id) === shift && own.has(stage.id));
+    return (set && own.get(set.id)) ?? shiftDays[shift - 1] ?? null;
+  };
+  const dayDate = (day: number) => addDays(startDate, day - 1);
+  return {
+    stage(stage: Pick<Stage<string>, "id" | "kind" | "day">) {
+      const date = own.get(stage.id);
+      if (date) return date;
+      if (stage.kind === "checkin") return stage.day ? dayDate(stage.day) : null;
+      return stage.kind === "introduction" ? startDate : shiftDate(shifts.get(stage.id) ?? 0);
+    },
+    deadline: ({ unit, count }: Deadline) => (unit === "day" ? dayDate(count) : shiftDate(count)),
+  };
+}
+
+/** The deadline day itself is still in time. */
+export const isOverdue = (deadline: { date: string | null }, today: string) =>
+  deadline.date !== null && deadline.date < today;
 
 /** Modules the employee has gone through that wait for the onboarder, in the plan's order. */
 export function waitingModules<ModuleId extends string>(

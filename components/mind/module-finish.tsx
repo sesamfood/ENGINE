@@ -8,7 +8,6 @@ import { LinkButton } from "@/components/mind/link-button";
 import { useMind } from "@/components/mind/mind-shell";
 import { Button } from "@/components/ui/button";
 import type { api } from "@/convex/_generated/api";
-import { moduleWords } from "@/lib/mind/format";
 import { usePlanLink } from "@/components/mind/plan-link";
 import { quizItems, signoffItems } from "@/lib/mind/journey";
 import { cn } from "@/lib/utils";
@@ -72,7 +71,6 @@ export function ModuleFinish({
     </LinkButton>
   );
 
-  const words = moduleWords(training.course);
   const lessons = course?.lessons.filter((item) => item.required) ?? [];
 
   if (milestone && (stage || course)) {
@@ -179,7 +177,7 @@ export function ModuleFinish({
             : "Din fremgang bliver ikke gemt."}
         </p>
       ) : training.approvedAt ? (
-        <p>{words.The} er gennemført.</p>
+        <p>Lektionen er gennemført.</p>
       ) : (
         <div className="flex w-full max-w-md flex-col gap-3">
           <p>Næste gang I er på vagt sammen, gennemgår {onboarder} det her med dig:</p>
@@ -221,8 +219,8 @@ function StageMilestone({
         done: isDone(item),
         current: item.id === stage.id,
       }))}
-      unit="trin"
-      waiting={waiting ? "modulerne" : undefined}
+      unit={counted.length === 1 ? "modul" : "moduler"}
+      waiting={waiting ? "lektionerne" : undefined}
       actions={actions}
     />
   );

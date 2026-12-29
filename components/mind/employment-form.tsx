@@ -228,7 +228,7 @@ export function EmploymentForm({
               value={values.onboarderUserId}
               onChange={(onboarderUserId) => set({ onboarderUserId })}
             />
-            <FieldDescription>Kan se onboardingen og godkende moduler.</FieldDescription>
+            <FieldDescription>Kan se onboardingen og godkende lektioner.</FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor="employment-storeLead">Store Lead</FieldLabel>
@@ -238,7 +238,7 @@ export function EmploymentForm({
               value={values.storeLeadUserId}
               onChange={(storeLeadUserId) => set({ storeLeadUserId })}
             />
-            <FieldDescription>Kan også se onboardingen og godkende moduler.</FieldDescription>
+            <FieldDescription>Kan også se onboardingen og godkende lektioner.</FieldDescription>
           </Field>
           {initial ? (
             <Field className="sm:col-span-2">

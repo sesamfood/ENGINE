@@ -331,7 +331,7 @@ export const exportData = mutation({
         kontaktoplysninger: contact,
         emailsignatur: signature && { titel: signature.title, telefon: signature.phone },
         onboarding: signoffs.map((row) => ({
-          modul: row.moduleTitle,
+          lektion: row.moduleTitle,
           gennemgaaet: date(row.studiedAt),
           quiz: row.quiz
             ? { spoergsmaal: row.quiz.total, forkerteSvar: row.quiz.missed }

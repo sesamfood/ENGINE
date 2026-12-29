@@ -60,7 +60,6 @@ import {
   setStaffLocation,
 } from "./lifecycle";
 import { avatarValidator } from "./schema";
-import { moduleWords } from "../../lib/mind/format";
 
 const STAFF_ROLE_NAME = "Medarbejder (kun SESAM MIND)";
 const STAFF_PERMISSIONS = ["mind.use"];
@@ -688,7 +687,7 @@ export const setStageDate = mutation({
     if (employee.status === "ended") throw new ConvexError("Ansættelsen er afsluttet");
     const program = employeeProgram(await loadPrograms(ctx, auth.organizationId), employee);
     if (!program?.stages.some((stage) => stage.id === args.stageId)) {
-      throw new ConvexError("Vagten findes ikke længere i planen");
+      throw new ConvexError("Modulet findes ikke længere i planen");
     }
     await ctx.db.patch("mindEmployees", employee._id, {
       stageDates: [
@@ -778,7 +777,7 @@ async function requireSignoff(
     training.status !== "published" ||
     !(await isTrainingOpen(ctx, training, employee.locationId))
   ) {
-    throw new ConvexError("Modulet blev ikke fundet");
+    throw new ConvexError("Lektionen blev ikke fundet");
   }
   return { auth, employee, training, signoff: await findSignoff(ctx, employee, moduleId) };
 }
@@ -797,9 +796,9 @@ export const setTick = mutation({
       args.employeeId,
       args.moduleId,
     );
-    if (signoff?.approvedAt) throw new ConvexError("Modulet er allerede godkendt");
+    if (signoff?.approvedAt) throw new ConvexError("Lektionen er allerede godkendt");
     const item = signoffItems(training.blocks).find(({ id }) => id === args.itemId);
-    if (!item) throw new ConvexError("Punktet findes ikke længere i modulet");
+    if (!item) throw new ConvexError("Punktet findes ikke længere i lektionen");
     const ticks = (signoff?.ticks ?? []).filter((tick) => tick.itemId !== item.id);
     if (args.ticked) {
       ticks.push({
@@ -836,7 +835,7 @@ export const approveModule = mutation({
     if (signoff?.approvedAt) return null;
     const ticked = new Set(signoff?.ticks.map((tick) => tick.itemId));
     if (signoffItems(training.blocks).some((item) => !ticked.has(item.id))) {
-      throw new ConvexError("Kryds alle punkter af, før du godkender modulet");
+      throw new ConvexError("Kryds alle punkter af, før du godkender lektionen");
     }
     const approval = {
       moduleTitle: training.title,
@@ -865,7 +864,7 @@ export const approveModule = mutation({
       auth,
       employee._id,
       "moduleApproved",
-      `${moduleWords(training.courseId).The} "${training.title}" blev godkendt`,
+      `Lektionen "${training.title}" blev godkendt`,
     );
     return null;
   },
