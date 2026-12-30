@@ -3,6 +3,7 @@ import { getUserAvatar, isSignedInPerson } from "./family/access";
 import { getSignature } from "./signature";
 import { avatarValidator } from "./family/schema";
 import { endEmploymentForUser } from "./family/lifecycle";
+import { deleteUserDevices } from "./family/push";
 import {
   assertApiKeyRoleWithinCeiling,
   organizationRoleCatalog,
@@ -487,7 +488,8 @@ export async function deleteMemberLocationAccess(
     )
     .unique();
   if (access) await ctx.db.delete("memberLocationAccess", access._id);
-  // The person has left the organization, so their avatar and signature go too.
+  // The person has left the organization, so their devices, avatar and signature go too.
+  await deleteUserDevices(ctx, organizationId, userId);
   const avatar = await getUserAvatar(ctx, organizationId, userId);
   if (avatar) await ctx.db.delete("familyAvatars", avatar._id);
   const signature = await getSignature(ctx, organizationId, userId);

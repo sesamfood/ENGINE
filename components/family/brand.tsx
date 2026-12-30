@@ -23,7 +23,7 @@ export function FamilyTitle({
   actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4">
+    <header className="flex min-w-0 flex-wrap items-end justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-2">
         <h1 className="text-3xl leading-none font-extrabold tracking-tight wrap-break-word text-primary uppercase sm:text-5xl">
           {children}

@@ -79,6 +79,8 @@ const dialogContentAppearance = cva("", {
       search: "gap-0 p-2",
       flush: "p-0",
       preview: "flex h-(--spacing-dialog-dynamic) flex-col gap-0 overflow-hidden p-0 sm:max-w-md",
+      fullScreen:
+        "inset-0 flex max-h-none max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 text-base sm:max-w-none",
     },
   },
 })

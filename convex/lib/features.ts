@@ -200,7 +200,6 @@ export const permissionFeatures: Record<PermissionId, FeatureId | null> = {
   "family.content": "family",
   "family.people": "family",
   "family.contactData": "family",
-  "family.payrollData": "family",
   "family.settings": "family",
   "hq.use": "hq",
   "catalog.manage": null,

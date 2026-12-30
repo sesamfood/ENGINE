@@ -751,7 +751,6 @@ export const getPrivacyFacts = query({
     v.object({
       controllerName: v.string(),
       privacyContact: v.string(),
-      payrollRetentionMonths: v.number(),
       recordRetentionMonths: v.number(),
     }),
     v.null(),
@@ -763,7 +762,6 @@ export const getPrivacyFacts = query({
       row && {
         controllerName: row.controllerName,
         privacyContact: row.privacyContact,
-        payrollRetentionMonths: row.payrollRetentionMonths,
         recordRetentionMonths: row.recordRetentionMonths,
       }
     );

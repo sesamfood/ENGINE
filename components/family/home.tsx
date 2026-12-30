@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AnnouncementCard } from "@/components/family/announcement-card";
 import { JourneyProgress, FamilyPanel, FamilyTitle } from "@/components/family/brand";
-import { PageSpinner, useFamily } from "@/components/family/family-shell";
+import { InstallCard, useDeviceSetupOffer } from "@/components/family/device-setup";
+import { PageSpinner, Redirect, useFamily } from "@/components/family/family-shell";
 import { DeadlineLine, NextModule, ownModuleHref } from "@/components/family/journey";
 import { ModuleRow } from "@/components/family/module-row";
 import { PixelAvatar } from "@/components/family/avatar";
@@ -27,6 +28,7 @@ export function FamilyHome() {
     return () => window.clearInterval(interval);
   }, []);
   const home = useLastDefined(useQuery(api.family.journey.home, { now }), "home");
+  const setup = useDeviceSetupOffer();
   const firstName = (family.employee?.name ?? family.userName).split(" ")[0];
 
   if (!home) return <PageSpinner />;
@@ -39,6 +41,8 @@ export function FamilyHome() {
   ];
   const [next, ...later] = home.journey?.next ?? [];
   const needsInfo = family.employee !== null && !family.employee.infoSubmitted;
+  // The app was just opened from the home screen for the first time.
+  if (setup === "push" && !needsInfo) return <Redirect to="/welcome" />;
 
   return (
     <>
@@ -48,13 +52,15 @@ export function FamilyHome() {
         <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-1">
             <h2 className="text-lg font-semibold">Vi mangler dine oplysninger</h2>
-            <p className="text-muted-foreground">Udfyld dem, så du kan få løn. Det tager cirka 10 minutter.</p>
+            <p className="text-muted-foreground">Svar på nogle få spørgsmål. Det tager kun et øjeblik.</p>
           </div>
           <LinkButton href="/welcome" size="lg">
-            Udfyld oplysninger
+            Kom i gang
             <ArrowRightIcon data-icon="inline-end" />
           </LinkButton>
         </section>
+      ) : setup === "install" ? (
+        <InstallCard />
       ) : null}
 
       <div className="grid items-start gap-8 lg:grid-cols-(--grid-cols-family-home)">

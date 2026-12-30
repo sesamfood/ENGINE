@@ -5,7 +5,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { betterAuth, type BetterAuthOptions } from "better-auth/minimal";
 import { apiKey } from "@better-auth/api-key";
 import { oauthProvider } from "@better-auth/oauth-provider";
-import { organization } from "better-auth/plugins/organization";
+import { organization, type Invitation } from "better-auth/plugins/organization";
 import { username } from "better-auth/plugins/username";
 import {
   organizationAccessControl,
@@ -15,6 +15,8 @@ import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import authConfig from "./auth.config";
 import authSchema from "./betterAuth/schema";
+import { STAFF_ROLE } from "./family/lifecycle";
+import { isInvitationKey } from "./lib/invitationKey";
 import {
   type AuthEmailBranding,
   createPasswordResetEmail,
@@ -105,6 +107,26 @@ async function requireAnotherAdmin(
       message: "Den sidste bruger med rollen Administrator kan ikke skifte rolle",
     });
   }
+}
+
+/** Whether the signup comes from the link in an open SESAM FAMILY invitation to the address. */
+async function isInvitedSignup(
+  ctx: GenericCtx<DataModel>,
+  email: string,
+  invitationId: string | null | undefined,
+  key: string | null | undefined,
+) {
+  if (!invitationId || !key || !(await isInvitationKey(invitationId, key))) return false;
+  const invitation = await getDatabaseAdapter(ctx).findOne<Invitation>({
+    model: "invitation",
+    where: [{ field: "id", value: invitationId }],
+  });
+  return (
+    invitation?.status === "pending" &&
+    invitation.role === STAFF_ROLE &&
+    Number(invitation.expiresAt) > Date.now() &&
+    invitation.email.toLowerCase() === email.toLowerCase()
+  );
 }
 
 async function requireActiveOrganization(
@@ -335,6 +357,24 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          before: async (user, authCtx) => {
+            if (
+              authCtx?.path !== "/sign-up/email" ||
+              !(await isInvitedSignup(
+                ctx,
+                user.email,
+                authCtx.headers?.get("x-invitation-id"),
+                authCtx.headers?.get("x-invitation-key"),
+              ))
+            ) {
+              return;
+            }
+            return { data: { ...user, emailVerified: true } };
+          },
+        },
+      },
       session: {
         create: {
           before: async (session) => {
@@ -364,6 +404,8 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
       sendOnSignIn: true,
       expiresIn: 60 * 60,
       sendVerificationEmail: async ({ user, url }) => {
+        // Invited staff are verified by the link in their invitation.
+        if (user.emailVerified) return;
         const branding = await getUserEmailBranding(ctx, user.id);
         const email = createVerificationEmail(linkOnRequestingSite(url), branding);
         await sendEmail(ctx, {
@@ -614,10 +656,15 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
             await requireActiveOrganization(ctx, invitation.organizationId);
             await requireNoOrganizationMembership(ctx, user.id);
           },
-          afterAcceptInvitation: async ({ invitation, member }) => {
+          afterAcceptInvitation: async ({ invitation, member, user }) => {
             await requireActionCtx(ctx).runMutation(
               internal.family.lifecycle.acceptInvitation,
-              { invitationId: invitation.id, userId: member.userId },
+              {
+                invitationId: invitation.id,
+                userId: member.userId,
+                accountName: user.name,
+                accountCreatedAt: new Date(user.createdAt).getTime(),
+              },
             );
           },
           afterRemoveMember: async ({ member }) => {

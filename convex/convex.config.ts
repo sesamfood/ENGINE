@@ -21,6 +21,10 @@ const app = defineApp({
     KIOSK_DAY_SIMULATION: v.optional(v.string()),
     // Encrypts staff data in SESAM FAMILY. Losing or changing it makes stored data unreadable.
     FAMILY_DATA_KEY: v.optional(v.string()),
+    // The VAPID key pair for push notifications from SESAM FAMILY. Changing it means everyone
+    // has to turn notifications on again.
+    FAMILY_PUSH_PUBLIC_KEY: v.optional(v.string()),
+    FAMILY_PUSH_PRIVATE_KEY: v.optional(v.string()),
   },
 });
 

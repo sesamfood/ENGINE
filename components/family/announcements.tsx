@@ -145,6 +145,7 @@ function AnnouncementForm({
   announcement: Announcement | undefined;
 }) {
   const router = useRouter();
+  const { timeZone } = useFamily();
   const save = useMutation(api.family.announcements.save);
   const remove = useMutation(api.family.announcements.remove);
   const { pending, run } = useSave();
@@ -159,6 +160,10 @@ function AnnouncementForm({
     })),
   );
   const [requireAck, setRequireAck] = useState(announcement?.requireAck ?? false);
+  // Follows the type until the author decides.
+  const [notifyChoice, setNotify] = useState<boolean | undefined>(announcement?.notify);
+  const notify = notifyChoice ?? category === "important";
+  const notifiedAt = announcement?.notifiedAt ?? null;
   // Empty means as soon as it is saved.
   const [publishAt, setPublishAt] = useState(
     announcement ? toDateTimeLocal(announcement.publishAt) : "",
@@ -196,6 +201,7 @@ function AnnouncementForm({
           category,
           slides: slides.map(({ text, storageId, alt }) => ({ text, storageId, alt })),
           requireAck,
+          notify,
           publishAt: publishAt ? new Date(publishAt).getTime() : Date.now(),
           locationIds: everyone ? null : locationIds,
         }),
@@ -347,6 +353,22 @@ function AnnouncementForm({
             <FieldLabel htmlFor="news-ack">Bed om bekræftelse</FieldLabel>
             <FieldDescription>
               Medarbejderen skal trykke &quot;Jeg har læst det&quot;. Du kan se, hvem der mangler.
+            </FieldDescription>
+          </FieldContent>
+        </Field>
+        <Field orientation="horizontal" data-disabled={notifiedAt !== null}>
+          <Switch
+            id="news-notify"
+            checked={notify}
+            disabled={notifiedAt !== null}
+            onCheckedChange={setNotify}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor="news-notify">Send notifikation</FieldLabel>
+            <FieldDescription>
+              {notifiedAt
+                ? `Sendt ${timestampText(notifiedAt, timeZone)}. Den bliver ikke sendt igen.`
+                : "De medarbejdere, der har slået notifikationer til, får besked på telefonen, når nyheden vises. Brug det kun til vigtige beskeder."}
             </FieldDescription>
           </FieldContent>
         </Field>

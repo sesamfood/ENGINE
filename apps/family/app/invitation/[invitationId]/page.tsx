@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { InvitationCard } from "@/components/auth/invitation-card";
 import { FamilyLogo } from "@/components/family/brand";
+import { FamilySignup } from "@/components/family/signup";
 import { buttonVariants } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import { siteUrls } from "@/lib/sites";
@@ -13,10 +14,14 @@ export const metadata: Metadata = { title: "Invitation" };
 
 export default async function InvitationPage({
   params,
+  searchParams,
 }: PageProps<"/invitation/[invitationId]">) {
   const { invitationId } = await params;
+  const { key: keyParam } = await searchParams;
+  const key = typeof keyParam === "string" ? keyParam : undefined;
   const linkStatus = await fetchAction(api.invitations.getLinkStatus, {
     invitationId,
+    key,
   });
 
   if (linkStatus.status === "unavailable") redirect("/login");
@@ -36,20 +41,29 @@ export default async function InvitationPage({
     );
   }
 
+  if (!linkStatus.hasAccount) {
+    return (
+      <FamilySignup
+        invitationId={invitationId}
+        invitationKey={key}
+        email={linkStatus.email}
+        invitedName={linkStatus.name ?? ""}
+        organization={linkStatus.organization}
+        redirectTo="/welcome"
+      />
+    );
+  }
+
   return (
     <AuthCard
       logo={<FamilyLogo />}
       title="Velkommen til SESAM FAMILY"
-      description={
-        linkStatus.hasAccount
-          ? `Log ind med ${linkStatus.email} for at komme i gang med din onboarding.`
-          : `Opret en konto med ${linkStatus.email} for at komme i gang med din onboarding.`
-      }
+      description={`Log ind med ${linkStatus.email} for at komme i gang med din onboarding.`}
     >
       <InvitationCard
         invitationId={invitationId}
         email={linkStatus.email}
-        hasAccount={linkStatus.hasAccount}
+        hasAccount
         redirectTo="/welcome"
       />
     </AuthCard>

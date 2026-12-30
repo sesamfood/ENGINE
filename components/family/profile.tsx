@@ -2,12 +2,12 @@
 
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
-import type { FunctionReturnType } from "convex/server";
-import { DownloadIcon, EyeIcon, EyeOffIcon, LogOutIcon, PencilIcon } from "lucide-react";
+import { DownloadIcon, EyeIcon, EyeOffIcon, LogOutIcon, PencilIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { FamilyPanel, FamilyTitle } from "@/components/family/brand";
+import { PushPanel } from "@/components/family/device-setup";
 import { downloadJson } from "@/components/family/download-json";
-import { ContactFacts, infoValues, InfoWizard, PayrollFacts } from "@/components/family/info-wizard";
+import { InfoFacts, InfoWizard } from "@/components/family/info-wizard";
 import { useFamily } from "@/components/family/family-shell";
 import { AvatarPanel, ProfileAvatar } from "@/components/family/profile-avatar";
 import { PrivacyNotice } from "@/components/family/privacy-notice";
@@ -17,37 +17,19 @@ import { PasswordForm } from "@/components/profile/password-form";
 import { ProfileDetailsPanel } from "@/components/profile/profile-details";
 import { LinkButton } from "@/components/family/link-button";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { avatarFrom, type AvatarConfig } from "@/lib/family/avatar";
 import { timestampText } from "@/lib/family/format";
-
-type View = FunctionReturnType<typeof api.family.records.view>;
-type Info = { payroll: NonNullable<View["payroll"]>; contact: NonNullable<View["contact"]> };
+import type { StaffInfo } from "@/lib/family/info";
 
 export function FamilyProfile() {
   const family = useFamily();
-  const [editing, setEditing] = useState<Info>();
   const [draft, setDraft] = useState<AvatarConfig>();
   const [signaturePrompt, setSignaturePrompt] = useState(false);
   const { employee } = family;
-
-  if (editing) {
-    return (
-      <div className="flex flex-col items-start gap-4">
-        <Button type="button" variant="ghost" onClick={() => setEditing(undefined)}>
-          Annullér
-        </Button>
-        <InfoWizard
-          initial={infoValues(editing.payroll, editing.contact)}
-          withAvatar={false}
-          title="Ret oplysninger"
-          onDone={() => setEditing(undefined)}
-        />
-      </div>
-    );
-  }
 
   return (
     <>
@@ -66,7 +48,6 @@ export function FamilyProfile() {
           <OwnInfo
             employeeId={employee.id}
             submitted={employee.infoSubmitted}
-            onEdit={setEditing}
           />
           <FamilyPanel title="Dine data">
             <p className="max-w-3xl">
@@ -77,7 +58,7 @@ export function FamilyProfile() {
             <OwnLog />
             <details>
               <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-lg font-semibold underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring">
-                Sådan bruger vi dine oplysninger
+                Sådan bruger vi dine data
               </summary>
               <div className="pt-3">
                 <PrivacyNotice />
@@ -92,6 +73,7 @@ export function FamilyProfile() {
       )}
       <ProfileDetailsPanel onSaved={() => setSignaturePrompt(true)} />
       <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
+      <PushPanel />
       <FamilyPanel title="Login">
         <div className="max-w-md">
           <PasswordForm />
@@ -114,26 +96,20 @@ export function FamilyProfile() {
 function OwnInfo({
   employeeId,
   submitted,
-  onEdit,
 }: {
   employeeId: Id<"familyEmployees">;
   submitted: boolean;
-  onEdit: (info: Info) => void;
 }) {
   const view = useMutation(api.family.records.view);
   const { pending, run } = useSave();
-  const [info, setInfo] = useState<Info>();
+  const [info, setInfo] = useState<StaffInfo>();
+  const [editing, setEditing] = useState<StaffInfo>();
 
-  async function load(then: (info: Info) => void) {
+  async function load(then: (info: StaffInfo) => void) {
     await run(
       async () => {
-        const [payroll, contact] = await Promise.all([
-          view({ employeeId, group: "payroll" }),
-          view({ employeeId, group: "contact" }),
-        ]);
-        if (payroll.payroll && contact.contact) {
-          then({ payroll: payroll.payroll, contact: contact.contact });
-        }
+        const found = await view({ employeeId });
+        if (found) then(found);
       },
       { failure: "Dine oplysninger kunne ikke hentes. Prøv igen." },
     );
@@ -144,12 +120,9 @@ function OwnInfo({
       {submitted ? (
         <>
           {info ? (
-            <>
-              <PayrollFacts payroll={info.payroll} />
-              <ContactFacts contact={info.contact} />
-            </>
+            <InfoFacts info={info} />
           ) : (
-            <p>Adresse, konto og pårørende er skjult, så andre ikke kan læse med over skulderen.</p>
+            <p>Fødselsdato og telefon er skjult, så andre ikke kan læse med over skulderen.</p>
           )}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -168,15 +141,36 @@ function OwnInfo({
               )}
               {info ? "Skjul" : "Vis oplysninger"}
             </Button>
-            <Button type="button" size="lg" disabled={pending} onClick={() => void load(onEdit)}>
+            <Button type="button" size="lg" disabled={pending} onClick={() => void load(setEditing)}>
               <PencilIcon data-icon="inline-start" />
               Ret oplysninger
             </Button>
           </div>
+          <Dialog open={editing !== undefined} onOpenChange={() => setEditing(undefined)}>
+            <DialogContent appearance="fullScreen" showCloseButton={false}>
+              <DialogTitle className="sr-only">Ret oplysninger</DialogTitle>
+              {editing ? (
+                <InfoWizard
+                  initial={editing}
+                  exit={
+                    <DialogClose
+                      render={<Button type="button" variant="ghost" size="icon" aria-label="Luk" />}
+                    >
+                      <XIcon />
+                    </DialogClose>
+                  }
+                  onDone={() => {
+                    setEditing(undefined);
+                    setInfo(undefined);
+                  }}
+                />
+              ) : null}
+            </DialogContent>
+          </Dialog>
         </>
       ) : (
         <>
-          <p>Du mangler at udfylde dine oplysninger. Det tager cirka 10 minutter.</p>
+          <p>Du mangler at udfylde dine oplysninger. Det tager kun et øjeblik.</p>
           <LinkButton href="/welcome" size="lg" className="self-start">
             Udfyld oplysninger
           </LinkButton>

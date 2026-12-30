@@ -1,7 +1,7 @@
 import type { PaginationOptions, PaginationResult } from "convex/server";
 import { ConvexError, v, type Value } from "convex/values";
 import { internal } from "../_generated/api";
-import type { Id, TableNames } from "../_generated/dataModel";
+import type { Doc, Id, TableNames } from "../_generated/dataModel";
 import {
   internalAction,
   internalMutation,
@@ -60,6 +60,7 @@ const skippedTables = new Set<string>([
   "familySignoffs",
   "familyAnnouncementReads",
   "familyAvatars",
+  "familyPushDevices",
   "emailSignatures",
   // Wolt rotates OAuth tokens and routes webhooks by venue, so a copied connection would
   // break the source organization. Imported Wolt history is still copied.
@@ -462,6 +463,10 @@ export const insertBatch = internalMutation({
     };
     for (const row of page.page) {
       const copy = await mapStrings(withoutSystemFields(row), copyString);
+      // The scheduled notification belongs to the source. A copy could cancel it.
+      if (table.table === "familyAnnouncements") {
+        delete (copy as Partial<Doc<"familyAnnouncements">>).notificationId;
+      }
       const copiedId = await ctx.db.insert(table.table, copy as never);
       await ctx.db.insert("testOrganizationCopies", {
         organizationId: targetId,

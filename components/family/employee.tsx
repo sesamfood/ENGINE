@@ -12,7 +12,7 @@ import { JourneyProgress, FamilyPanel, FamilyTitle } from "@/components/family/b
 import { CourseLessons } from "@/components/family/courses";
 import { ConfirmButton } from "@/components/family/confirm-button";
 import { EmploymentForm } from "@/components/family/employment-form";
-import { ContactFacts, Facts, PayrollFacts } from "@/components/family/info-wizard";
+import { Facts, InfoFacts } from "@/components/family/info-wizard";
 import { Timeline } from "@/components/family/journey";
 import { PageSpinner, useFamily } from "@/components/family/family-shell";
 import { ModuleRow } from "@/components/family/module-row";
@@ -36,7 +36,7 @@ export function FamilyEmployee({ employeeId }: { employeeId: string }) {
   const employee = useQuery(api.family.people.get, erased ? "skip" : { employeeId: id });
   if (!employee) return <PageSpinner />;
   const manages = employee.employment !== null;
-  const canViewData = employee.canViewContact || employee.canViewPayroll;
+  const canViewData = employee.canViewContact || (employee.canErase && employee.status === "ended");
 
   return (
     <>
@@ -318,14 +318,14 @@ function Employment({
         {employee.canErase && employee.status === "ended" ? (
           <>
             <p className="max-w-3xl text-sm text-muted-foreground">
-              Oplysningerne bliver slettet automatisk efter fristerne under Databeskyttelse. Slet
+              Oplysningerne bliver slettet automatisk efter fristen under Databeskyttelse. Slet
               dem kun nu, hvis I ikke længere har pligt til at gemme dem.
             </p>
             <EraseButton
               employee={employee}
               onErase={onErase}
               title={`Vil du slette alt om ${employee.name}?`}
-              description="Oplysninger, løn og onboarding bliver slettet for altid. Det kan ikke fortrydes."
+              description="Oplysninger og onboarding bliver slettet for altid. Det kan ikke fortrydes."
               confirm="Slet medarbejder"
               success="Medarbejderen er slettet"
             />
@@ -354,9 +354,9 @@ function Employment({
       {employee.status === "active" ? (
         <FamilyPanel title="Afslut ansættelse">
           <p className="max-w-3xl">
-            Afslut ansættelsen, når medarbejderen er stoppet. Telefonnummer, pårørende og værge
-            bliver slettet med det samme. Resten bliver slettet efter fristerne under
-            Databeskyttelse.{" "}
+            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato og
+            telefonnummer bliver slettet med det samme. Resten bliver slettet efter fristen
+            under Databeskyttelse.{" "}
             {employment.hasEngineAccess
               ? "Medarbejderen beholder sin adgang til ENGINE. Fjern den under Brugere i Administration."
               : "Medarbejderen kan ikke logge ind i SESAM FAMILY bagefter."}
@@ -398,22 +398,9 @@ function PersonalData({ employee }: { employee: Employee }) {
         Åbn kun det, du skal bruge. Hver visning bliver skrevet i en log, som medarbejderen kan se.
       </p>
       {employee.canViewContact ? (
-        <RecordPanel
-          employeeId={employee.id}
-          group="contact"
-          title="Kontakt og pårørende"
-          button="Vis kontaktoplysninger"
-        />
+        <InfoPanel employeeId={employee.id} />
       ) : null}
-      {employee.canViewPayroll ? (
-        <RecordPanel
-          employeeId={employee.id}
-          group="payroll"
-          title="CPR og løn"
-          button="Vis CPR og løn"
-        />
-      ) : null}
-      {employee.canViewPayroll && (employee.canViewContact || employee.status === "ended") ? (
+      {employee.canErase && (employee.canViewContact || employee.status === "ended") ? (
         <FamilyPanel title="Indsigt">
           <p className="max-w-3xl">
             Beder medarbejderen om at se, hvad I har gemt, kan de selv hente det under Profil. Du
@@ -426,26 +413,14 @@ function PersonalData({ employee }: { employee: Employee }) {
   );
 }
 
-function RecordPanel({
-  employeeId,
-  group,
-  title,
-  button,
-}: {
-  employeeId: Id<"familyEmployees">;
-  group: "payroll" | "contact";
-  title: string;
-  button: string;
-}) {
+function InfoPanel({ employeeId }: { employeeId: Id<"familyEmployees"> }) {
   const view = useMutation(api.family.records.view);
   const { pending, run } = useSave();
   const [data, setData] = useState<View>();
-  const empty = data && !data.payroll && !data.contact;
   return (
-    <FamilyPanel title={title}>
-      {data?.payroll ? <PayrollFacts payroll={data.payroll} /> : null}
-      {data?.contact ? <ContactFacts contact={data.contact} /> : null}
-      {empty ? <p>Oplysningerne er slettet.</p> : null}
+    <FamilyPanel title="Kontaktoplysninger">
+      {data ? <InfoFacts info={data} /> : null}
+      {data === null ? <p>Oplysningerne er slettet.</p> : null}
       <Button
         type="button"
         size="lg"
@@ -453,21 +428,21 @@ function RecordPanel({
         className="self-start"
         disabled={pending}
         onClick={() =>
-          data
+          data !== undefined
             ? setData(undefined)
-            : void run(async () => setData(await view({ employeeId, group })), {
+            : void run(async () => setData(await view({ employeeId })), {
                 failure: "Oplysningerne kunne ikke hentes. Prøv igen.",
               })
         }
       >
         {pending ? (
           <Spinner data-icon="inline-start" />
-        ) : data ? (
+        ) : data !== undefined ? (
           <EyeOffIcon data-icon="inline-start" />
         ) : (
           <EyeIcon data-icon="inline-start" />
         )}
-        {data ? "Skjul" : button}
+        {data !== undefined ? "Skjul" : "Vis oplysninger"}
       </Button>
     </FamilyPanel>
   );

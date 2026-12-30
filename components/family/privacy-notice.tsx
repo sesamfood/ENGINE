@@ -1,6 +1,14 @@
 "use client";
 
 import { useQuery } from "convex-helpers/react/cache/hooks";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { privacyNotice } from "@/lib/family/privacy";
@@ -18,5 +26,26 @@ export function PrivacyNotice() {
         </section>
       ))}
     </div>
+  );
+}
+
+/** Opens on top, so the answers so far are still there. */
+export function PrivacyLink() {
+  return (
+    <Dialog>
+      <DialogTrigger
+        render={
+          <Button type="button" variant="link" appearance="flush" className="self-start" />
+        }
+      >
+        Sådan bruger vi dine data
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Sådan bruger vi dine data</DialogTitle>
+        </DialogHeader>
+        <PrivacyNotice />
+      </DialogContent>
+    </Dialog>
   );
 }

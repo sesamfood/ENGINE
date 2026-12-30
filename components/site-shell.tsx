@@ -68,9 +68,12 @@ export function NoAccess({
 /** Signs people out and makes their organization active. For the sites beside ENGINE. */
 export function SiteShell({
   site,
+  onSignedOut,
   children,
 }: {
   site: string;
+  /** Cleans up what the site keeps in the browser. */
+  onSignedOut?: () => Promise<void>;
   children: (signOut: () => void) => ReactNode;
 }) {
   const router = useRouter();
@@ -84,6 +87,7 @@ export function SiteShell({
       resetAnalytics();
       clearLocalDrafts();
       forgetPageQueries();
+      await onSignedOut?.().catch(() => undefined);
       router.replace("/login");
       router.refresh();
     } catch {

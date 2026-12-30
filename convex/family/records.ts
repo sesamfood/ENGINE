@@ -4,13 +4,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/
 import { employeeProgram, loadPrograms, programName } from "../lib/programs";
 import { rateLimiter } from "../lib/rateLimits";
 import { DEFAULT_TIME_ZONE, dateKey } from "../../lib/date";
-import {
-  ageOn,
-  contactErrors,
-  payrollErrors,
-  type ContactInfo,
-  type PayrollInfo,
-} from "../../lib/family/info";
+import { infoErrors, type StaffInfo } from "../../lib/family/info";
 import { MAX_SIGNOFFS } from "../lib/courses";
 import { PRIVACY_NOTICE_VERSION } from "../../lib/family/privacy";
 import {
@@ -22,90 +16,44 @@ import {
   type FamilyAuth,
 } from "./access";
 import { decryptRecord, encryptRecord } from "./crypto";
-import { recordGroupValidator } from "./schema";
 import { getSignature } from "../signature";
 
-const payrollFields = {
+const infoValidator = v.object({
   birthDate: v.string(),
-  cpr: v.union(v.string(), v.null()),
-  address: v.string(),
-  postalCode: v.string(),
-  city: v.string(),
-  citizenship: v.string(),
-  taxCard: v.union(
-    v.literal("main"),
-    v.literal("secondary"),
-    v.literal("free"),
-    v.literal("none"),
-  ),
-  bankName: v.string(),
-  bankRegistration: v.string(),
-  bankAccount: v.string(),
-  signedName: v.string(),
-};
-const guardianFields = {
-  name: v.string(),
-  address: v.string(),
   phone: v.string(),
-  email: v.string(),
-  signedName: v.string(),
-};
-const contactFields = {
-  phone: v.string(),
-  emergencyName: v.string(),
-  emergencyRelation: v.string(),
-  emergencyPhone: v.string(),
-};
-
-const payrollValidator = v.object({ ...payrollFields, signedAt: v.number() });
-const contactValidator = v.object({
-  ...contactFields,
-  guardian: v.union(v.object({ ...guardianFields, signedAt: v.number() }), v.null()),
 });
 
-type Records = { payroll: PayrollInfo; contact: ContactInfo };
-type Group = keyof Records;
-
-async function findRecord(
-  ctx: QueryCtx | MutationCtx,
-  employee: Doc<"familyEmployees">,
-  group: Group,
-) {
+async function findRecord(ctx: QueryCtx | MutationCtx, employee: Doc<"familyEmployees">) {
   return await ctx.db
     .query("familyRecords")
     .withIndex("by_organizationId_and_employeeId_and_group", (q) =>
       q
         .eq("organizationId", employee.organizationId)
         .eq("employeeId", employee._id)
-        .eq("group", group),
+        .eq("group", "contact"),
     )
     .unique();
 }
 
-async function readRecord<G extends Group>(
+async function readInfo(
   ctx: QueryCtx | MutationCtx,
   employee: Doc<"familyEmployees">,
-  group: G,
-): Promise<Records[G] | null> {
-  const row = await findRecord(ctx, employee, group);
+): Promise<StaffInfo | null> {
+  const row = await findRecord(ctx, employee);
   if (!row) return null;
   // Written by saveInfo below, after validation.
   return (await decryptRecord(
-    { organizationId: employee.organizationId, employeeId: employee._id, group },
+    { organizationId: employee.organizationId, employeeId: employee._id, group: "contact" },
     row.payload,
-  )) as Records[G];
+  )) as StaffInfo;
 }
 
-async function writeRecord<G extends Group>(
-  ctx: MutationCtx,
-  employee: Doc<"familyEmployees">,
-  group: G,
-  value: Records[G],
-) {
+async function writeInfo(ctx: MutationCtx, employee: Doc<"familyEmployees">, info: StaffInfo) {
   const { organizationId, _id: employeeId } = employee;
-  const payload = await encryptRecord({ organizationId, employeeId, group }, value);
+  const group = "contact";
+  const payload = await encryptRecord({ organizationId, employeeId, group }, info);
   const updatedAt = Date.now();
-  const row = await findRecord(ctx, employee, group);
+  const row = await findRecord(ctx, employee);
   if (row) await ctx.db.patch("familyRecords", row._id, { payload, updatedAt });
   else {
     await ctx.db.insert("familyRecords", {
@@ -118,51 +66,23 @@ async function writeRecord<G extends Group>(
   }
 }
 
-function trimmed<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      typeof item === "string" ? item.trim() : item,
-    ]),
-  ) as T;
-}
-
 /** The employee fills in or corrects their own data. Nobody else can. */
 export const saveInfo = mutation({
   args: {
-    payroll: v.object(payrollFields),
-    contact: v.object({
-      ...contactFields,
-      guardian: v.union(v.object(guardianFields), v.null()),
-    }),
-    noticeRead: v.boolean(),
+    info: infoValidator,
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { auth, employee } = await requireOwnEmployee(ctx);
-    if (!args.noticeRead) {
-      throw new ConvexError("Læs, hvordan vi behandler dine oplysninger, før du fortsætter");
-    }
     const now = Date.now();
     const today = dateKey(now, DEFAULT_TIME_ZONE);
-    const payroll = trimmed(args.payroll);
-    const contact = {
-      ...trimmed(args.contact),
-      guardian: args.contact.guardian && trimmed(args.contact.guardian),
-    };
-    const payrollProblem = Object.values(payrollErrors(payroll, today))[0];
-    if (payrollProblem) throw new ConvexError(payrollProblem);
-    const isMinor = ageOn(payroll.birthDate, today) < 18;
-    const contactProblem = Object.values(contactErrors(contact, isMinor))[0];
-    if (contactProblem) throw new ConvexError(contactProblem);
+    const info = { birthDate: args.info.birthDate.trim(), phone: args.info.phone.trim() };
+    const problem = Object.values(infoErrors(info, today))[0];
+    if (problem) throw new ConvexError(problem);
 
-    await writeRecord(ctx, employee, "payroll", { ...payroll, signedAt: now });
-    await writeRecord(ctx, employee, "contact", {
-      ...contact,
-      guardian:
-        isMinor && contact.guardian ? { ...contact.guardian, signedAt: now } : null,
-    });
+    await writeInfo(ctx, employee, info);
     await ctx.db.patch("familyEmployees", employee._id, {
+      // The privacy notice linked from the questions.
       noticeVersion: PRIVACY_NOTICE_VERSION,
       noticeAt: now,
       infoSubmittedAt: employee.infoSubmittedAt ?? now,
@@ -180,18 +100,17 @@ export const saveInfo = mutation({
   },
 });
 
-/** The person themselves, or a manager with access to that kind of data. */
+/** The person themselves, or a manager with the permission. */
 async function requireRecordAccess(
   ctx: MutationCtx,
   employeeId: Id<"familyEmployees">,
-  group: Group,
+  permission: "family.contactData" | "family.settings",
 ): Promise<{ auth: FamilyAuth; employee: Doc<"familyEmployees">; own: boolean }> {
   const auth = await requireFamily(ctx);
   const employee = await getEmployee(ctx, auth, employeeId);
   if (employee.userId === auth.userId && employee.status === "active") {
     return { auth, employee, own: true };
   }
-  const permission = group === "payroll" ? "family.payrollData" : "family.contactData";
   if (!canManage(auth, employee) || !auth.permissions.has(permission)) {
     throw new ConvexError("Du har ikke adgang");
   }
@@ -204,16 +123,13 @@ async function requireRecordAccess(
 
 // A mutation, so every view by someone else is logged together with the read.
 export const view = mutation({
-  args: { employeeId: v.id("familyEmployees"), group: recordGroupValidator },
-  returns: v.object({
-    payroll: v.union(payrollValidator, v.null()),
-    contact: v.union(contactValidator, v.null()),
-  }),
+  args: { employeeId: v.id("familyEmployees") },
+  returns: v.union(infoValidator, v.null()),
   handler: async (ctx, args) => {
     const { auth, employee, own } = await requireRecordAccess(
       ctx,
       args.employeeId,
-      args.group,
+      "family.contactData",
     );
     if (!own) {
       await auditEmployee(
@@ -221,17 +137,10 @@ export const view = mutation({
         auth,
         employee._id,
         "infoViewed",
-        args.group === "payroll"
-          ? "CPR-, adresse- og lønoplysninger blev vist"
-          : "Telefon og pårørende blev vist",
+        "Fødselsdato og telefon blev vist",
       );
     }
-    return {
-      payroll:
-        args.group === "payroll" ? await readRecord(ctx, employee, "payroll") : null,
-      contact:
-        args.group === "contact" ? await readRecord(ctx, employee, "contact") : null,
-    };
+    return await readInfo(ctx, employee);
   },
 });
 
@@ -277,14 +186,14 @@ export const exportData = mutation({
     const { auth, employee, own } = await requireRecordAccess(
       ctx,
       args.employeeId,
-      "payroll",
+      "family.settings",
     );
     // Contact details are gone once the employment has ended.
     if (!own && employee.status !== "ended" && !auth.permissions.has("family.contactData")) {
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [location, signoffs, reads, payroll, contact, log, signature, programs] = await Promise.all([
+    const [location, signoffs, reads, info, log, signature, programs, devices] = await Promise.all([
       ctx.db.get("locations", employee.locationId),
       ctx.db
         .query("familySignoffs")
@@ -300,11 +209,18 @@ export const exportData = mutation({
             )
             .take(1_000)
         : [],
-      readRecord(ctx, employee, "payroll"),
-      readRecord(ctx, employee, "contact"),
+      readInfo(ctx, employee),
       employeeLog(ctx, employee, 500),
       userId ? getSignature(ctx, organizationId, userId) : null,
       loadPrograms(ctx, organizationId),
+      userId
+        ? ctx.db
+            .query("familyPushDevices")
+            .withIndex("by_organizationId_and_userId", (q) =>
+              q.eq("organizationId", organizationId).eq("userId", userId),
+            )
+            .take(100)
+        : [],
     ]);
     const program = employeeProgram(programs, employee);
     await auditEmployee(ctx, auth, employee._id, "exported", "Oplysningerne blev hentet som fil");
@@ -321,14 +237,13 @@ export const exportData = mutation({
           timerPerUge: employee.hoursPerWeek,
           oprettet: date(employee.createdAt),
           afsluttet: date(employee.endedAt),
-          privatlivstekstLaest: date(employee.noticeAt),
+          privatlivstekstVist: date(employee.noticeAt),
           privatlivstekstVersion: employee.noticeVersion ?? null,
           avatar: employee.avatar ?? null,
           onboardingplan: program && programName(program),
           vagtdatoer: employee.stageDates,
         },
-        personOgLoenoplysninger: payroll,
-        kontaktoplysninger: contact,
+        personoplysninger: info,
         emailsignatur: signature && { titel: signature.title, telefon: signature.phone },
         onboarding: signoffs.map((row) => ({
           lektion: row.moduleTitle,
@@ -347,6 +262,10 @@ export const exportData = mutation({
         laesteNyheder: reads.map((row) => ({
           nyhed: row.announcementId,
           tidspunkt: date(row.at),
+        })),
+        enhederMedNotifikationer: devices.map((row) => ({
+          adresse: row.endpoint,
+          tilfoejet: date(row._creationTime),
         })),
         log: log.map((row) => ({ ...row, at: date(row.at) })),
       },

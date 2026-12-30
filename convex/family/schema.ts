@@ -184,6 +184,8 @@ export const announcementFields = {
     }),
   ),
   requireAck: v.boolean(),
+  // Missing on announcements from before notifications.
+  notify: v.optional(v.boolean()),
   publishAt: v.number(),
   // null reaches the whole organization.
   locationIds: v.union(v.array(v.id("locations")), v.null()),
@@ -207,7 +209,8 @@ export const familyTables = {
     // Legal name of the data controller, shown in the privacy notice.
     controllerName: v.string(),
     privacyContact: v.string(),
-    payrollRetentionMonths: v.number(),
+    // From when payroll data was collected. No longer written.
+    payrollRetentionMonths: v.optional(v.number()),
     recordRetentionMonths: v.number(),
     updatedAt: v.number(),
   }).index("by_organizationId", ["organizationId"]),
@@ -257,6 +260,9 @@ export const familyTables = {
   familyAnnouncements: defineTable({
     organizationId: v.string(),
     ...announcementFields,
+    // The scheduled notification, until it is sent.
+    notificationId: v.optional(v.id("_scheduled_functions")),
+    notifiedAt: v.optional(v.number()),
     createdByUserId: v.string(),
     createdByName: v.string(),
     updatedAt: v.number(),
@@ -374,6 +380,17 @@ export const familyTables = {
     userId: v.string(),
     avatar: avatarValidator,
   }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
+
+  // One row per phone or browser with notifications turned on.
+  familyPushDevices: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    endpoint: v.string(),
+    p256dh: v.string(),
+    auth: v.string(),
+  })
+    .index("by_organizationId_and_userId", ["organizationId", "userId"])
+    .index("by_endpoint", ["endpoint"]),
 
   familyAnnouncementReads: defineTable({
     organizationId: v.string(),

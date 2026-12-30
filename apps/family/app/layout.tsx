@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { SiteDocument, siteViewport } from "@/components/site-document";
+import { InstallListener } from "@/components/family/use-install";
 import { Spinner } from "@/components/ui/spinner";
 import { pageTitlePrefix } from "@/lib/page-title";
 
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </main>
       }
     >
+      <InstallListener />
       {children}
     </SiteDocument>
   );

@@ -38,9 +38,14 @@ bunx convex env set BETTER_AUTH_TRUSTED_ORIGINS "http://localhost:3000,https://a
 bunx convex env set RESEND_API_KEY re_...
 bunx convex env set RESEND_FROM_EMAIL "System <noreply@example.com>"
 bunx convex env set FAMILY_DATA_KEY "$(openssl rand -base64 48)"
+bunx web-push generate-vapid-keys
+bunx convex env set FAMILY_PUSH_PUBLIC_KEY <public key>
+bunx convex env set FAMILY_PUSH_PRIVATE_KEY <private key>
 ```
 
 `FAMILY_DATA_KEY` encrypts staff data in SESAM FAMILY. Use a separate key for production and keep a backup of it in a password manager. Changing or losing the key makes stored staff data unreadable.
+
+The `FAMILY_PUSH_*` pair sends push notifications from SESAM FAMILY. Without it, staff are not asked to turn them on. Use a separate pair for production. If you change it, everyone has to turn notifications on again.
 
 Set `BETTER_AUTH_TRUSTED_ORIGINS` to a comma-separated list when the app should accept requests from more than one frontend URL. Keep `SITE_URL` set to the canonical URL used in generated links and emails.
 

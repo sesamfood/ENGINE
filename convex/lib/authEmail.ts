@@ -216,11 +216,11 @@ export function createFamilyInvitationEmail(
 ) {
   const firstName = args.name.split(" ")[0];
   const description = args.existingUser
-    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM FAMILY. Log ind med den konto, du allerede har.`
-    : `Vi glæder os til at få dig med på holdet hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM FAMILY, og udfyld dine oplysninger inden din første vagt. Det tager cirka 10 minutter.`;
+    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM FAMILY. Du bruger bare det login, du allerede har.`
+    : `Godt at have dig med hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM FAMILY, og svar på et par hurtige spørgsmål, så er du klar til din første vagt. Åbn helst linket på din telefon. Så viser vi dig også, hvordan du henter appen.`;
   const notice = args.existingUser
-    ? "Har du ikke ventet denne e-mail, kan du ignorere den."
-    : "Hav dit CPR-nummer og dit kontonummer klar. Linket er personligt og udløber om syv dage. Har du ikke ventet denne e-mail, kan du ignorere den.";
+    ? "Var mailen ikke til dig, kan du bare slette den."
+    : "Linket er kun til dig og gælder i syv dage. Var mailen ikke til dig, kan du bare slette den.";
   const actionLabel = args.existingUser ? "Åbn SESAM FAMILY" : "Kom i gang";
 
   return {

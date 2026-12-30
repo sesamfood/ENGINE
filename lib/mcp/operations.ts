@@ -5178,7 +5178,7 @@ export const EXCLUDED_OPERATIONS: readonly ExcludedOperation[] = [
     title: "Ret databeskyttelse i SESAM FAMILY",
     pagePath: "/settings",
     instruction:
-      "Ret dataansvarlig, kontakt og slettefrister under Databeskyttelse i SESAM FAMILY (/settings).",
+      "Ret dataansvarlig, kontakt og slettefrist under Databeskyttelse i SESAM FAMILY (/settings).",
     reason: "Personaledata i SESAM FAMILY er forbeholdt menneskelige brugere.",
   },
 ];

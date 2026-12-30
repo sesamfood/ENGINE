@@ -42,24 +42,21 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
   const { pending, run } = useSave();
   const [controllerName, setControllerName] = useState(initial.controllerName);
   const [privacyContact, setPrivacyContact] = useState(initial.privacyContact);
-  const [payroll, setPayroll] = useState(String(initial.payrollRetentionMonths));
   const [record, setRecord] = useState(String(initial.recordRetentionMonths));
   const values = {
     controllerName: controllerName.trim(),
     privacyContact: privacyContact.trim(),
-    payrollRetentionMonths: Number(payroll),
     recordRetentionMonths: Number(record),
   };
-  const isMonths = (value: number) => Number.isInteger(value) && value >= 1 && value <= 120;
+  const months = values.recordRetentionMonths;
+  const validMonths = Number.isInteger(months) && months >= 1 && months <= 120;
   const problem = !values.controllerName
     ? "Skriv navnet på den dataansvarlige."
     : !values.privacyContact
       ? "Skriv, hvem medarbejderne kan kontakte."
-      : !isMonths(values.payrollRetentionMonths) || !isMonths(values.recordRetentionMonths)
+      : !validMonths
         ? "Skriv et antal måneder mellem 1 og 120."
-        : values.payrollRetentionMonths > values.recordRetentionMonths
-          ? "Løn og CPR kan ikke gemmes længere end resten."
-          : null;
+        : null;
 
   return (
     <div className="grid items-start gap-8 lg:grid-cols-2">
@@ -102,30 +99,20 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
               />
               <FieldDescription>En e-mail, der bliver læst.</FieldDescription>
             </Field>
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="settings-payroll">Slet løn og CPR efter</FieldLabel>
-                <Input
-                  id="settings-payroll"
-                  inputMode="numeric"
-                  value={payroll}
-                  maxLength={3}
-                  onChange={(event) => setPayroll(event.target.value)}
-                />
-                <FieldDescription>Måneder efter ansættelsen er slut.</FieldDescription>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="settings-record">Slet resten efter</FieldLabel>
-                <Input
-                  id="settings-record"
-                  inputMode="numeric"
-                  value={record}
-                  maxLength={3}
-                  onChange={(event) => setRecord(event.target.value)}
-                />
-                <FieldDescription>Måneder efter ansættelsen er slut.</FieldDescription>
-              </Field>
-            </div>
+            <Field>
+              <FieldLabel htmlFor="settings-record">Slet oplysninger efter</FieldLabel>
+              <Input
+                id="settings-record"
+                inputMode="numeric"
+                value={record}
+                maxLength={3}
+                onChange={(event) => setRecord(event.target.value)}
+              />
+              <FieldDescription>
+                Måneder efter ansættelsen er slut. Fødselsdato og telefon bliver slettet
+                med det samme.
+              </FieldDescription>
+            </Field>
           </FieldGroup>
           <Button
             type="submit"
@@ -137,7 +124,7 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
             Gem
           </Button>
           <p id="settings-problem" className="text-sm text-muted-foreground">
-            {problem ?? "Få en jurist til at godkende tekst og frister, før I bruger dem."}
+            {problem ?? "Få en jurist til at godkende tekst og frist, før I bruger dem."}
           </p>
         </form>
       </FamilyPanel>
@@ -146,9 +133,7 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
           ...values,
           controllerName: values.controllerName || "[Dataansvarlig]",
           privacyContact: values.privacyContact || "[kontakt]",
-          ...(isMonths(values.payrollRetentionMonths) && isMonths(values.recordRetentionMonths)
-            ? {}
-            : defaultRetention),
+          ...(validMonths ? {} : defaultRetention),
         }).map((section) => (
           <section key={section.title} className="flex flex-col gap-1">
             <h3 className="font-semibold">{section.title}</h3>
