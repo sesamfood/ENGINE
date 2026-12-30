@@ -36,7 +36,7 @@ export async function setStaffLocation(
   ctx: MutationCtx,
   organizationId: string,
   userId: string,
-  locationId: Id<"locations">,
+  locationId: Id<"locations"> | null,
 ) {
   const member = await getDatabaseAdapter(ctx).findOne<{ role: string }>({
     model: "member",
@@ -53,8 +53,9 @@ export async function setStaffLocation(
     )
     .unique();
   const access = {
-    scope: "selected" as const,
-    locationIds: [locationId],
+    scope: locationId === null ? ("all" as const) : ("selected" as const),
+    locationIds: locationId === null ? [] : [locationId],
+    operatorId: undefined,
     updatedAt: Date.now(),
   };
   if (current) await ctx.db.patch("memberLocationAccess", current._id, access);

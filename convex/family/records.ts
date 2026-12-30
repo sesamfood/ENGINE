@@ -11,6 +11,7 @@ import {
   auditEmployee,
   canManage,
   getEmployee,
+  getLocationName,
   requireFamily,
   requireOwnEmployee,
   type FamilyAuth,
@@ -193,8 +194,8 @@ export const exportData = mutation({
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [location, signoffs, reads, info, log, signature, programs, devices] = await Promise.all([
-      ctx.db.get("locations", employee.locationId),
+    const [locationName, signoffs, reads, info, log, signature, programs, devices] = await Promise.all([
+      getLocationName(ctx, employee),
       ctx.db
         .query("familySignoffs")
         .withIndex("by_organizationId_and_employeeId_and_moduleId", (q) =>
@@ -231,7 +232,7 @@ export const exportData = mutation({
           navn: employee.name,
           email: employee.email,
           titel: employee.title,
-          lokation: location?.name ?? null,
+          lokation: locationName,
           status: employee.status,
           startdato: employee.startDate,
           timerPerUge: employee.hoursPerWeek,

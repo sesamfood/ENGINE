@@ -10,11 +10,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "../_generated/server";
-import {
-  requireAllLocationAccess,
-  requireLocationAccess,
-  resolveStoredLocationScope,
-} from "../lib/auth";
+import { requireAllLocationAccess, resolveStoredLocationScope } from "../lib/auth";
 import { createFamilyInvitationEmail } from "../lib/authEmail";
 import { signInvitation } from "../lib/invitationKey";
 import {
@@ -36,14 +32,17 @@ import { listScopedLocationOptions } from "../locations";
 import { permissionsForRole } from "../../lib/auth-permissions";
 import { journeyProgress, signoffItems, waitingModules } from "../../lib/family/journey";
 import {
+  ALL_LOCATIONS_NAME,
   auditEmployee,
   canManage,
   canTrain,
+  getLocationName,
   getMembers,
   getSettings,
   getUserAvatar,
   personValidator,
   requireDate,
+  requireEmployeeLocation,
   requireManagedEmployee,
   requireFamily,
   requireText,
@@ -92,7 +91,8 @@ const statusValidator = v.union(
 const employmentFields = {
   name: v.string(),
   title: v.string(),
-  locationId: v.id("locations"),
+  // Null means all locations.
+  locationId: v.union(v.id("locations"), v.null()),
   onboarderUserId: v.union(v.string(), v.null()),
   storeLeadUserId: v.union(v.string(), v.null()),
   startDate: v.string(),
@@ -153,7 +153,10 @@ export const list = query({
           id: row._id,
           name: row.name,
           title: row.title,
-          locationName: locationNames.get(row.locationId) ?? "",
+          locationName:
+            row.locationId === null
+              ? ALL_LOCATIONS_NAME
+              : (locationNames.get(row.locationId) ?? ""),
           status: row.status,
           startDate: row.startDate,
           infoSubmitted: row.infoSubmittedAt !== undefined,
@@ -203,8 +206,8 @@ export const get = query({
   handler: async (ctx, args) => {
     const { auth, employee } = await requireTrainee(ctx, args.employeeId);
     const manages = canManage(auth, employee);
-    const [location, members, programs] = await Promise.all([
-      ctx.db.get("locations", employee.locationId),
+    const [locationName, members, programs] = await Promise.all([
+      getLocationName(ctx, employee),
       getMembers(ctx, auth.organizationId),
       loadPrograms(ctx, auth.organizationId),
     ]);
@@ -232,7 +235,7 @@ export const get = query({
           }
         : null,
       title: employee.title,
-      locationName: location?.name ?? "",
+      locationName: locationName ?? "",
       status: employee.status,
       startDate: employee.startDate,
       infoSubmittedAt: employee.infoSubmittedAt ?? null,
@@ -255,6 +258,7 @@ export const formOptions = query({
     ready: v.boolean(),
     canSetUp: v.boolean(),
     locations: v.array(v.object({ id: v.id("locations"), name: v.string() })),
+    canChooseAllLocations: v.boolean(),
     members: v.array(personValidator),
     programs: v.array(
       v.object({
@@ -285,6 +289,7 @@ export const formOptions = query({
       ready: settings !== null && hasDataKey(),
       canSetUp: auth.permissions.has("family.settings"),
       locations,
+      canChooseAllLocations: auth.locationScope.all,
       members: [...members.values()]
         .filter((member) => !member.isKioskAccount)
         .map(({ userId, name }) => ({ userId, name }))
@@ -310,8 +315,10 @@ async function readEmployment(
   args: Infer<typeof employmentValidator>,
   employee?: Doc<"familyEmployees">,
 ) {
-  requireLocationAccess(auth, args.locationId);
-  await requireOrganizationLocation(ctx, auth.organizationId, args.locationId);
+  requireEmployeeLocation(auth, args.locationId);
+  if (args.locationId) {
+    await requireOrganizationLocation(ctx, auth.organizationId, args.locationId);
+  }
   if (!(args.hoursPerWeek >= 0 && args.hoursPerWeek <= 48)) {
     throw new ConvexError("Timer om ugen skal være mellem 0 og 48");
   }
@@ -542,6 +549,9 @@ export const invite = mutation({
       approvedModuleIds: [],
       createdAt: Date.now(),
     });
+    if (member) {
+      await setStaffLocation(ctx, auth.organizationId, member.userId, employment.locationId);
+    }
     await ctx.scheduler.runAfter(0, internal.family.people.sendInvitation, { employeeId });
     await auditEmployee(ctx, auth, employeeId, "invited", "Medarbejderen blev inviteret");
     return employeeId;
@@ -576,7 +586,8 @@ export const getInvitationEmail = internalQuery({
       email: v.string(),
       name: v.string(),
       organizationName: v.string(),
-      locationName: v.string(),
+      // Null for staff at all locations.
+      locationName: v.union(v.string(), v.null()),
       invitationId: v.union(v.string(), v.null()),
     }),
     v.null(),
@@ -589,7 +600,7 @@ export const getInvitationEmail = internalQuery({
         model: "organization",
         where: [{ field: "id", value: employee.organizationId }],
       }),
-      ctx.db.get("locations", employee.locationId),
+      employee.locationId && ctx.db.get("locations", employee.locationId),
     ]);
     if (!organization) return null;
     return {
@@ -597,7 +608,7 @@ export const getInvitationEmail = internalQuery({
       email: employee.email,
       name: employee.name,
       organizationName: organization.name,
-      locationName: location?.name ?? "",
+      locationName: location?.name ?? null,
       invitationId: employee.invitationId ?? null,
     };
   },

@@ -207,7 +207,8 @@ export function createFamilyInvitationEmail(
   args: {
     name: string;
     organizationName: string;
-    locationName: string;
+    // Null for staff at all locations.
+    locationName: string | null;
     url: string;
     // Someone who already has a login only needs the link.
     existingUser: boolean;
@@ -216,8 +217,8 @@ export function createFamilyInvitationEmail(
 ) {
   const firstName = args.name.split(" ")[0];
   const description = args.existingUser
-    ? `Din onboarding hos ${args.organizationName}, ${args.locationName}, ligger klar i SESAM FAMILY. Du bruger bare det login, du allerede har.`
-    : `Godt at have dig med hos ${args.organizationName}, ${args.locationName}. Opret din konto i SESAM FAMILY, og svar på et par hurtige spørgsmål, så er du klar til din første vagt. Åbn helst linket på din telefon. Så viser vi dig også, hvordan du henter appen.`;
+    ? `Din onboarding hos ${args.organizationName}${args.locationName ? `, ${args.locationName},` : ""} ligger klar i SESAM FAMILY. Du bruger bare det login, du allerede har.`
+    : `Godt at have dig med hos ${args.organizationName}${args.locationName ? `, ${args.locationName}` : ""}. Opret din konto i SESAM FAMILY, og svar på et par hurtige spørgsmål, så er du klar til din første vagt. Åbn helst linket på din telefon. Så viser vi dig også, hvordan du henter appen.`;
   const notice = args.existingUser
     ? "Var mailen ikke til dig, kan du bare slette den."
     : "Linket er kun til dig og gælder i syv dage. Var mailen ikke til dig, kan du bare slette den.";

@@ -15,7 +15,8 @@ export type Employment = {
   name: string;
   email: string;
   title: string;
-  locationId: Id<"locations">;
+  /** Null means all locations. */
+  locationId: Id<"locations"> | null;
   onboarderUserId: string | null;
   storeLeadUserId: string | null;
   startDate: string;
@@ -25,6 +26,7 @@ export type Employment = {
 };
 
 const NONE = "none";
+const ALL_LOCATIONS = "all";
 
 export function EmploymentForm({
   options,
@@ -50,8 +52,11 @@ export function EmploymentForm({
     name: initial?.name ?? "",
     email: initial?.email ?? "",
     title: initial?.title ?? "",
-    locationId:
-      initial?.locationId ?? (options.locations.length === 1 ? options.locations[0].id : ""),
+    locationId: initial
+      ? (initial.locationId ?? ALL_LOCATIONS)
+      : options.locations.length === 1
+        ? options.locations[0].id
+        : "",
     onboarderUserId: initial?.onboarderUserId ?? NONE,
     storeLeadUserId: initial?.storeLeadUserId ?? NONE,
     startDate: initial?.startDate ?? "",
@@ -66,6 +71,7 @@ export function EmploymentForm({
   const programs = options.programs.filter(
     ({ id, locationIds }) =>
       id === initial?.programId ||
+      values.locationId === ALL_LOCATIONS ||
       (values.locationId !== "" &&
         (locationIds?.includes(values.locationId as Id<"locations">) ?? true)),
   );
@@ -106,7 +112,8 @@ export function EmploymentForm({
       employment: {
         name: values.name.trim(),
         title: values.title.trim(),
-        locationId: values.locationId as Id<"locations">,
+        locationId:
+          values.locationId === ALL_LOCATIONS ? null : (values.locationId as Id<"locations">),
         onboarderUserId: chosen(values.onboarderUserId),
         storeLeadUserId: chosen(values.storeLeadUserId),
         startDate: values.startDate,
@@ -169,11 +176,16 @@ export function EmploymentForm({
             <FieldLabel htmlFor="employment-locationId">Lokation</FieldLabel>
             <OptionSelect
               id="employment-locationId"
-              options={options.locations.map(({ id, name }) => ({ value: id, label: name }))}
+              options={[
+                ...(options.canChooseAllLocations
+                  ? [{ value: ALL_LOCATIONS, label: "Alle lokationer" }]
+                  : []),
+                ...options.locations.map(({ id, name }) => ({ value: id, label: name })),
+              ]}
               value={values.locationId}
               placeholder="Vælg lokation"
               invalid={Boolean(shown("locationId"))}
-              onChange={(locationId) => set({ locationId: locationId as Id<"locations"> })}
+              onChange={(locationId) => set({ locationId })}
             />
             <FieldError>{shown("locationId")}</FieldError>
           </Field>

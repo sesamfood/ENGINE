@@ -304,7 +304,8 @@ export const familyTables = {
     userId: v.optional(v.string()),
     invitationId: v.optional(v.string()),
     title: v.string(),
-    locationId: v.id("locations"),
+    // Null means all locations.
+    locationId: v.union(v.id("locations"), v.null()),
     onboarderUserId: v.optional(v.string()),
     storeLeadUserId: v.optional(v.string()),
     // Without it, the employee follows the oldest plan at the location.
