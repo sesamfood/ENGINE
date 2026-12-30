@@ -11,11 +11,13 @@ export const MAX_LESSONS = 30;
 /** Enough for every module and lesson, plus the ones deleted since. */
 export const MAX_SIGNOFFS = 2_000;
 
-/** Whether staff at the location can take the course. */
-export function isOpenAt(course: Course, locationId: Id<"locations">) {
+/** Whether staff at the location can take the course. Null means all locations. */
+export function isOpenAt(course: Course, locationId: Id<"locations"> | null) {
   return (
     course.status === "published" &&
-    (course.locationIds === null || course.locationIds.includes(locationId))
+    (course.locationIds === null ||
+      locationId === null ||
+      course.locationIds.includes(locationId))
   );
 }
 
@@ -33,7 +35,7 @@ export function isOpenFor(auth: FamilyAuth, course: Course) {
 export async function isTrainingOpen(
   ctx: Ctx,
   training: Doc<"familyModules">,
-  locationId: Id<"locations">,
+  locationId: Id<"locations"> | null,
 ) {
   if (!training.courseId) return true;
   const course = await ctx.db.get("familyCourses", training.courseId);

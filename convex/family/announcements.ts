@@ -303,7 +303,9 @@ export const readStatus = query({
       employees.flatMap((employee) =>
         employee.status === "active" &&
         employee.userId &&
-        (row.locationIds === null || row.locationIds.includes(employee.locationId))
+        (row.locationIds === null ||
+          employee.locationId === null ||
+          row.locationIds.includes(employee.locationId))
           ? [[employee.userId, employee.name] as const]
           : [],
       ),

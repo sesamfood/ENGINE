@@ -4,6 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
   getOrganizationFromDatabase,
+  requireAllLocationAccess,
   requireFeatureEnabled,
   requireLocationAccess,
   type OrganizationAuth,
@@ -110,11 +111,28 @@ export async function getEmployee(
   return employee;
 }
 
+/** Only someone with access to all locations handles staff at all locations. */
+export function requireEmployeeLocation(
+  auth: FamilyAuth,
+  locationId: Doc<"familyEmployees">["locationId"],
+) {
+  if (locationId === null) requireAllLocationAccess(auth);
+  else requireLocationAccess(auth, locationId);
+}
+
+export const ALL_LOCATIONS_NAME = "Alle lokationer";
+
+export async function getLocationName(ctx: Ctx, employee: Doc<"familyEmployees">) {
+  if (employee.locationId === null) return ALL_LOCATIONS_NAME;
+  return (await ctx.db.get("locations", employee.locationId))?.name ?? null;
+}
+
 /** May manage the person: invite, plan, change and end the employment. */
 export function canManage(auth: FamilyAuth, employee: Doc<"familyEmployees">) {
   return (
     auth.permissions.has("family.people") &&
-    (auth.locationScope.all || auth.locationScope.ids.has(employee.locationId))
+    (auth.locationScope.all ||
+      (employee.locationId !== null && auth.locationScope.ids.has(employee.locationId)))
   );
 }
 
@@ -136,7 +154,7 @@ export async function requireManagedEmployee(
   const auth = await requireFamily(ctx, "family.people");
   if (!auth.permissions.has(permission)) throw new ConvexError("Du har ikke adgang");
   const employee = await getEmployee(ctx, auth, employeeId);
-  requireLocationAccess(auth, employee.locationId);
+  requireEmployeeLocation(auth, employee.locationId);
   return { auth, employee };
 }
 

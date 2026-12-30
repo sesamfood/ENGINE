@@ -230,7 +230,8 @@ const MAX_PLANNED_SHIFTS = 400;
 async function loadShiftDays(ctx: Ctx, employee: Doc<"familyEmployees">) {
   const { scheduleEmployeeId, organizationId, startDate } = employee;
   if (!scheduleEmployeeId) return [];
-  const location = await ctx.db.get("locations", employee.locationId);
+  const location =
+    employee.locationId && (await ctx.db.get("locations", employee.locationId));
   const timeZone = await resolveTimeZone(ctx, organizationId, location ?? undefined);
   const shifts = await ctx.db
     .query("scheduledShifts")

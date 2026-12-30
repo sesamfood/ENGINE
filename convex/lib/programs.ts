@@ -30,8 +30,12 @@ export async function loadModules(ctx: Ctx, organizationId: string) {
 /** The plan from before there could be more than one has no name. */
 export const programName = (program: Program) => program.name ?? "Onboardingplan";
 
-export function isProgramOpenAt(program: Program, locationId: Id<"locations">) {
-  return !program.template && (program.locationIds?.includes(locationId) ?? true);
+/** Null means all locations. */
+export function isProgramOpenAt(program: Program, locationId: Id<"locations"> | null) {
+  return (
+    !program.template &&
+    (locationId === null || (program.locationIds?.includes(locationId) ?? true))
+  );
 }
 
 /** The same for users without an employment, who go by the locations they have access to. */
