@@ -164,10 +164,7 @@ export function InfoWizard({
       }
     >
       {step === "birthDate" ? (
-        <BirthDateInput
-          {...field("birthDate")}
-          hint={errors.birthDate ? undefined : longDayText(answers.birthDate)}
-        />
+        <BirthDateInput {...field("birthDate")} />
       ) : null}
       {step === "phone" ? (
         <PhoneInput

@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import Image from "next/image";
 import { useState } from "react";
 import { InvitationCard } from "@/components/auth/invitation-card";
 import { useSignup } from "@/components/auth/use-signup";
@@ -24,6 +25,7 @@ export function FamilySignup({
   invitationKey,
   email,
   invitedName,
+  organization,
   redirectTo,
 }: {
   invitationId: string;
@@ -32,6 +34,7 @@ export function FamilySignup({
   email: string;
   /** What the manager wrote. The employee can correct it. */
   invitedName: string;
+  organization?: { name: string; wideLogoUrl: string | null };
   redirectTo: string;
 }) {
   const { data: session, isPending } = authClient.useSession();
@@ -72,6 +75,23 @@ export function FamilySignup({
         : undefined;
   const shown = attempted ? problem : undefined;
 
+  const welcome = organization?.wideLogoUrl ? (
+    <>
+      Velkommen til
+      <Image
+        src={organization.wideLogoUrl}
+        unoptimized
+        priority
+        alt={organization.name}
+        width={320}
+        height={80}
+        className="mx-auto mt-2 h-20 w-auto max-w-full object-contain"
+      />
+    </>
+  ) : (
+    `Velkommen til ${organization?.name ?? "SESAM FAMILY"}`
+  );
+
   function go(to: number) {
     setAttempted(false);
     setIndex(to);
@@ -94,7 +114,7 @@ export function FamilySignup({
       cover={step === "start"}
       title={
         step === "start"
-          ? "Lad os få dig klar"
+          ? welcome
           : step === "name"
             ? invitedName
               ? "Staver vi rigtigt?"

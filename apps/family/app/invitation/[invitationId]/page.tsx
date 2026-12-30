@@ -48,6 +48,7 @@ export default async function InvitationPage({
         invitationKey={key}
         email={linkStatus.email}
         invitedName={linkStatus.name ?? ""}
+        organization={linkStatus.organization}
         redirectTo="/welcome"
       />
     );

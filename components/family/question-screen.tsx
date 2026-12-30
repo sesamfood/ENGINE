@@ -33,7 +33,7 @@ export function QuestionScreen({
   /** Percent. The bar is hidden without it. */
   progress?: number;
   exit?: ReactNode;
-  title: string;
+  title: ReactNode;
   /** The first screen, with a title like the cover of a lesson. */
   cover?: boolean;
   /** The buttons. A submit button answers the question. */
@@ -92,7 +92,10 @@ export function QuestionScreen({
       </div>
       <div key={step} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
-          className="mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6 sm:pt-16"
+          className={cn(
+            "mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6",
+            cover ? "my-auto text-center" : "sm:pt-16",
+          )}
         >
           <h1
             ref={heading}

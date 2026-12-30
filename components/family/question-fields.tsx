@@ -6,6 +6,15 @@ import { QuestionHelp, QuestionInput } from "@/components/family/question-screen
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { dateTimeFormatter } from "@/lib/date";
 
 type FieldProps = {
   value: string;
@@ -14,11 +23,11 @@ type FieldProps = {
   error?: string;
 };
 
-const dateParts = [
-  { label: "Dag", placeholder: "DD", length: 2, autoComplete: "bday-day" },
-  { label: "Måned", placeholder: "MM", length: 2, autoComplete: "bday-month" },
-  { label: "År", placeholder: "ÅÅÅÅ", length: 4, autoComplete: "bday-year" },
-] as const;
+const monthName = dateTimeFormatter("da-DK", { timeZone: "UTC", month: "long" });
+const months = Array.from({ length: 12 }, (_, index) => ({
+  value: String(index + 1).padStart(2, "0"),
+  label: monthName.format(Date.UTC(2000, index)),
+}));
 
 /** A whole date that was pasted, as day, month and year. */
 function pastedDate(text: string) {
@@ -28,77 +37,134 @@ function pastedDate(text: string) {
   return danish ? danish.slice(1) : null;
 }
 
-/** Three boxes for the number keypad. The next one takes over when a box is full. */
-export function BirthDateInput({ value, onChange, hint, error }: FieldProps) {
-  const [parts, setParts] = useState(() => (value ? value.split("-").reverse() : ["", "", ""]));
-  const inputs = useRef<(HTMLInputElement | null)[]>([]);
+/** Day, month and year. A full day opens the months, and a month moves on to the year. */
+export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hint">) {
+  const [[day, month, year], setParts] = useState(() =>
+    value ? value.split("-").reverse() : ["", "", ""],
+  );
+  const [open, setOpen] = useState(false);
+  const picked = useRef(false);
+  const monthRef = useRef<HTMLButtonElement>(null);
+  const yearRef = useRef<HTMLInputElement>(null);
 
   function save(next: string[]) {
     setParts(next);
-    const [day, month, year] = next;
-    onChange(
-      day && month && year.length === 4
-        ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
-        : "",
-    );
+    onChange(next[0] && next[1] && next[2].length === 4 ? [...next].reverse().join("-") : "");
   }
 
-  function change(index: number, typed: string, deleting: boolean) {
-    const pasted = pastedDate(typed.trim());
-    if (pasted) {
-      save(pasted.map((part, at) => part.padStart(dateParts[at].length, "0")));
-      inputs.current[2]?.focus();
-      return;
-    }
-    const { length } = dateParts[index];
-    const digits = typed.replace(/\D/g, "").slice(0, length);
-    // No day starts with 4 and no month with 2, and a dot or space ends the part.
-    const complete =
-      digits.length === length ||
-      (index < 2 && digits !== "" && (Number(digits) > (index ? 1 : 3) || /\D$/.test(typed)));
-    const leaves = complete && index < 2 && !deleting;
-    save(parts.map((part, at) => (at !== index ? part : leaves ? digits.padStart(2, "0") : digits)));
-    if (leaves) inputs.current[index + 1]?.focus();
+  function openMonths() {
+    picked.current = false;
+    setOpen(true);
   }
+
+  /** True if the text was a whole date. */
+  function paste(text: string) {
+    const date = pastedDate(text.trim());
+    if (!date) return false;
+    save(date.map((part) => part.padStart(2, "0")));
+    yearRef.current?.focus();
+    return true;
+  }
+
+  function changeDay(typed: string, deleting: boolean) {
+    if (paste(typed)) return;
+    const digits = typed.replace(/\D/g, "").slice(0, 2);
+    // No day starts with 4, and a dot or space ends it.
+    const complete =
+      !deleting &&
+      digits !== "" &&
+      (digits.length === 2 || Number(digits) > 3 || /\D$/.test(typed));
+    save([complete ? digits.padStart(2, "0") : digits, month, year]);
+    if (complete && !month) openMonths();
+  }
+
+  const shared = {
+    appearance: "question",
+    inputMode: "numeric",
+    enterKeyHint: "next",
+    "aria-describedby": "question-help",
+    "aria-invalid": Boolean(error),
+    onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.target.select(),
+  } as const;
 
   return (
     <Field data-invalid={Boolean(error)}>
       <div className="flex gap-2">
-        {dateParts.map(({ label, placeholder, length, autoComplete }, index) => (
-          <div key={label} className={length === 4 ? "min-w-0 flex-3" : "min-w-0 flex-2"}>
-            <Input
-              ref={(input) => {
-                inputs.current[index] = input;
-              }}
+        <div className="min-w-0 flex-2">
+          <Input
+            {...shared}
+            data-question-input
+            autoFocus
+            autoComplete="bday-day"
+            placeholder="DD"
+            aria-label="Dag"
+            value={day}
+            onChange={(event) =>
+              changeDay(
+                event.target.value,
+                (event.nativeEvent as InputEvent).inputType?.startsWith("delete") ?? false,
+              )
+            }
+            // Leaving with one digit, like 3, is the 3rd.
+            onBlur={() => day.length === 1 && save([day.padStart(2, "0"), month, year])}
+          />
+        </div>
+        <div className="min-w-0 flex-5">
+          <Select
+            items={months}
+            value={month || null}
+            open={open}
+            onOpenChange={(next) => (next ? openMonths() : setOpen(false))}
+            onValueChange={(next) => {
+              if (!next) return;
+              picked.current = true;
+              save([day, next, year]);
+            }}
+          >
+            <SelectTrigger
+              ref={monthRef}
               appearance="question"
-              data-question-input
-              autoFocus={index === 0}
-              inputMode="numeric"
-              enterKeyHint="next"
-              autoComplete={autoComplete}
-              placeholder={placeholder}
-              aria-label={label}
+              aria-label="Måned"
               aria-describedby="question-help"
               aria-invalid={Boolean(error)}
-              value={parts[index]}
-              onFocus={(event) => event.target.select()}
-              onChange={(event) =>
-                change(
-                  index,
-                  event.target.value,
-                  (event.nativeEvent as InputEvent).inputType?.startsWith("delete") ?? false,
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key !== "Backspace" || parts[index] || !index) return;
-                event.preventDefault();
-                inputs.current[index - 1]?.focus();
-              }}
-            />
-          </div>
-        ))}
+            >
+              <SelectValue placeholder="Måned" />
+            </SelectTrigger>
+            <SelectContent
+              alignItemWithTrigger={false}
+              finalFocus={() => (picked.current ? yearRef.current : monthRef.current)}
+            >
+              <SelectGroup>
+                {months.map(({ value: number, label }) => (
+                  <SelectItem key={number} value={number}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-0 flex-3">
+          <Input
+            {...shared}
+            ref={yearRef}
+            autoComplete="bday-year"
+            placeholder="ÅÅÅÅ"
+            aria-label="År"
+            value={year}
+            onChange={(event) => {
+              const typed = event.target.value;
+              if (!paste(typed)) save([day, month, typed.replace(/\D/g, "").slice(0, 4)]);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Backspace" || year) return;
+              event.preventDefault();
+              monthRef.current?.focus();
+            }}
+          />
+        </div>
       </div>
-      <QuestionHelp hint={hint} error={error} />
+      <QuestionHelp error={error} />
     </Field>
   );
 }

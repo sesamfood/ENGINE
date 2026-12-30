@@ -44,7 +44,7 @@ export function FamilyWelcome() {
     <div className="relative flex h-dvh flex-col overflow-hidden bg-background">
       <Celebration
         plain
-        title="Du er på holdet"
+        title="Velkommen i familien"
         actions={
           <Button type="button" size="lg" appearance="raised" className="w-full" onClick={goHome}>
             Kom indenfor

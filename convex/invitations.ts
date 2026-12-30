@@ -2,7 +2,7 @@ import type { Invitation } from "better-auth/plugins/organization";
 import type { User } from "better-auth";
 import { v, type Infer } from "convex/values";
 import { getDatabaseAdapter } from "./auth";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { action } from "./_generated/server";
 import { isInvitationKey } from "./lib/invitationKey";
 import { STAFF_ROLE } from "./family/lifecycle";
@@ -16,6 +16,10 @@ const invitationLinkStatusValidator = v.union(
     isFamily: v.boolean(),
     // Only for someone who opened the link in the e-mail.
     name: v.optional(v.string()),
+    // Who the invitation is from. Only for invites to SESAM FAMILY.
+    organization: v.optional(
+      v.object({ name: v.string(), wideLogoUrl: v.union(v.string(), v.null()) }),
+    ),
   }),
   v.object({ status: v.literal("expired"), isFamily: v.boolean() }),
   v.object({ status: v.literal("unavailable") }),
@@ -64,6 +68,14 @@ export const getLinkStatus = action({
       where: [{ field: "email", value: invitation.email.toLowerCase() }],
     });
 
+    const { organizationId } = invitation;
+    const [organization, branding] = isFamily
+      ? await Promise.all([
+          ctx.runQuery(components.betterAuth.lookup.organization, { organizationId }),
+          ctx.runQuery(internal.organization.getBrandingForEmail, { organizationId }),
+        ])
+      : [null, null];
+
     const name: string | null =
       isFamily && args.key && (await isInvitationKey(args.invitationId, args.key))
         ? await ctx.runQuery(internal.family.lifecycle.getInvitedName, {
@@ -77,6 +89,14 @@ export const getLinkStatus = action({
       hasAccount: user !== null,
       isFamily,
       ...(name ? { name } : {}),
+      ...(organization
+        ? {
+            organization: {
+              name: organization.name,
+              wideLogoUrl: branding?.wideLogoUrl ?? null,
+            },
+          }
+        : {}),
     };
   },
 });
