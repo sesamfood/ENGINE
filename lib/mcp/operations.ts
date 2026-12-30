@@ -1934,7 +1934,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     id: "count.openAdHoc",
     group: "count",
     title: "Åbn ekstra Count",
-    description: "Åbner et ekstra Count-vindue på en lokation uden for den faste plan.",
+    description: "Åbner en ekstra Count på en lokation uden for den faste plan. Den erstatter ikke den planlagte Count; brug count.openScheduled for at åbne månedens Count før tid.",
     convexKind: "mutation",
     effect: "write",
     ref: api.count.openAdHocCount,
@@ -1944,6 +1944,28 @@ export const OPERATIONS: readonly OperationDefinition[] = [
       .strict(),
     feature: "count",
     requiredPermissions: ["count.manage"],
+  },
+  {
+    id: "count.openScheduled",
+    group: "count",
+    title: "Åbn planlagt Count før tid",
+    description:
+      "Åbner den planlagte Count (fx månedens Count) på én lokation, før Count-vinduet åbner. Hent periodKey med count.getState, og brug kun operationen, når canOpenEarly er true. Er perioden allerede registreret før vinduet, bliver den registrering til en ekstra Count, og en ny, tom Count åbnes for perioden.",
+    convexKind: "mutation",
+    effect: "write",
+    ref: api.count.openScheduledCount,
+    convexRefName: "api.count.openScheduledCount",
+    inputSchema: z
+      .object({
+        locationId: locationField,
+        periodKey: z.string().describe("periodKey fra count.getState, fx 2026-12."),
+      })
+      .strict(),
+    feature: "count",
+    requiredPermissions: ["count.manage"],
+    destructive: true,
+    destructiveWarning:
+      "Den planlagte Count åbnes nu. Er perioden allerede registreret før Count-vinduet, bliver den registrering permanent til en ekstra Count. Mængder og lager bevares.",
   },
   {
     id: "count.cancelAdHoc",
@@ -4420,7 +4442,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     group: "count",
     title: "Hent Count-status",
     description:
-      "Viser, om en lokations Count er åben, Count-vinduets tider, fremdrift pr. område, og hvornår og af hvem den aktuelle Count blev indsendt.",
+      "Viser, om en lokations Count er åben, Count-vinduets tider, fremdrift pr. område, om den planlagte Count kan åbnes før tid (canOpenEarly), og hvornår og af hvem den aktuelle Count blev indsendt.",
     convexKind: "query",
     effect: "read",
     ref: api.count.getCountState,

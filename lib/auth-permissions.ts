@@ -71,7 +71,7 @@ export const permissionCatalog = [
       { id: "count.shrinkage", label: "Se svind" },
       {
         id: "count.manage",
-        label: "Åbne ekstra Counts, tilføje glemte produkter og udligne lager med ingredienser",
+        label: "Åbne ekstra Counts og planlagte Counts før tid, tilføje glemte produkter og udligne lager med ingredienser",
       },
     ],
   },

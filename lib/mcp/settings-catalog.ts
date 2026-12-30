@@ -613,7 +613,7 @@ export const SETTINGS_CATALOG: readonly SettingsSectionDefinition[] = [
         type: "boolean",
         description: "Tillader at lokationer kan gennemføre Count uden for det planlagte Count-vindue.",
         defaultValue: false,
-        guidance: "Hold false for ensartede opgørelsestidspunkter; brug ekstra Counts til enkeltstående undtagelser.",
+        guidance: "Hold false for ensartede opgørelsestidspunkter; brug ekstra Counts til enkeltstående undtagelser. Når den er true, gælder en Count registreret før vinduet som periodens Count; count.openScheduled kan åbne perioden igen.",
       },
       {
         name: "lockOtherFeaturesDuringCount",

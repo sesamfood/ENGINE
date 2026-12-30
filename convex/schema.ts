@@ -2393,6 +2393,8 @@ export default defineSchema({
     status: v.union(v.literal("open"), v.literal("submitted")),
     // Extra Count opened outside the schedule; it never fulfils a period.
     adHoc: v.optional(v.boolean()),
+    // Scheduled Count a manager opened before its window; it still fulfils its period.
+    openedEarly: v.optional(v.boolean()),
     completedCountAreaIds: v.optional(v.array(v.id("countAreas"))),
     submittedAt: v.optional(v.number()),
     submittedByName: v.optional(v.string()),

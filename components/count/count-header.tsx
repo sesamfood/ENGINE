@@ -1,12 +1,14 @@
 "use client";
 
-import { CheckCircle2Icon, ClipboardListIcon } from "lucide-react";
+import { CheckCircle2Icon, ClipboardListIcon, LockIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { useKiosk, usePermission } from "@/components/app-shell";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { LocationField } from "@/components/location-field";
 import type { Id } from "@/convex/_generated/dataModel";
+import { OpenScheduledCount } from "@/components/count/open-scheduled-count";
 import { useCountState } from "@/components/count/count-state-provider";
 import { setCountLocation } from "@/lib/count-prefs";
 import { dateTimeFormatter } from "@/lib/date";
@@ -84,6 +86,10 @@ export function CountHeader() {
   const { organizationId, locations, isLocked, lockedName, locationId, state } =
     useCountState();
 
+  const kiosk = useKiosk();
+  const canManage = usePermission("count.manage");
+  const canOpenEarly =
+    canManage && !kiosk?.kioskModeEnabled && state?.canOpenEarly;
   const submitted = state?.count?.status === "submitted";
   const statusDescription = state?.count?.submittedAt
     ? `Registreret ${dateTimeFormatter("da-DK", { dateStyle: "short", timeStyle: "short", timeZone: state.timeZone }).format(state.count.submittedAt)}${state.count.submittedByName ? ` af ${state.count.submittedByName}` : ""}.`
@@ -124,6 +130,32 @@ export function CountHeader() {
           <AlertTitle>Count er registreret</AlertTitle>
           <AlertDescription>{statusDescription}</AlertDescription>
         </Alert>
+      ) : null}
+
+      {pathname === "/count" && canOpenEarly && !submitted ? (
+        <Alert>
+          <LockIcon />
+          <AlertTitle>Count-vinduet er lukket</AlertTitle>
+          <AlertDescription>
+            Count åbner{" "}
+            {dateTimeFormatter("da-DK", {
+              dateStyle: "short",
+              timeStyle: "short",
+              timeZone: state.timeZone,
+            }).format(state.opensAt)}
+            .
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {pathname === "/count" && canOpenEarly && locationId ? (
+        <OpenScheduledCount
+          key={`${locationId}:${state.periodKey}:${submitted}`}
+          locationId={locationId}
+          periodKey={state.periodKey}
+          periodLabel={formatPeriod(state.periodKey)}
+          replacesRegistered={submitted}
+        />
       ) : null}
     </div>
   );

@@ -1381,6 +1381,32 @@ export function CountSheet() {
     });
   }, [activeCountAreaId, locationId, products]);
 
+  // Unsaved quantities belong to the Count they were entered in, not to one that replaces it.
+  const countId = state?.count?.id;
+  const lastCountIds = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!locationId || !countId) return;
+    const lastCountId = lastCountIds.current.get(locationId);
+    lastCountIds.current.set(locationId, countId);
+    if (!lastCountId || lastCountId === countId) return;
+    const ofLocation = (key: string) => key.startsWith(`${locationId}:`);
+    for (const [key, timer] of timers.current) {
+      if (!ofLocation(key)) continue;
+      window.clearTimeout(timer);
+      timers.current.delete(key);
+    }
+    for (const values of [pendingValues.current, inFlight.current]) {
+      for (const key of values.keys()) if (ofLocation(key)) values.delete(key);
+    }
+    setOverrides((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([key]) => !ofLocation(key)),
+      ),
+    );
+    setQuantitySaveFailed(false);
+    setHasEditedQuantities(false);
+  }, [countId, locationId]);
+
   const persistQuantity = useCallback(
     async (key: string) => {
       const timer = timers.current.get(key);

@@ -105,6 +105,7 @@ const countStateValidator = v.object({
   isOpen: v.boolean(),
   outsideWindowAllowed: v.boolean(),
   adHoc: v.boolean(),
+  canOpenEarly: v.boolean(),
   count: v.union(countSummaryValidator, v.null()),
 });
 
@@ -279,6 +280,30 @@ function windowIsOpen(
   );
 }
 
+// A Count registered before its window opened may be replaced; one from the window may not.
+function canOpenScheduledCount(
+  now: number,
+  window: {
+    opensAt: number;
+    closesAt: number;
+    requireCountBeforeOpening: boolean;
+    allowOutsideWindow: boolean;
+  },
+  count: Doc<"counts"> | null,
+  hasSubmitted: boolean,
+) {
+  if (count?.status === "submitted") {
+    return (count.submittedAt ?? 0) < window.opensAt;
+  }
+  return (
+    !count?.adHoc &&
+    !count?.openedEarly &&
+    !window.allowOutsideWindow &&
+    hasSubmitted &&
+    !windowIsOpen(now, window)
+  );
+}
+
 function requireCountSchedule(
   schedule:
     | { type: "monthly"; day: number }
@@ -430,6 +455,7 @@ async function getWritableCount(
   );
   if (
     !count?.adHoc &&
+    !count?.openedEarly &&
     !window.allowOutsideWindow &&
     !windowIsOpen(now, window) &&
     (await hasSubmittedCount(ctx, args.organizationId, args.location._id))
@@ -699,11 +725,13 @@ export const getCountState = query({
             : null,
       isOpen:
         adHoc ||
+        count?.openedEarly === true ||
         window.allowOutsideWindow ||
         !hasSubmitted ||
         windowIsOpen(args.now, window),
       outsideWindowAllowed: window.allowOutsideWindow,
       adHoc,
+      canOpenEarly: canOpenScheduledCount(args.now, window, count, hasSubmitted),
       count: count
         ? {
             id: count._id,
@@ -1412,7 +1440,8 @@ export const openAdHocCount = mutation({
     }
     if (
       count?.status !== "submitted" &&
-      (window.allowOutsideWindow ||
+      (count?.openedEarly ||
+        window.allowOutsideWindow ||
         !hasSubmitted ||
         windowIsOpen(now, window))
     ) {
@@ -1482,6 +1511,83 @@ export const openAdHocCount = mutation({
       entityId: countId,
       locationId: location._id,
       summary: "Ekstra Count åbnet",
+    });
+    return null;
+  },
+});
+
+export const openScheduledCount = mutation({
+  args: {
+    locationId: v.id("locations"),
+    // The period the user confirmed, so a late confirmation cannot open the next one.
+    periodKey: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const auth = await requirePermission(ctx, "count.manage");
+    if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
+    const { organizationId } = auth;
+    requireLocationAccess(auth, args.locationId);
+    const location = await requireLocation(
+      ctx,
+      organizationId,
+      args.locationId,
+    );
+    const now = Date.now();
+    const [{ window, count }, hasSubmitted] = await Promise.all([
+      getCurrentCount(ctx, organizationId, location, now),
+      hasSubmittedCount(ctx, organizationId, location._id),
+    ]);
+    if (count?.adHoc) {
+      throw new ConvexError(
+        "Registrér eller annullér den åbne ekstra Count først",
+      );
+    }
+    if (window.periodKey !== args.periodKey) {
+      throw new ConvexError(
+        "Count-perioden har ændret sig. Hent Count igen, og prøv igen",
+      );
+    }
+    if (!canOpenScheduledCount(now, window, count, hasSubmitted)) {
+      throw new ConvexError(
+        count?.status === "submitted"
+          ? "Count er allerede registreret"
+          : "Count er allerede åben",
+      );
+    }
+    if (count?.status === "submitted") {
+      await ctx.db.patch("counts", count._id, {
+        periodKey: `adhoc-${count.submittedAt ?? now}`,
+        adHoc: true,
+        openedEarly: undefined,
+      });
+      await recordAudit(ctx, auth, {
+        action: "count.convertedToAdHoc",
+        entityTable: "counts",
+        entityId: count._id,
+        locationId: location._id,
+        summary: `Registreret Count for ${args.periodKey} ændret til ekstra Count`,
+      });
+    }
+    let countId = count?.status === "open" ? count._id : null;
+    if (countId) {
+      await ctx.db.patch("counts", countId, { openedEarly: true });
+    } else {
+      countId = await ctx.db.insert("counts", {
+        organizationId,
+        locationId: location._id,
+        periodKey: window.periodKey,
+        status: "open",
+        openedEarly: true,
+        createdBy: auth.userIdentifier,
+      });
+    }
+    await recordAudit(ctx, auth, {
+      action: "count.scheduledOpened",
+      entityTable: "counts",
+      entityId: countId,
+      locationId: location._id,
+      summary: `Planlagt Count for ${args.periodKey} åbnet før tid`,
     });
     return null;
   },
