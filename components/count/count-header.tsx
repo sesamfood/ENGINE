@@ -2,7 +2,7 @@
 
 import { CheckCircle2Icon, ClipboardListIcon, LockIcon } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { usePermission } from "@/components/app-shell";
+import { useKiosk, usePermission } from "@/components/app-shell";
 import { AppPageHeader, PageTitle } from "@/components/app-page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -86,7 +86,10 @@ export function CountHeader() {
   const { organizationId, locations, isLocked, lockedName, locationId, state } =
     useCountState();
 
-  const canOpenEarly = usePermission("count.manage") && state?.canOpenEarly;
+  const kiosk = useKiosk();
+  const canManage = usePermission("count.manage");
+  const canOpenEarly =
+    canManage && !kiosk?.kioskModeEnabled && state?.canOpenEarly;
   const submitted = state?.count?.status === "submitted";
   const statusDescription = state?.count?.submittedAt
     ? `Registreret ${dateTimeFormatter("da-DK", { dateStyle: "short", timeStyle: "short", timeZone: state.timeZone }).format(state.count.submittedAt)}${state.count.submittedByName ? ` af ${state.count.submittedByName}` : ""}.`
@@ -147,7 +150,7 @@ export function CountHeader() {
 
       {pathname === "/count" && canOpenEarly && locationId ? (
         <OpenScheduledCount
-          key={locationId}
+          key={`${locationId}:${state.periodKey}:${submitted}`}
           locationId={locationId}
           periodKey={state.periodKey}
           periodLabel={formatPeriod(state.periodKey)}

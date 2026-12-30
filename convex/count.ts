@@ -1525,6 +1525,7 @@ export const openScheduledCount = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const auth = await requirePermission(ctx, "count.manage");
+    if (auth.kioskModeEnabled) throw new ConvexError("Du har ikke adgang");
     const { organizationId } = auth;
     requireLocationAccess(auth, args.locationId);
     const location = await requireLocation(
@@ -1556,8 +1557,9 @@ export const openScheduledCount = mutation({
     }
     if (count?.status === "submitted") {
       await ctx.db.patch("counts", count._id, {
-        periodKey: `adhoc-${count.submittedAt}`,
+        periodKey: `adhoc-${count.submittedAt ?? now}`,
         adHoc: true,
+        openedEarly: undefined,
       });
       await recordAudit(ctx, auth, {
         action: "count.convertedToAdHoc",
