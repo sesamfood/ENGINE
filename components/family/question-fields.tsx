@@ -39,17 +39,24 @@ function pastedDate(text: string) {
 
 /** Day, month and year. A full day opens the months, and a month moves on to the year. */
 export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hint">) {
-  const [[day, month, year], setParts] = useState(() =>
-    value ? value.split("-").reverse() : ["", "", ""],
-  );
+  const [parts, setParts] = useState(() => (value ? value.split("-").reverse() : ["", "", ""]));
+  const [day, month, year] = parts;
+  // Blur and autofill can come before the next render, so changes build on this.
+  const latest = useRef(parts);
   const [open, setOpen] = useState(false);
   const picked = useRef(false);
   const monthRef = useRef<HTMLButtonElement>(null);
   const yearRef = useRef<HTMLInputElement>(null);
 
-  function save(next: string[]) {
+  function save(index: number, part: string) {
+    saveAll(latest.current.map((old, at) => (at === index ? part : old)));
+  }
+
+  function saveAll(next: string[]) {
+    latest.current = next;
     setParts(next);
-    onChange(next[0] && next[1] && next[2].length === 4 ? [...next].reverse().join("-") : "");
+    const [d, m, y] = next;
+    onChange(d && m && y.length === 4 ? `${y}-${m}-${d.padStart(2, "0")}` : "");
   }
 
   function openMonths() {
@@ -61,7 +68,8 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
   function paste(text: string) {
     const date = pastedDate(text.trim());
     if (!date) return false;
-    save(date.map((part) => part.padStart(2, "0")));
+    // Rendered first, so the focus selects the new year.
+    flushSync(() => saveAll(date.map((part) => part.padStart(2, "0"))));
     yearRef.current?.focus();
     return true;
   }
@@ -74,8 +82,8 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
       !deleting &&
       digits !== "" &&
       (digits.length === 2 || Number(digits) > 3 || /\D$/.test(typed));
-    save([complete ? digits.padStart(2, "0") : digits, month, year]);
-    if (complete && !month) openMonths();
+    save(0, complete ? digits.padStart(2, "0") : digits);
+    if (complete && !latest.current[1]) openMonths();
   }
 
   const shared = {
@@ -88,7 +96,7 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
   } as const;
 
   return (
-    <Field data-invalid={Boolean(error)}>
+    <Field data-invalid={Boolean(error)} aria-labelledby="question-title">
       <div className="flex gap-2">
         <div className="min-w-0 flex-2">
           <Input
@@ -106,7 +114,7 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
               )
             }
             // Leaving with one digit, like 3, is the 3rd.
-            onBlur={() => day.length === 1 && save([day.padStart(2, "0"), month, year])}
+            onBlur={() => latest.current[0].length === 1 && save(0, `0${latest.current[0]}`)}
           />
         </div>
         <div className="min-w-0 flex-5">
@@ -115,10 +123,10 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
             value={month || null}
             open={open}
             onOpenChange={(next) => (next ? openMonths() : setOpen(false))}
-            onValueChange={(next) => {
+            onValueChange={(next, { reason }) => {
               if (!next) return;
-              picked.current = true;
-              save([day, next, year]);
+              save(1, next);
+              picked.current = reason === "item-press";
             }}
           >
             <SelectTrigger
@@ -132,6 +140,11 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
             </SelectTrigger>
             <SelectContent
               alignItemWithTrigger={false}
+              // During the tap, because iPhones only open the keyboard then. The month has just
+              // taken the focus itself.
+              onClick={() => {
+                if (picked.current) yearRef.current?.focus();
+              }}
               finalFocus={() => (picked.current ? yearRef.current : monthRef.current)}
             >
               <SelectGroup>
@@ -154,7 +167,7 @@ export function BirthDateInput({ value, onChange, error }: Omit<FieldProps, "hin
             value={year}
             onChange={(event) => {
               const typed = event.target.value;
-              if (!paste(typed)) save([day, month, typed.replace(/\D/g, "").slice(0, 4)]);
+              if (!paste(typed)) save(2, typed.replace(/\D/g, "").slice(0, 4));
             }}
             onKeyDown={(event) => {
               if (event.key !== "Backspace" || year) return;

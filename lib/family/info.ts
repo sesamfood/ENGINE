@@ -34,7 +34,7 @@ export function infoErrors(info: StaffInfo, today: string) {
   const { phone } = info;
   const digits = phone.replace(/\D/g, "").length;
   if (!phone || phone.startsWith("+45")) {
-    if (digits !== 10) errors.phone = "Skriv et nummer på 8 cifre";
+    if (digits !== 10 || !phonePattern.test(phone)) errors.phone = "Skriv et nummer på 8 cifre";
   } else if (!phone.startsWith("+") || !phonePattern.test(phone) || digits < 8) {
     errors.phone = "Skriv hele nummeret med landekode";
   }

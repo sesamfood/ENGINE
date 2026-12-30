@@ -77,11 +77,11 @@ export function FamilySignup({
 
   const welcome = organization?.wideLogoUrl ? (
     <>
-      Velkommen til
+      Velkommen til{" "}
       <Image
         src={organization.wideLogoUrl}
         unoptimized
-        priority
+        preload
         alt={organization.name}
         width={320}
         height={80}
