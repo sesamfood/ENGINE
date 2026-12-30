@@ -3,7 +3,7 @@ export const defaultRetention = {
 };
 
 // Change this when the text below changes, so it is clear which version a person has read.
-export const PRIVACY_NOTICE_VERSION = "2026-12-30-4";
+export const PRIVACY_NOTICE_VERSION = "2026-12-30-5";
 
 export function addMonths(timestamp: number, months: number) {
   const date = new Date(timestamp);
@@ -29,7 +29,7 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvad gemmer vi, og hvorfor?",
-      body: "Vi bruger dit telefonnummer til at kontakte dig om arbejdet. Vi bruger din fødselsdato til at se, om du er under 18 år, fordi der gælder særlige regler for unge. Er du under 18 år, gemmer vi også navn og telefonnummer på din forælder eller værge. Vi gemmer din onboarding og dine kurser, så du og din onboarder kan følge med i, hvad du har lært. Det er også, hvornår du har gennemgået en lektion, og hvilke quizspørgsmål du svarede forkert på. Vi gemmer også dit navn, din e-mail, din titel, dine timer om ugen, din avatar og de nyheder, du har læst. Skriver du en titel eller et telefonnummer til din e-mailsignatur, gemmer vi også det. Slår du notifikationer til, gemmer vi en adresse på din telefon eller browser, så vi kan sende dem. En log viser, hvem der har set eller ændret dine oplysninger.",
+      body: "Vi bruger dit telefonnummer til at kontakte dig om arbejdet. Vi bruger din fødselsdato til at se, om du er under 18 år, fordi der gælder særlige regler for unge. Vi gemmer din onboarding og dine kurser, så du og din onboarder kan følge med i, hvad du har lært. Det er også, hvornår du har gennemgået en lektion, og hvilke quizspørgsmål du svarede forkert på. Vi gemmer også dit navn, din e-mail, din titel, dine timer om ugen, din avatar og de nyheder, du har læst. Skriver du en titel eller et telefonnummer til din e-mailsignatur, gemmer vi også det. Slår du notifikationer til, gemmer vi en adresse på din telefon eller browser, så vi kan sende dem. En log viser, hvem der har set eller ændret dine oplysninger.",
     },
     {
       title: "Hvad er grundlaget?",
@@ -37,11 +37,11 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvem kan se det?",
-      body: "Din leder kan se din fødselsdato, dit telefonnummer og din værge. Din onboarder kan kun se din oplæring. Din avatar vises både i SESAM FAMILY og i ENGINE. Oplysningerne er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne. Notifikationer sendes krypteret gennem den tjeneste, din telefon eller browser bruger, for eksempel Apple eller Google.",
+      body: "Din leder kan se din fødselsdato og dit telefonnummer. Din onboarder kan kun se din oplæring. Din avatar vises både i SESAM FAMILY og i ENGINE. Oplysningerne er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne. Notifikationer sendes krypteret gennem den tjeneste, din telefon eller browser bruger, for eksempel Apple eller Google.",
     },
     {
       title: "Hvor længe gemmer vi det?",
-      body: `Når du ikke længere har adgang til systemet, sletter vi titel og telefonnummer fra din e-mailsignatur og adressen til notifikationer. Når du stopper, sletter vi din fødselsdato, dit telefonnummer og oplysningerne om din værge. Vi sletter resten ${monthsText(settings.recordRetentionMonths)} efter, at du er stoppet. Loggen gemmer vi i 13 måneder.`,
+      body: `Når du ikke længere har adgang til systemet, sletter vi titel og telefonnummer fra din e-mailsignatur og adressen til notifikationer. Når du stopper, sletter vi din fødselsdato og dit telefonnummer. Vi sletter resten ${monthsText(settings.recordRetentionMonths)} efter, at du er stoppet. Loggen gemmer vi i 13 måneder.`,
     },
     {
       title: "Hvad er dine rettigheder?",

@@ -6,47 +6,24 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFamily } from "@/components/family/family-shell";
 import { PrivacyLink } from "@/components/family/privacy-notice";
 import { BirthDateInput, PhoneInput } from "@/components/family/question-fields";
-import {
-  QuestionInput,
-  QuestionScreen,
-  signupQuestions,
-} from "@/components/family/question-screen";
+import { QuestionScreen, signupQuestions } from "@/components/family/question-screen";
 import { useSave } from "@/components/family/use-save";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { dateKey } from "@/lib/date";
 import { longDayText } from "@/lib/family/format";
-import {
-  infoErrors,
-  isMinor,
-  type InfoField,
-  type StaffInfo,
-} from "@/lib/family/info";
+import { infoErrors, type InfoField, type StaffInfo } from "@/lib/family/info";
 
-type Answers = Record<InfoField, string>;
 type StepId = InfoField | "review";
 
 const labels: Record<InfoField, string> = {
   birthDate: "Fødselsdato",
   phone: "Telefon",
-  guardianName: "Forælder eller værge",
-  guardianPhone: "Forælders eller værges telefon",
 };
 
-function toAnswers(info?: StaffInfo): Answers {
-  return {
-    birthDate: info?.birthDate ?? "",
-    phone: info?.phone ?? "",
-    guardianName: info?.guardian?.name ?? "",
-    guardianPhone: info?.guardian?.phone ?? "",
-  };
-}
-
-function toInfo(answers: Answers, minor: boolean): StaffInfo {
-  const { guardianName, guardianPhone, ...rest } = answers;
-  return { ...rest, guardian: minor ? { name: guardianName, phone: guardianPhone } : null };
-}
+const questions: InfoField[] = ["birthDate", "phone"];
+const steps: StepId[] = [...questions, "review"];
 
 /**
  * Asks one question at a time and ends with all the answers. With `initial` it starts there, to
@@ -65,22 +42,15 @@ export function InfoWizard({
   const family = useFamily();
   const saveInfo = useMutation(api.family.records.saveInfo);
   const { pending, run } = useSave();
-  const [answers, setAnswers] = useState(() => toAnswers(initial));
+  const [answers, setAnswers] = useState<StaffInfo>(initial ?? { birthDate: "", phone: "" });
   const [step, setStep] = useState<StepId>(initial ? "review" : "birthDate");
   // Set while correcting an answer from the overview. Going back undoes the correction.
-  const [before, setBefore] = useState<Answers>();
+  const [before, setBefore] = useState<StaffInfo>();
   const [attempted, setAttempted] = useState(false);
   const done = useRef(false);
   const [today] = useState(() => dateKey(Date.now(), family.timeZone));
 
-  const minor = isMinor(answers.birthDate, today);
-  const errors = infoErrors(toInfo(answers, minor), today);
-  const questions: InfoField[] = [
-    "birthDate",
-    "phone",
-    ...(minor ? (["guardianName", "guardianPhone"] as const) : []),
-  ];
-  const steps: StepId[] = [...questions, "review"];
+  const errors = infoErrors(answers, today);
   const index = steps.indexOf(step);
   const invalid = questions.find((field) => errors[field]);
   const error = attempted && step !== "review" ? errors[step] : undefined;
@@ -119,8 +89,6 @@ export function InfoWizard({
     }
     if (step !== "review") {
       if (!before) go(steps[index + 1]);
-      // A new birth date can add questions.
-      else if (invalid) go(invalid);
       else {
         setBefore(undefined);
         go("review");
@@ -132,7 +100,7 @@ export function InfoWizard({
       return;
     }
     const ok = await run(
-      () => saveInfo({ info: toInfo(answers, minor) }),
+      () => saveInfo({ info: answers }),
       {
         success: initial && "Dine ændringer er gemt",
         failure: "Vi kunne ikke gemme dine svar. Prøv igen.",
@@ -146,8 +114,6 @@ export function InfoWizard({
   const titles: Record<StepId, string> = {
     birthDate: "Hvornår er du født?",
     phone: "Hvad er dit nummer?",
-    guardianName: "Forælder eller værge?",
-    guardianPhone: "Og telefonnummeret?",
     review: initial ? "Hvad vil du rette?" : "Ser det rigtigt ud?",
   };
   const canGoBack = before !== undefined || (!initial && index > 0);
@@ -211,22 +177,6 @@ export function InfoWizard({
           autoComplete="tel"
         />
       ) : null}
-      {step === "guardianName" ? (
-        <QuestionInput
-          key={step}
-          {...field("guardianName")}
-          hint="Vi skal bruge et navn, fordi du er under 18 år."
-          autoComplete="off"
-        />
-      ) : null}
-      {step === "guardianPhone" ? (
-        <PhoneInput
-          key={step}
-          {...field("guardianPhone")}
-          hint="Til din forælder eller værge."
-          autoComplete="off"
-        />
-      ) : null}
       {step === "review" ? (
         <>
           <ul className="flex flex-col divide-y rounded-xl border-2">
@@ -280,12 +230,6 @@ export function InfoFacts({ info }: { info: StaffInfo }) {
       rows={[
         ["Fødselsdato", longDayText(info.birthDate)],
         ["Telefon", info.phone],
-        ...(info.guardian
-          ? ([["Forælder eller værge", `${info.guardian.name}, ${info.guardian.phone}`]] as [
-              string,
-              string,
-            ][])
-          : []),
       ]}
     />
   );

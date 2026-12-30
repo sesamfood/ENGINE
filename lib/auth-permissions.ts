@@ -192,7 +192,7 @@ export const permissionCatalog = [
       { id: "family.people", label: "Invitere medarbejdere og følge deres onboarding" },
       {
         id: "family.contactData",
-        label: "Se fødselsdato, telefon og værge",
+        label: "Se fødselsdato og telefon",
       },
       {
         id: "family.settings",

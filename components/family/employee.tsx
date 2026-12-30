@@ -354,8 +354,8 @@ function Employment({
       {employee.status === "active" ? (
         <FamilyPanel title="Afslut ansættelse">
           <p className="max-w-3xl">
-            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato, telefonnummer
-            og værge bliver slettet med det samme. Resten bliver slettet efter fristen
+            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato og
+            telefonnummer bliver slettet med det samme. Resten bliver slettet efter fristen
             under Databeskyttelse.{" "}
             {employment.hasEngineAccess
               ? "Medarbejderen beholder sin adgang til ENGINE. Fjern den under Brugere i Administration."

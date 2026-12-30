@@ -4,7 +4,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/
 import { employeeProgram, loadPrograms, programName } from "../lib/programs";
 import { rateLimiter } from "../lib/rateLimits";
 import { DEFAULT_TIME_ZONE, dateKey } from "../../lib/date";
-import { infoErrors, isMinor, type StaffInfo } from "../../lib/family/info";
+import { infoErrors, type StaffInfo } from "../../lib/family/info";
 import { MAX_SIGNOFFS } from "../lib/courses";
 import { PRIVACY_NOTICE_VERSION } from "../../lib/family/privacy";
 import {
@@ -21,7 +21,6 @@ import { getSignature } from "../signature";
 const infoValidator = v.object({
   birthDate: v.string(),
   phone: v.string(),
-  guardian: v.union(v.object({ name: v.string(), phone: v.string() }), v.null()),
 });
 
 async function findRecord(ctx: QueryCtx | MutationCtx, employee: Doc<"familyEmployees">) {
@@ -67,15 +66,6 @@ async function writeInfo(ctx: MutationCtx, employee: Doc<"familyEmployees">, inf
   }
 }
 
-function trimmed<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      typeof item === "string" ? item.trim() : item,
-    ]),
-  ) as T;
-}
-
 /** The employee fills in or corrects their own data. Nobody else can. */
 export const saveInfo = mutation({
   args: {
@@ -86,12 +76,7 @@ export const saveInfo = mutation({
     const { auth, employee } = await requireOwnEmployee(ctx);
     const now = Date.now();
     const today = dateKey(now, DEFAULT_TIME_ZONE);
-    const input = trimmed(args.info);
-    const info = {
-      ...input,
-      guardian:
-        input.guardian && isMinor(input.birthDate, today) ? trimmed(input.guardian) : null,
-    };
+    const info = { birthDate: args.info.birthDate.trim(), phone: args.info.phone.trim() };
     const problem = Object.values(infoErrors(info, today))[0];
     if (problem) throw new ConvexError(problem);
 
