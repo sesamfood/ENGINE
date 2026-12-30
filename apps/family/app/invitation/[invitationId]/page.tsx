@@ -17,9 +17,11 @@ export default async function InvitationPage({
   searchParams,
 }: PageProps<"/invitation/[invitationId]">) {
   const { invitationId } = await params;
-  const { key } = await searchParams;
+  const { key: keyParam } = await searchParams;
+  const key = typeof keyParam === "string" ? keyParam : undefined;
   const linkStatus = await fetchAction(api.invitations.getLinkStatus, {
     invitationId,
+    key,
   });
 
   if (linkStatus.status === "unavailable") redirect("/login");
@@ -43,8 +45,9 @@ export default async function InvitationPage({
     return (
       <FamilySignup
         invitationId={invitationId}
-        invitationKey={typeof key === "string" ? key : undefined}
+        invitationKey={key}
         email={linkStatus.email}
+        invitedName={linkStatus.name ?? ""}
         redirectTo="/welcome"
       />
     );

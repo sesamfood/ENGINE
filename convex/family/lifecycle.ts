@@ -3,7 +3,7 @@ import { deleteMemberLocationAccess } from "../access";
 import { getDatabaseAdapter } from "../auth";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type MutationCtx } from "../_generated/server";
+import { internalMutation, internalQuery, type MutationCtx } from "../_generated/server";
 import { MAX_SIGNOFFS } from "../lib/courses";
 import { revokeOAuthGrants } from "../mcpOAuth";
 import { getSettings } from "./access";
@@ -63,8 +63,25 @@ export async function setStaffLocation(
   }
 }
 
+export const getInvitedName = internalQuery({
+  args: { invitationId: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args) => {
+    const employee = await ctx.db
+      .query("familyEmployees")
+      .withIndex("by_invitationId", (q) => q.eq("invitationId", args.invitationId))
+      .unique();
+    return employee?.name ?? null;
+  },
+});
+
 export const acceptInvitation = internalMutation({
-  args: { invitationId: v.string(), userId: v.string() },
+  args: {
+    invitationId: v.string(),
+    userId: v.string(),
+    accountName: v.string(),
+    accountCreatedAt: v.number(),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const employee = await ctx.db
@@ -72,9 +89,15 @@ export const acceptInvitation = internalMutation({
       .withIndex("by_invitationId", (q) => q.eq("invitationId", args.invitationId))
       .unique();
     if (employee?.status !== "invited") return null;
+    const name = args.accountName.trim();
+    // Signup starts from the manager's version of the name, so a difference is a correction.
+    // An older account has its own name.
+    const corrected =
+      args.accountCreatedAt > employee.createdAt && name.length >= 2 && name.length <= 200;
     await ctx.db.patch("familyEmployees", employee._id, {
       userId: args.userId,
       status: "active",
+      ...(corrected ? { name } : {}),
     });
     await setStaffLocation(
       ctx,

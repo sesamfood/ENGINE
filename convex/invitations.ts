@@ -1,8 +1,10 @@
 import type { Invitation } from "better-auth/plugins/organization";
 import type { User } from "better-auth";
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { getDatabaseAdapter } from "./auth";
+import { internal } from "./_generated/api";
 import { action } from "./_generated/server";
+import { isInvitationKey } from "./lib/invitationKey";
 import { STAFF_ROLE } from "./family/lifecycle";
 
 const invitationLinkStatusValidator = v.union(
@@ -12,6 +14,8 @@ const invitationLinkStatusValidator = v.union(
     hasAccount: v.boolean(),
     // Invites to SESAM FAMILY alone, without ENGINE.
     isFamily: v.boolean(),
+    // Only for someone who opened the link in the e-mail.
+    name: v.optional(v.string()),
   }),
   v.object({ status: v.literal("expired"), isFamily: v.boolean() }),
   v.object({ status: v.literal("unavailable") }),
@@ -20,9 +24,10 @@ const invitationLinkStatusValidator = v.union(
 export const getLinkStatus = action({
   args: {
     invitationId: v.string(),
+    key: v.optional(v.string()),
   },
   returns: invitationLinkStatusValidator,
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<Infer<typeof invitationLinkStatusValidator>> => {
     const adapter = getDatabaseAdapter(ctx);
     let invitation: Invitation | null;
 
@@ -59,11 +64,19 @@ export const getLinkStatus = action({
       where: [{ field: "email", value: invitation.email.toLowerCase() }],
     });
 
+    const name: string | null =
+      isFamily && args.key && (await isInvitationKey(args.invitationId, args.key))
+        ? await ctx.runQuery(internal.family.lifecycle.getInvitedName, {
+            invitationId: args.invitationId,
+          })
+        : null;
+
     return {
       status: "pending" as const,
       email: invitation.email,
       hasAccount: user !== null,
       isFamily,
+      ...(name ? { name } : {}),
     };
   },
 });

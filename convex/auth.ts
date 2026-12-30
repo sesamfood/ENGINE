@@ -656,10 +656,15 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
             await requireActiveOrganization(ctx, invitation.organizationId);
             await requireNoOrganizationMembership(ctx, user.id);
           },
-          afterAcceptInvitation: async ({ invitation, member }) => {
+          afterAcceptInvitation: async ({ invitation, member, user }) => {
             await requireActionCtx(ctx).runMutation(
               internal.family.lifecycle.acceptInvitation,
-              { invitationId: invitation.id, userId: member.userId },
+              {
+                invitationId: invitation.id,
+                userId: member.userId,
+                accountName: user.name,
+                accountCreatedAt: new Date(user.createdAt).getTime(),
+              },
             );
           },
           afterRemoveMember: async ({ member }) => {

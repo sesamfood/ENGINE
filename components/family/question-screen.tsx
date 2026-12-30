@@ -46,12 +46,19 @@ export function QuestionScreen({
     const view = window.visualViewport;
     if (!view) return;
     const fit = () => {
-      if (!root.current || view.scale !== 1) return;
-      root.current.style.height = `${view.height}px`;
-      window.scrollTo(0, 0);
+      if (!root.current) return;
+      const zoomed = Math.abs(view.scale - 1) > 0.01;
+      root.current.style.height = zoomed ? "" : `${view.height}px`;
+      // iPhones also move the visible part of the page down.
+      root.current.style.transform =
+        zoomed || view.offsetTop < 1 ? "" : `translateY(${view.offsetTop}px)`;
     };
     view.addEventListener("resize", fit);
-    return () => view.removeEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
+    };
   }, []);
 
   // A question with a field focuses the field instead.
@@ -130,7 +137,7 @@ export function QuestionInput({
   onChange: (value: string) => void;
 } & Pick<
   React.ComponentProps<typeof Input>,
-  "type" | "inputMode" | "autoComplete" | "placeholder" | "maxLength"
+  "type" | "name" | "inputMode" | "autoComplete" | "placeholder" | "maxLength"
 >) {
   return (
     <Field data-invalid={Boolean(error)}>

@@ -85,8 +85,8 @@ export function InfoWizard({
   const [answers, setAnswers] = useState(() => toAnswers(initial));
   const [avatar, setAvatar] = useState<AvatarConfig>(avatarFrom(family.avatar));
   const [step, setStep] = useState<StepId>(initial ? "review" : "notice");
-  // From the overview, each question leads straight back to it.
-  const [reviewing, setReviewing] = useState(initial !== undefined);
+  // Set while correcting an answer from the overview. Going back undoes the correction.
+  const [before, setBefore] = useState<Answers>();
   const [attempted, setAttempted] = useState(false);
   const [saved, setSaved] = useState(false);
   const done = useRef(false);
@@ -106,6 +106,7 @@ export function InfoWizard({
     ? [...questions, "review"]
     : ["notice", ...questions, "avatar", "review"];
   const index = steps.indexOf(step);
+  const invalid = questions.find((field) => errors[field]);
   const error = attempted && isQuestion(step) ? errors[step] : undefined;
   const helper = firstName(answers.emergencyName);
 
@@ -119,8 +120,20 @@ export function InfoWizard({
 
   function go(to: StepId) {
     setAttempted(false);
-    if (to === "review") setReviewing(true);
     setStep(to);
+  }
+
+  function correct(field: InfoField) {
+    setBefore(answers);
+    go(field);
+  }
+
+  function back() {
+    if (before) {
+      setAnswers(before);
+      setBefore(undefined);
+      go("review");
+    } else go(steps[index - 1]);
   }
 
   async function next() {
@@ -143,8 +156,17 @@ export function InfoWizard({
           guardianPhone: answers.emergencyPhone,
         });
       }
+      if (!before) go(steps[index + 1]);
       // A new birth date can add questions.
-      go(reviewing ? (questions.find((field) => errors[field]) ?? "review") : steps[index + 1]);
+      else if (invalid) go(invalid);
+      else {
+        setBefore(undefined);
+        go("review");
+      }
+      return;
+    }
+    if (invalid) {
+      correct(invalid);
       return;
     }
     const ok = await run(
@@ -199,7 +221,7 @@ export function InfoWizard({
     avatar: "Byg din avatar",
     review: initial ? "Hvad vil du rette?" : "Passer det hele?",
   };
-  const previous = reviewing && step !== "review" ? "review" : initial ? undefined : steps[index - 1];
+  const canGoBack = before !== undefined || (!initial && index > 0);
   const field = (key: InfoField) => ({
     value: answers[key],
     onChange: (value: string) => setAnswers({ ...answers, [key]: value }),
@@ -232,7 +254,7 @@ export function InfoWizard({
       onSubmit={() => void next()}
       footer={
         <>
-          {previous ? (
+          {canGoBack ? (
             <Button
               type="button"
               size="icon-lg"
@@ -240,7 +262,7 @@ export function InfoWizard({
               appearance="raised"
               aria-label="Tilbage"
               disabled={pending}
-              onClick={() => go(previous)}
+              onClick={back}
             >
               <ArrowLeftIcon />
             </Button>
@@ -309,7 +331,7 @@ export function InfoWizard({
                 <button
                   type="button"
                   className="flex min-h-14 w-full items-center gap-3 rounded-xl px-4 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
-                  onClick={() => go(key)}
+                  onClick={() => correct(key)}
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm text-muted-foreground">{labels[key]}</span>
@@ -334,7 +356,23 @@ export function InfoWizard({
   );
 }
 
-/** Eight digits. The dots come by themselves, because number keypads do not have one. */
+function parseBirthDate(text: string) {
+  const match = /^(\d{1,2})\D(\d{1,2})\D(\d{4})$/.exec(text);
+  if (!match) return "";
+  const [, day, month, year] = match;
+  return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
+/** Adds the dots while typing, because number keypads do not have one. */
+function withDots(typed: string) {
+  const digits = typed
+    // "4.5.1995" means "04.05.1995".
+    .replace(/(^|\D)(\d)(?=\D)/g, (_, start: string, digit: string) => `${start}0${digit}`)
+    .replace(/\D/g, "")
+    .slice(0, 8);
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join(".");
+}
+
 function BirthDateInput({
   value,
   onChange,
@@ -349,14 +387,15 @@ function BirthDateInput({
     <QuestionInput
       value={text}
       onChange={(typed) => {
-        const digits = typed
-          // "4.5.1995" means "04.05.1995".
-          .replace(/(^|\D)(\d)(?=\D)/g, (_, before: string, digit: string) => `${before}0${digit}`)
-          .replace(/\D/g, "")
-          .slice(0, 8);
-        const [day, month, year] = [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)];
-        setText([day, month, year].filter(Boolean).join("."));
-        onChange(year.length === 4 ? `${year}-${month}-${day}` : "");
+        const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(typed);
+        const next = iso
+          ? `${iso[3]}.${iso[2]}.${iso[1]}`
+          : typed.startsWith(text)
+            ? withDots(typed)
+            : // A correction inside the date stays as typed.
+              typed.replace(/[^\d./-]/g, "");
+        setText(next);
+        onChange(parseBirthDate(next));
       }}
       error={error}
       hint="Dag, måned og år."

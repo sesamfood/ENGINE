@@ -33,6 +33,7 @@ import { sendResendEmail } from "../lib/resend";
 import { requireOrganizationLocation } from "../lib/locations";
 import { getTestOrganization } from "../lib/testOrganizations";
 import { listScopedLocationOptions } from "../locations";
+import { permissionsForRole } from "../../lib/auth-permissions";
 import { journeyProgress, signoffItems, waitingModules } from "../../lib/family/journey";
 import {
   auditEmployee,
@@ -358,7 +359,8 @@ async function ensureStaffRole(ctx: MutationCtx, organizationId: string) {
       .unique(),
   ]);
   // Managers may invite to this role without access to roles, so it must stay narrow.
-  if (permissions?.permissions.some((id) => !STAFF_PERMISSIONS.includes(id))) {
+  const granted = permissionsForRole(STAFF_ROLE, permissions?.permissions);
+  if (granted.some((id) => !STAFF_PERMISSIONS.includes(id))) {
     throw new ConvexError(
       `Rollen ${role?.name ?? STAFF_ROLE_NAME} giver adgang til mere end SESAM FAMILY. Ret rollen under Administration, før du inviterer`,
     );

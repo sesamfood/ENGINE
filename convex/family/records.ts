@@ -94,12 +94,11 @@ export const saveInfo = mutation({
     }
     const now = Date.now();
     const today = dateKey(now, DEFAULT_TIME_ZONE);
+    const input = trimmed(args.info);
     const info = {
-      ...trimmed(args.info),
+      ...input,
       guardian:
-        args.info.guardian && isMinor(args.info.birthDate, today)
-          ? trimmed(args.info.guardian)
-          : null,
+        input.guardian && isMinor(input.birthDate, today) ? trimmed(input.guardian) : null,
     };
     const problem = Object.values(infoErrors(info, today))[0];
     if (problem) throw new ConvexError(problem);

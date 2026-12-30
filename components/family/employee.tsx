@@ -36,7 +36,7 @@ export function FamilyEmployee({ employeeId }: { employeeId: string }) {
   const employee = useQuery(api.family.people.get, erased ? "skip" : { employeeId: id });
   if (!employee) return <PageSpinner />;
   const manages = employee.employment !== null;
-  const canViewData = employee.canViewContact || employee.canErase;
+  const canViewData = employee.canViewContact || (employee.canErase && employee.status === "ended");
 
   return (
     <>
@@ -318,14 +318,14 @@ function Employment({
         {employee.canErase && employee.status === "ended" ? (
           <>
             <p className="max-w-3xl text-sm text-muted-foreground">
-              Oplysningerne bliver slettet automatisk efter fristerne under Databeskyttelse. Slet
+              Oplysningerne bliver slettet automatisk efter fristen under Databeskyttelse. Slet
               dem kun nu, hvis I ikke længere har pligt til at gemme dem.
             </p>
             <EraseButton
               employee={employee}
               onErase={onErase}
               title={`Vil du slette alt om ${employee.name}?`}
-              description="Oplysninger, løn og onboarding bliver slettet for altid. Det kan ikke fortrydes."
+              description="Oplysninger og onboarding bliver slettet for altid. Det kan ikke fortrydes."
               confirm="Slet medarbejder"
               success="Medarbejderen er slettet"
             />
@@ -354,9 +354,9 @@ function Employment({
       {employee.status === "active" ? (
         <FamilyPanel title="Afslut ansættelse">
           <p className="max-w-3xl">
-            Afslut ansættelsen, når medarbejderen er stoppet. Telefonnummer, pårørende og værge
-            bliver slettet med det samme. Resten bliver slettet efter fristerne under
-            Databeskyttelse.{" "}
+            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato, telefonnummer,
+            pårørende og værge bliver slettet med det samme. Resten bliver slettet efter fristen
+            under Databeskyttelse.{" "}
             {employment.hasEngineAccess
               ? "Medarbejderen beholder sin adgang til ENGINE. Fjern den under Brugere i Administration."
               : "Medarbejderen kan ikke logge ind i SESAM FAMILY bagefter."}

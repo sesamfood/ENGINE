@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { captureEvent, identifyUser } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
 
@@ -34,6 +34,7 @@ export function useSignup({
   const router = useRouter();
   const [error, setError] = useState<SignupError>();
   const [pending, setPending] = useState(false);
+  const running = useRef(false);
 
   async function signUp({
     name,
@@ -44,6 +45,9 @@ export function useSignup({
     email: string;
     password: string;
   }) {
+    // A second signup for the same address would look like one that needs confirmation.
+    if (running.current) return;
+    running.current = true;
     setError(undefined);
     setPending(true);
     let handedOver = false;
@@ -76,7 +80,9 @@ export function useSignup({
         // locked meanwhile, because the account exists now.
         handedOver = true;
         const login = await authClient.signIn.email({ email, password }).catch(() => null);
-        if (!login || login.error) {
+        const session =
+          login && !login.error ? await authClient.getSession().catch(() => null) : null;
+        if (!session?.data) {
           router.push(`/login?redirect=${encodeURIComponent(redirectTo)}`);
         }
         return;
@@ -91,7 +97,10 @@ export function useSignup({
         field: "password",
       });
     } finally {
-      if (!handedOver) setPending(false);
+      if (!handedOver) {
+        running.current = false;
+        setPending(false);
+      }
     }
   }
 

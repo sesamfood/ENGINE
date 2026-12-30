@@ -22,27 +22,33 @@ export function FamilySignup({
   invitationId,
   invitationKey,
   email,
+  invitedName,
   redirectTo,
 }: {
   invitationId: string;
   /** Proves that the link comes from the invitation e-mail. */
   invitationKey?: string;
   email: string;
+  /** What the manager wrote. The employee can correct it. */
+  invitedName: string;
   redirectTo: string;
 }) {
   const { data: session, isPending } = authClient.useSession();
+  // Later checks run when the person comes back from another app, and must not hide the question.
+  const [checked, setChecked] = useState(false);
+  if (!isPending && !checked) setChecked(true);
   const { error, pending, signUp } = useSignup({
     redirectTo: `/invitation/${invitationId}`,
     invitation: invitationKey ? { id: invitationId, key: invitationKey } : undefined,
   });
   const [index, setIndex] = useState(0);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(invitedName);
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const step = steps[index];
 
-  if (session || (isPending && !pending)) {
+  if (session || !checked) {
     return (
       <FullPage>
         <div className="w-full max-w-md">
@@ -141,9 +147,19 @@ export function FamilySignup({
       {step === "password" ? (
         <div className="flex flex-col items-start gap-3">
           {/* Tells password managers which account the password belongs to. */}
-          <input type="email" autoComplete="username" value={email} readOnly hidden />
+          <input
+            type="email"
+            name="username"
+            autoComplete="username"
+            value={email}
+            readOnly
+            tabIndex={-1}
+            aria-hidden="true"
+            className="sr-only"
+          />
           <QuestionInput
             key={step}
+            name="password"
             type={visible ? "text" : "password"}
             value={password}
             onChange={setPassword}
