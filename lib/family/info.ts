@@ -2,14 +2,9 @@
 export type StaffInfo = {
   birthDate: string;
   phone: string;
-  emergencyName: string;
-  emergencyRelation: string;
-  emergencyPhone: string;
   // Only for staff under 18.
   guardian: { name: string; phone: string } | null;
 };
-
-export const relations = ["Forælder", "Partner", "Søskende", "Ven", "Anden"];
 
 export function ageOn(birthDate: string, today: string) {
   const age = Number(today.slice(0, 4)) - Number(birthDate.slice(0, 4));
@@ -44,17 +39,19 @@ export function infoErrors(info: StaffInfo, today: string) {
     else if (value.length > 200) errors[field] = "Navnet må højst være 200 tegn";
   };
   const checkPhone = (field: InfoField, value: string) => {
-    if (!phonePattern.test(value.trim())) errors[field] = "Skriv et telefonnummer med mindst 8 cifre";
+    const digits = value.replace(/\D/g, "").length;
+    if (!value || value.startsWith("+45")) {
+      if (digits !== 10) errors[field] = "Skriv et nummer med 8 cifre";
+    } else if (!value.startsWith("+") || !phonePattern.test(value) || digits < 8) {
+      errors[field] = "Skriv hele nummeret med landekode";
+    }
   };
-  if (!isDate(info.birthDate)) errors.birthDate = "Skriv datoen som 24.12.1999";
+  if (!isDate(info.birthDate)) errors.birthDate = "Skriv en dato, der findes";
   else {
     const age = ageOn(info.birthDate, today);
     if (age < 13 || age > 100) errors.birthDate = "Kontrollér fødselsdatoen";
   }
   checkPhone("phone", info.phone);
-  checkName("emergencyName", info.emergencyName);
-  if (!relations.includes(info.emergencyRelation)) errors.emergencyRelation = "Vælg en mulighed";
-  checkPhone("emergencyPhone", info.emergencyPhone);
   if (!errors.birthDate && isMinor(info.birthDate, today)) {
     checkName("guardianName", info.guardian?.name ?? "");
     checkPhone("guardianPhone", info.guardian?.phone ?? "");

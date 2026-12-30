@@ -2,22 +2,28 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { Field, FieldDescription, FieldError } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
 /** The account questions on the invitation page. The bar carries on from them on /welcome. */
 export const signupQuestions = 2;
 
-/** One question in full screen, in the same style as the quizzes. */
+/**
+ * One question in full screen, in the same style as the quizzes. Keep the title of a question short
+ * enough for one line on a phone, so the fields stay in the same place.
+ */
 export function QuestionScreen({
   step,
   progress,
   exit,
-  label,
   title,
   cover = false,
-  wide = false,
   footer,
   onSubmit,
   children,
@@ -27,11 +33,9 @@ export function QuestionScreen({
   /** Percent. The bar is hidden without it. */
   progress?: number;
   exit?: ReactNode;
-  label?: string;
   title: string;
   /** The first screen, with a title like the cover of a lesson. */
   cover?: boolean;
-  wide?: boolean;
   /** The buttons. A submit button answers the question. */
   footer: ReactNode;
   onSubmit?: () => void;
@@ -70,7 +74,6 @@ export function QuestionScreen({
     }
   }, [step]);
 
-  const width = wide ? "max-w-4xl" : "max-w-2xl";
   return (
     <form
       ref={root}
@@ -89,74 +92,84 @@ export function QuestionScreen({
       </div>
       <div key={step} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
-          className={cn(
-            "mx-auto flex w-full animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6 sm:pt-16",
-            width,
-          )}
+          className="mx-auto flex w-full max-w-2xl animate-in flex-col gap-6 px-5 py-6 duration-200 fade-in-0 slide-in-from-right-4 motion-reduce:animate-none sm:px-6 sm:pt-16"
         >
-          <div className="flex flex-col gap-2">
-            {label ? (
-              <p className="font-pixel text-xs leading-relaxed text-muted-foreground uppercase">
-                {label}
-              </p>
-            ) : null}
-            <h1
-              ref={heading}
-              id="question-title"
-              tabIndex={-1}
-              className={cn(
-                "wrap-break-word outline-none",
-                cover
-                  ? "text-4xl leading-none font-extrabold tracking-tight text-primary uppercase sm:text-5xl"
-                  : "text-2xl leading-tight font-semibold sm:text-3xl",
-              )}
-            >
-              {title}
-            </h1>
-          </div>
+          <h1
+            ref={heading}
+            id="question-title"
+            tabIndex={-1}
+            className={cn(
+              "wrap-break-word outline-none",
+              cover
+                ? "text-4xl leading-none font-extrabold tracking-tight text-primary uppercase sm:text-5xl"
+                : "text-2xl leading-tight font-semibold sm:text-3xl",
+            )}
+          >
+            {title}
+          </h1>
           {children}
         </div>
       </div>
       <div className="shrink-0 border-t px-4 pt-3 pb-(--spacing-safe-inset) sm:px-6">
-        <div className={cn("mx-auto flex w-full items-center gap-2", width)}>{footer}</div>
+        <div className="mx-auto flex w-full max-w-2xl items-center gap-2">{footer}</div>
       </div>
     </form>
   );
 }
 
+export function QuestionHelp({ hint, error }: { hint?: string; error?: string }) {
+  return (
+    <div id="question-help" className="flex flex-col gap-1">
+      {hint ? <FieldDescription>{hint}</FieldDescription> : null}
+      <FieldError>{error}</FieldError>
+    </div>
+  );
+}
+
 /** The title is the field's label. */
 export function QuestionInput({
+  prefix,
+  action,
   hint,
   error,
   onChange,
   ...input
 }: {
+  /** Fixed text before the answer. */
+  prefix?: string;
+  /** A button inside the field. */
+  action?: ReactNode;
   hint?: string;
   error?: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, input: HTMLInputElement) => void;
 } & Pick<
-  React.ComponentProps<typeof Input>,
-  "type" | "name" | "inputMode" | "autoComplete" | "placeholder" | "maxLength"
+  React.ComponentProps<typeof InputGroupInput>,
+  "type" | "name" | "autoComplete" | "placeholder" | "maxLength"
 >) {
   return (
     <Field data-invalid={Boolean(error)}>
-      <Input
-        appearance="question"
-        data-question-input
-        autoFocus
-        enterKeyHint="next"
-        maxLength={200}
-        aria-labelledby="question-title"
-        aria-describedby="question-help"
-        aria-invalid={Boolean(error)}
-        onChange={(event) => onChange(event.target.value)}
-        {...input}
-      />
-      <div id="question-help" className="flex flex-col gap-1">
-        {hint ? <FieldDescription>{hint}</FieldDescription> : null}
-        <FieldError>{error}</FieldError>
-      </div>
+      <InputGroup appearance="question">
+        {prefix ? (
+          <InputGroupAddon>
+            <InputGroupText appearance="question">{prefix}</InputGroupText>
+          </InputGroupAddon>
+        ) : null}
+        <InputGroupInput
+          appearance="question"
+          data-question-input
+          autoFocus
+          enterKeyHint="next"
+          maxLength={200}
+          aria-labelledby="question-title"
+          aria-describedby="question-help"
+          aria-invalid={Boolean(error)}
+          onChange={(event) => onChange(event.target.value, event.target)}
+          {...input}
+        />
+        {action ? <InputGroupAddon align="inline-end">{action}</InputGroupAddon> : null}
+      </InputGroup>
+      <QuestionHelp hint={hint} error={error} />
     </Field>
   );
 }

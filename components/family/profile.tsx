@@ -122,7 +122,7 @@ function OwnInfo({
           {info ? (
             <InfoFacts info={info} />
           ) : (
-            <p>Fødselsdato, telefon og pårørende er skjult, så andre ikke kan læse med over skulderen.</p>
+            <p>Fødselsdato og telefon er skjult, så andre ikke kan læse med over skulderen.</p>
           )}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -170,7 +170,7 @@ function OwnInfo({
         </>
       ) : (
         <>
-          <p>Du mangler at udfylde dine oplysninger. Det tager cirka 2 minutter.</p>
+          <p>Du mangler at udfylde dine oplysninger. Det tager kun et øjeblik.</p>
           <LinkButton href="/welcome" size="lg" className="self-start">
             Udfyld oplysninger
           </LinkButton>

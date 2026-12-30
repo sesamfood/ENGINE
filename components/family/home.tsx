@@ -52,7 +52,7 @@ export function FamilyHome() {
         <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-1">
             <h2 className="text-lg font-semibold">Vi mangler dine oplysninger</h2>
-            <p className="text-muted-foreground">Svar på nogle få spørgsmål. Det tager cirka 2 minutter.</p>
+            <p className="text-muted-foreground">Svar på nogle få spørgsmål. Det tager kun et øjeblik.</p>
           </div>
           <LinkButton href="/welcome" size="lg">
             Kom i gang

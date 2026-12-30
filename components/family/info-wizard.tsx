@@ -3,10 +3,10 @@
 import { useMutation } from "convex/react";
 import { ArrowLeftIcon, ArrowRightIcon, LockIcon, PencilIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AvatarBuilder } from "@/components/family/avatar-builder";
 import { useFamily } from "@/components/family/family-shell";
 import { Celebration } from "@/components/family/module-finish";
-import { PrivacyNotice } from "@/components/family/privacy-notice";
+import { PrivacyLink } from "@/components/family/privacy-notice";
+import { BirthDateInput, PhoneInput } from "@/components/family/question-fields";
 import {
   QuestionInput,
   QuestionScreen,
@@ -14,35 +14,24 @@ import {
 } from "@/components/family/question-screen";
 import { useSave } from "@/components/family/use-save";
 import { Button } from "@/components/ui/button";
-import { FieldError } from "@/components/ui/field";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/convex/_generated/api";
 import { dateKey } from "@/lib/date";
-import { avatarFrom, type AvatarConfig } from "@/lib/family/avatar";
 import { longDayText } from "@/lib/family/format";
 import {
   infoErrors,
   isMinor,
-  relations,
   type InfoField,
   type StaffInfo,
 } from "@/lib/family/info";
-import { cn } from "@/lib/utils";
 
 type Answers = Record<InfoField, string>;
-type StepId = InfoField | "notice" | "avatar" | "review";
+type StepId = InfoField | "review";
 
-const firstName = (name: string) => name.trim().split(" ")[0];
-const isQuestion = (step: StepId): step is InfoField =>
-  step !== "notice" && step !== "avatar" && step !== "review";
 
 const labels: Record<InfoField, string> = {
   birthDate: "Fødselsdato",
   phone: "Telefon",
-  emergencyName: "Pårørende",
-  emergencyRelation: "Relation",
-  emergencyPhone: "Pårørendes telefon",
   guardianName: "Forælder eller værge",
   guardianPhone: "Værges telefon",
 };
@@ -51,9 +40,6 @@ function toAnswers(info?: StaffInfo): Answers {
   return {
     birthDate: info?.birthDate ?? "",
     phone: info?.phone ?? "",
-    emergencyName: info?.emergencyName ?? "",
-    emergencyRelation: info?.emergencyRelation ?? "",
-    emergencyPhone: info?.emergencyPhone ?? "",
     guardianName: info?.guardian?.name ?? "",
     guardianPhone: info?.guardian?.phone ?? "",
   };
@@ -80,11 +66,9 @@ export function InfoWizard({
 }) {
   const family = useFamily();
   const saveInfo = useMutation(api.family.records.saveInfo);
-  const saveAvatar = useMutation(api.family.journey.saveAvatar);
   const { pending, run } = useSave();
   const [answers, setAnswers] = useState(() => toAnswers(initial));
-  const [avatar, setAvatar] = useState<AvatarConfig>(avatarFrom(family.avatar));
-  const [step, setStep] = useState<StepId>(initial ? "review" : "notice");
+  const [step, setStep] = useState<StepId>(initial ? "review" : "birthDate");
   // Set while correcting an answer from the overview. Going back undoes the correction.
   const [before, setBefore] = useState<Answers>();
   const [attempted, setAttempted] = useState(false);
@@ -97,18 +81,12 @@ export function InfoWizard({
   const questions: InfoField[] = [
     "birthDate",
     "phone",
-    "emergencyName",
-    "emergencyRelation",
-    "emergencyPhone",
     ...(minor ? (["guardianName", "guardianPhone"] as const) : []),
   ];
-  const steps: StepId[] = initial
-    ? [...questions, "review"]
-    : ["notice", ...questions, "avatar", "review"];
+  const steps: StepId[] = [...questions, "review"];
   const index = steps.indexOf(step);
   const invalid = questions.find((field) => errors[field]);
-  const error = attempted && isQuestion(step) ? errors[step] : undefined;
-  const helper = firstName(answers.emergencyName);
+  const error = attempted && step !== "review" ? errors[step] : undefined;
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -137,25 +115,12 @@ export function InfoWizard({
   }
 
   async function next() {
-    if (isQuestion(step) && errors[step]) {
+    if (step !== "review" && errors[step]) {
       setAttempted(true);
       document.querySelector<HTMLElement>("[data-question-input]")?.focus();
       return;
     }
     if (step !== "review") {
-      // A parent is often both, so the answers are ready to confirm.
-      if (
-        step === "emergencyPhone" &&
-        answers.emergencyRelation === "Forælder" &&
-        !answers.guardianName &&
-        !answers.guardianPhone
-      ) {
-        setAnswers({
-          ...answers,
-          guardianName: answers.emergencyName,
-          guardianPhone: answers.emergencyPhone,
-        });
-      }
       if (!before) go(steps[index + 1]);
       // A new birth date can add questions.
       else if (invalid) go(invalid);
@@ -170,10 +135,7 @@ export function InfoWizard({
       return;
     }
     const ok = await run(
-      async () => {
-        if (!initial) await saveAvatar({ avatar });
-        await saveInfo({ info: toInfo(answers, minor), noticeRead: !initial });
-      },
+      () => saveInfo({ info: toInfo(answers, minor) }),
       {
         success: initial && "Dine oplysninger er gemt",
         failure: "Dine oplysninger kunne ikke gemmes. Prøv igen.",
@@ -210,15 +172,10 @@ export function InfoWizard({
   }
 
   const titles: Record<StepId, string> = {
-    notice: `Hej ${firstName(family.employee?.name ?? family.userName)}. Sådan passer vi på dine oplysninger`,
     birthDate: "Hvornår er du født?",
-    phone: "Hvad er dit telefonnummer?",
-    emergencyName: "Hvem skal vi ringe til, hvis der sker dig noget?",
-    emergencyRelation: `Hvem er ${helper} for dig?`,
-    emergencyPhone: `Hvilket nummer har ${helper}?`,
-    guardianName: "Hvad hedder din forælder eller værge?",
-    guardianPhone: `Hvilket nummer har ${firstName(answers.guardianName)}?`,
-    avatar: "Byg din avatar",
+    phone: "Hvad er dit nummer?",
+    guardianName: "Hvem er din værge?",
+    guardianPhone: "Din værges nummer?",
     review: initial ? "Hvad vil du rette?" : "Passer det hele?",
   };
   const canGoBack = before !== undefined || (!initial && index > 0);
@@ -237,20 +194,7 @@ export function InfoWizard({
           : ((signupQuestions + index + 1) / (signupQuestions + steps.length)) * 100
       }
       exit={exit}
-      label={
-        // The pixel font does not reach the dialog under Profil.
-        initial
-          ? undefined
-          : step === "birthDate" || step === "phone"
-            ? "Om dig"
-            : step.startsWith("emergency")
-              ? "Pårørende"
-              : step.startsWith("guardian")
-                ? "Under 18 år"
-                : undefined
-      }
       title={titles[step]}
-      wide={step === "avatar"}
       onSubmit={() => void next()}
       footer={
         <>
@@ -275,53 +219,36 @@ export function InfoWizard({
             disabled={pending}
           >
             {pending ? <Spinner data-icon="inline-start" /> : null}
-            {step === "notice"
-              ? "Jeg har læst det"
-              : step === "review"
-                ? initial
-                  ? "Gem"
-                  : "Send"
-                : "Næste"}
+            {step !== "review" ? "Næste" : initial ? "Gem" : "Send"}
             {step === "review" ? null : <ArrowRightIcon data-icon="inline-end" />}
           </Button>
         </>
       }
     >
-      {step === "notice" ? <PrivacyNotice /> : null}
-      {step === "birthDate" ? <BirthDateInput {...field("birthDate")} /> : null}
-      {step === "phone" ? (
-        <QuestionInput key={step} {...field("phone")} type="tel" autoComplete="tel" />
-      ) : null}
-      {step === "emergencyName" ? (
-        <QuestionInput
-          key={step}
-          {...field("emergencyName")}
-          hint="For eksempel en forælder, din kæreste eller en ven. Skriv personens navn."
-          autoComplete="off"
+      {step === "birthDate" ? (
+        <BirthDateInput
+          {...field("birthDate")}
+          hint={errors.birthDate ? "Dag, måned og år." : longDayText(answers.birthDate)}
         />
       ) : null}
-      {step === "emergencyRelation" ? (
-        <RelationChoice {...field("emergencyRelation")} />
-      ) : null}
-      {step === "emergencyPhone" ? (
-        <QuestionInput key={step} {...field("emergencyPhone")} type="tel" autoComplete="off" />
+      {step === "phone" ? (
+        <PhoneInput
+          key={step}
+          {...field("phone")}
+          hint="Så vi kan kontakte dig om arbejdet."
+          autoComplete="tel"
+        />
       ) : null}
       {step === "guardianName" ? (
         <QuestionInput
           key={step}
           {...field("guardianName")}
-          hint="Du er under 18 år, så vi skal også kunne få fat i en voksen med ansvar for dig."
+          hint="Navnet på din forælder eller værge. Vi spørger, fordi du er under 18 år."
           autoComplete="off"
         />
       ) : null}
       {step === "guardianPhone" ? (
-        <QuestionInput key={step} {...field("guardianPhone")} type="tel" autoComplete="off" />
-      ) : null}
-      {step === "avatar" ? (
-        <>
-          <p>Sådan ser dine kolleger dig. Du kan ændre den under Profil.</p>
-          <AvatarBuilder value={avatar} onChange={setAvatar} fullScreen />
-        </>
+        <PhoneInput key={step} {...field("guardianPhone")} autoComplete="off" />
       ) : null}
       {step === "review" ? (
         <>
@@ -352,92 +279,8 @@ export function InfoWizard({
           </p>
         </>
       ) : null}
+      <PrivacyLink />
     </QuestionScreen>
-  );
-}
-
-function parseBirthDate(text: string) {
-  const match = /^(\d{1,2})\D(\d{1,2})\D(\d{4})$/.exec(text);
-  if (!match) return "";
-  const [, day, month, year] = match;
-  return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-}
-
-/** Adds the dots while typing, because number keypads do not have one. */
-function withDots(typed: string) {
-  const digits = typed
-    // "4.5.1995" means "04.05.1995".
-    .replace(/(^|\D)(\d)(?=\D)/g, (_, start: string, digit: string) => `${start}0${digit}`)
-    .replace(/\D/g, "")
-    .slice(0, 8);
-  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join(".");
-}
-
-function BirthDateInput({
-  value,
-  onChange,
-  error,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-}) {
-  const [text, setText] = useState(() => value.split("-").reverse().join("."));
-  return (
-    <QuestionInput
-      value={text}
-      onChange={(typed) => {
-        const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(typed);
-        const next = iso
-          ? `${iso[3]}.${iso[2]}.${iso[1]}`
-          : typed.startsWith(text)
-            ? withDots(typed)
-            : // A correction inside the date stays as typed.
-              typed.replace(/[^\d./-]/g, "");
-        setText(next);
-        onChange(parseBirthDate(next));
-      }}
-      error={error}
-      hint="Dag, måned og år."
-      placeholder="DD.MM.ÅÅÅÅ"
-      inputMode="numeric"
-      autoComplete="off"
-    />
-  );
-}
-
-function RelationChoice({
-  value,
-  onChange,
-  error,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-}) {
-  return (
-    <>
-      <RadioGroup
-        appearance="spaced"
-        aria-labelledby="question-title"
-        value={value || null}
-        onValueChange={(next) => onChange(next as string)}
-      >
-        {relations.map((relation) => (
-          <label
-            key={relation}
-            className={cn(
-              "flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border-2 border-b-4 p-4 text-base transition-selection hover:bg-muted active:translate-y-0.5",
-              value === relation && "border-primary bg-primary/5",
-            )}
-          >
-            <RadioGroupItem value={relation} className="size-5" />
-            {relation}
-          </label>
-        ))}
-      </RadioGroup>
-      <FieldError>{error}</FieldError>
-    </>
   );
 }
 
@@ -460,10 +303,6 @@ export function InfoFacts({ info }: { info: StaffInfo }) {
       rows={[
         ["Fødselsdato", longDayText(info.birthDate)],
         ["Telefon", info.phone],
-        [
-          "Nærmeste pårørende",
-          `${info.emergencyName} (${info.emergencyRelation}), ${info.emergencyPhone}`,
-        ],
         ...(info.guardian
           ? ([["Forælder eller værge", `${info.guardian.name}, ${info.guardian.phone}`]] as [
               string,

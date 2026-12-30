@@ -354,8 +354,8 @@ function Employment({
       {employee.status === "active" ? (
         <FamilyPanel title="Afslut ansættelse">
           <p className="max-w-3xl">
-            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato, telefonnummer,
-            pårørende og værge bliver slettet med det samme. Resten bliver slettet efter fristen
+            Afslut ansættelsen, når medarbejderen er stoppet. Fødselsdato, telefonnummer
+            og værge bliver slettet med det samme. Resten bliver slettet efter fristen
             under Databeskyttelse.{" "}
             {employment.hasEngineAccess
               ? "Medarbejderen beholder sin adgang til ENGINE. Fjern den under Brugere i Administration."
@@ -418,7 +418,7 @@ function InfoPanel({ employeeId }: { employeeId: Id<"familyEmployees"> }) {
   const { pending, run } = useSave();
   const [data, setData] = useState<View>();
   return (
-    <FamilyPanel title="Kontakt og pårørende">
+    <FamilyPanel title="Kontaktoplysninger">
       {data ? <InfoFacts info={data} /> : null}
       {data === null ? <p>Oplysningerne er slettet.</p> : null}
       <Button

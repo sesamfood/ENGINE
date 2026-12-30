@@ -109,7 +109,7 @@ function SettingsForm({ initial }: { initial: Parameters<typeof privacyNotice>[0
                 onChange={(event) => setRecord(event.target.value)}
               />
               <FieldDescription>
-                Måneder efter ansættelsen er slut. Fødselsdato, telefon og pårørende bliver slettet
+                Måneder efter ansættelsen er slut. Fødselsdato og telefon bliver slettet
                 med det samme.
               </FieldDescription>
             </Field>

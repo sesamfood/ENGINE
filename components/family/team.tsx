@@ -194,7 +194,7 @@ export function FamilyInvite() {
         <section className="flex max-w-3xl flex-col gap-6 rounded-xl bg-card ring-1 ring-foreground/10 p-4 sm:p-6">
           <p className="max-w-2xl">
             Medarbejderen får en e-mail med et link. Her opretter de deres konto og svarer selv
-            på spørgsmål om fødselsdato, telefon og nærmeste pårørende.
+            på spørgsmål om fødselsdato og telefon.
           </p>
           <EmploymentForm
             options={options}

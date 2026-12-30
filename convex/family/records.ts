@@ -21,9 +21,6 @@ import { getSignature } from "../signature";
 const infoValidator = v.object({
   birthDate: v.string(),
   phone: v.string(),
-  emergencyName: v.string(),
-  emergencyRelation: v.string(),
-  emergencyPhone: v.string(),
   guardian: v.union(v.object({ name: v.string(), phone: v.string() }), v.null()),
 });
 
@@ -83,15 +80,10 @@ function trimmed<T extends Record<string, unknown>>(value: T): T {
 export const saveInfo = mutation({
   args: {
     info: infoValidator,
-    // False when correcting something, because the text was read the first time.
-    noticeRead: v.boolean(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { auth, employee } = await requireOwnEmployee(ctx);
-    if (!args.noticeRead && !employee.noticeAt) {
-      throw new ConvexError("Læs, hvordan vi behandler dine oplysninger, før du fortsætter");
-    }
     const now = Date.now();
     const today = dateKey(now, DEFAULT_TIME_ZONE);
     const input = trimmed(args.info);
@@ -105,7 +97,9 @@ export const saveInfo = mutation({
 
     await writeInfo(ctx, employee, info);
     await ctx.db.patch("familyEmployees", employee._id, {
-      ...(args.noticeRead ? { noticeVersion: PRIVACY_NOTICE_VERSION, noticeAt: now } : {}),
+      // The privacy notice linked from the questions.
+      noticeVersion: PRIVACY_NOTICE_VERSION,
+      noticeAt: now,
       infoSubmittedAt: employee.infoSubmittedAt ?? now,
     });
     await auditEmployee(
@@ -158,7 +152,7 @@ export const view = mutation({
         auth,
         employee._id,
         "infoViewed",
-        "Fødselsdato, telefon og pårørende blev vist",
+        "Fødselsdato og telefon blev vist",
       );
     }
     return await readInfo(ctx, employee);
@@ -258,7 +252,7 @@ export const exportData = mutation({
           timerPerUge: employee.hoursPerWeek,
           oprettet: date(employee.createdAt),
           afsluttet: date(employee.endedAt),
-          privatlivstekstLaest: date(employee.noticeAt),
+          privatlivstekstVist: date(employee.noticeAt),
           privatlivstekstVersion: employee.noticeVersion ?? null,
           avatar: employee.avatar ?? null,
           onboardingplan: program && programName(program),

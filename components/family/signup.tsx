@@ -12,6 +12,7 @@ import {
 } from "@/components/family/question-screen";
 import { FullPage } from "@/components/site-shell";
 import { Button } from "@/components/ui/button";
+import { InputGroupButton } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 
@@ -87,8 +88,8 @@ export function FamilySignup({
   return (
     <QuestionScreen
       step={step}
-      // The same scale as on /welcome, where most of the questions are.
-      progress={step === "start" ? undefined : (index / (signupQuestions + 9)) * 100}
+      // The same scale as on /welcome, which has two questions and an overview.
+      progress={step === "start" ? undefined : (index / (signupQuestions + 3)) * 100}
       exit={step === "start" ? <FamilyLogo /> : undefined}
       cover={step === "start"}
       title={
@@ -96,7 +97,7 @@ export function FamilySignup({
           ? "Velkommen til holdet"
           : step === "name"
             ? "Hvad hedder du?"
-            : `Hej ${name.trim().split(" ")[0]}. Vælg en adgangskode`
+            : "Vælg en adgangskode"
       }
       onSubmit={next}
       footer={
@@ -130,8 +131,8 @@ export function FamilySignup({
     >
       {step === "start" ? (
         <p className="text-lg">
-          Vi stiller dig nogle få spørgsmål, et ad gangen. Det tager cirka 3 minutter. Din konto
-          bliver oprettet med <strong className="wrap-anywhere">{email}</strong>.
+          Vi stiller dig nogle få spørgsmål, et ad gangen. Det tager kun et øjeblik. Din
+          konto bliver oprettet med <strong className="wrap-anywhere">{email}</strong>.
         </p>
       ) : null}
       {step === "name" ? (
@@ -145,7 +146,28 @@ export function FamilySignup({
         />
       ) : null}
       {step === "password" ? (
-        <div className="flex flex-col items-start gap-3">
+        <>
+          <QuestionInput
+            key={step}
+            name="password"
+            type={visible ? "text" : "password"}
+            value={password}
+            onChange={setPassword}
+            error={shown ?? error?.message}
+            hint="Mindst 12 tegn. Du skal bruge den, når du logger ind i appen."
+            autoComplete="new-password"
+            maxLength={256}
+            action={
+              <InputGroupButton
+                size="icon-sm"
+                aria-label={visible ? "Skjul adgangskode" : "Vis adgangskode"}
+                aria-pressed={visible}
+                onClick={() => setVisible(!visible)}
+              >
+                {visible ? <EyeOffIcon /> : <EyeIcon />}
+              </InputGroupButton>
+            }
+          />
           {/* Tells password managers which account the password belongs to. */}
           <input
             type="email"
@@ -157,27 +179,7 @@ export function FamilySignup({
             aria-hidden="true"
             className="sr-only"
           />
-          <QuestionInput
-            key={step}
-            name="password"
-            type={visible ? "text" : "password"}
-            value={password}
-            onChange={setPassword}
-            error={shown ?? error?.message}
-            hint="Mindst 12 tegn. Du skal bruge den, når du logger ind i appen."
-            autoComplete="new-password"
-            maxLength={256}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            aria-pressed={visible}
-            onClick={() => setVisible(!visible)}
-          >
-            {visible ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
-            {visible ? "Skjul adgangskode" : "Vis adgangskode"}
-          </Button>
-        </div>
+        </>
       ) : null}
     </QuestionScreen>
   );
