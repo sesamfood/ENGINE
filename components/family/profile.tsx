@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import { DownloadIcon, EyeIcon, EyeOffIcon, LogOutIcon, PencilIcon } from "lucide-react";
 import { useState } from "react";
 import { FamilyPanel, FamilyTitle } from "@/components/family/brand";
+import { PushPanel } from "@/components/family/device-setup";
 import { downloadJson } from "@/components/family/download-json";
 import { ContactFacts, infoValues, InfoWizard, PayrollFacts } from "@/components/family/info-wizard";
 import { useFamily } from "@/components/family/family-shell";
@@ -92,6 +93,7 @@ export function FamilyProfile() {
       )}
       <ProfileDetailsPanel onSaved={() => setSignaturePrompt(true)} />
       <EmailSignature prompting={signaturePrompt} onPrompting={setSignaturePrompt} />
+      <PushPanel />
       <FamilyPanel title="Login">
         <div className="max-w-md">
           <PasswordForm />

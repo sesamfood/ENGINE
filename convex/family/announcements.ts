@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { requireAllLocationAccess, requireLocationAccess } from "../lib/auth";
@@ -109,6 +110,8 @@ export const listManaged = query({
         ...announcementFields,
         id: v.id("familyAnnouncements"),
         images: v.array(v.union(v.string(), v.null())),
+        // Set once the notification is sent. It is never sent twice.
+        notifiedAt: v.union(v.number(), v.null()),
         createdByName: v.string(),
         locationNames: v.array(v.string()),
         canEdit: v.boolean(),
@@ -140,6 +143,8 @@ export const listManaged = query({
             category: row.category,
             slides: row.slides,
             requireAck: row.requireAck,
+            notify: row.notify ?? false,
+            notifiedAt: row.notifiedAt ?? null,
             publishAt: row.publishAt,
             locationIds: row.locationIds,
             images: (await withImages(ctx, row.slides)).map((slide) => slide.imageUrl),
@@ -167,6 +172,29 @@ async function requireEditable(
   }
   if (!canEdit(auth, row)) throw new ConvexError("Du har ikke adgang til nyheden");
   return row;
+}
+
+/** Cancelling throws once the job has run or failed, which must not block the announcement. */
+async function cancelNotification(ctx: MutationCtx, row: Doc<"familyAnnouncements">) {
+  if (!row.notificationId) return;
+  const job = await ctx.db.system.get("_scheduled_functions", row.notificationId);
+  if (job?.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+}
+
+/** Schedules the notification for when the announcement is shown, or cancels it. */
+async function syncNotification(ctx: MutationCtx, id: Id<"familyAnnouncements">) {
+  const row = await ctx.db.get("familyAnnouncements", id);
+  if (!row || row.notifiedAt) return;
+  await cancelNotification(ctx, row);
+  await ctx.db.patch("familyAnnouncements", id, {
+    notificationId: row.notify
+      ? await ctx.scheduler.runAt(
+          Math.max(row.publishAt, Date.now()),
+          internal.family.push.announce,
+          { announcementId: id },
+        )
+      : undefined,
+  });
 }
 
 export const save = mutation({
@@ -206,6 +234,7 @@ export const save = mutation({
         ),
       })),
       requireAck: args.requireAck,
+      notify: args.notify ?? false,
       publishAt: args.publishAt,
       locationIds: args.locationIds && [...new Set(args.locationIds)],
       updatedAt: Date.now(),
@@ -228,6 +257,7 @@ export const save = mutation({
       id,
       data.slides.flatMap((slide) => slide.storageId ?? []),
     );
+    await syncNotification(ctx, id);
     return id;
   },
 });
@@ -239,6 +269,7 @@ export const remove = mutation({
     const auth = await requireFamily(ctx, "family.announce");
     const row = await requireEditable(ctx, auth, args.announcementId);
     await syncImages(ctx, auth.organizationId, row._id, []);
+    await cancelNotification(ctx, row);
     const reads = await ctx.db
       .query("familyAnnouncementReads")
       .withIndex("by_announcementId_and_userId", (q) => q.eq("announcementId", row._id))

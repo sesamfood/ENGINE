@@ -37,10 +37,13 @@ function signupError(error: { code?: string; message?: string }): SignupError {
 export function SignupForm({
   redirectTo,
   email: lockedEmail,
+  invitation,
 }: {
   redirectTo: string;
   /** Locks the form to this e-mail, e.g. for an invitation. */
   email?: string;
+  /** From the link in an invitation. With a valid key, the e-mail needs no confirmation. */
+  invitation?: { id: string; key: string };
 }) {
   const router = useRouter();
   const [error, setError] = useState<SignupError>();
@@ -50,16 +53,21 @@ export function SignupForm({
     event.preventDefault();
     setError(undefined);
     setPending(true);
+    let handedOver = false;
 
     try {
       const form = new FormData(event.currentTarget);
       const email = String(form.get("email"));
+      const password = String(form.get("password"));
       const loginPath = `/login?verified=1&redirect=${encodeURIComponent(redirectTo)}`;
       const result = await authClient.signUp.email({
         name: String(form.get("name")),
         email,
-        password: String(form.get("password")),
+        password,
         callbackURL: `${window.location.origin}${loginPath}`,
+        fetchOptions: invitation && {
+          headers: { "x-invitation-id": invitation.id, "x-invitation-key": invitation.key },
+        },
       });
 
       if (result.error) {
@@ -73,6 +81,17 @@ export function SignupForm({
         captureEvent("user_signed_up");
       }
 
+      if (result.data?.user?.emailVerified) {
+        // The invitation page sees the session and accepts the invitation. The form stays
+        // locked meanwhile, because the account exists now.
+        handedOver = true;
+        const login = await authClient.signIn.email({ email, password }).catch(() => null);
+        if (!login || login.error) {
+          router.push(`/login?redirect=${encodeURIComponent(redirectTo)}`);
+        }
+        return;
+      }
+
       router.push(
         `/verify-email?email=${encodeURIComponent(email)}&redirect=${encodeURIComponent(redirectTo)}`,
       );
@@ -82,7 +101,7 @@ export function SignupForm({
         field: "password",
       });
     } finally {
-      setPending(false);
+      if (!handedOver) setPending(false);
     }
   }
 

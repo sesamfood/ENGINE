@@ -13,8 +13,10 @@ export const metadata: Metadata = { title: "Invitation" };
 
 export default async function InvitationPage({
   params,
+  searchParams,
 }: PageProps<"/invitation/[invitationId]">) {
   const { invitationId } = await params;
+  const { key } = await searchParams;
   const linkStatus = await fetchAction(api.invitations.getLinkStatus, {
     invitationId,
   });
@@ -48,6 +50,7 @@ export default async function InvitationPage({
     >
       <InvitationCard
         invitationId={invitationId}
+        invitationKey={typeof key === "string" ? key : undefined}
         email={linkStatus.email}
         hasAccount={linkStatus.hasAccount}
         redirectTo="/welcome"

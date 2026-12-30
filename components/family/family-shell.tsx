@@ -29,6 +29,7 @@ import {
 } from "react";
 import { PixelAvatar } from "@/components/family/avatar";
 import { FamilyLogo } from "@/components/family/brand";
+import { unsubscribeDevice, usePushDevice } from "@/components/family/use-push";
 import { useBrandingTheme } from "@/components/organization/organization-theme";
 import { FullPage, NoAccess, PageSpinner, SiteShell } from "@/components/site-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -50,12 +51,10 @@ import {
 } from "@/components/ui/sidebar";
 import { api } from "@/convex/_generated/api";
 import { sidebarStartsOpen } from "@/lib/boot-script";
-import { familyLimited } from "@/lib/family/release";
+import { setDeviceSetUp } from "@/lib/family/device";
 import { siteUrls } from "@/lib/sites";
 
 export { PageSpinner };
-
-const familyHome = familyLimited ? "/recipes" : "/";
 
 type Context = FunctionReturnType<typeof api.family.journey.getContext>;
 type Family = Extract<Context, { status: "ready" }> & { signOut: () => void };
@@ -77,7 +76,14 @@ export function Redirect({ to }: { to: string }) {
 
 export function FamilyShell({ children }: { children: ReactNode }) {
   return (
-    <SiteShell site="SESAM FAMILY">
+    <SiteShell
+      site="SESAM FAMILY"
+      onSignedOut={async () => {
+        // The next person to sign in here gets the guide too.
+        setDeviceSetUp(false);
+        await unsubscribeDevice();
+      }}
+    >
       {(signOut) => <FamilyFrame signOut={signOut}>{children}</FamilyFrame>}
     </SiteShell>
   );
@@ -100,12 +106,34 @@ function FamilyFrame({ children, signOut }: { children: ReactNode; signOut: () =
     return <NoAccess site="SESAM FAMILY" message={context.message} signOut={signOut} />;
   }
   return (
-    <FamilyContext.Provider value={{ ...context, signOut }}>
+    <FamilyReady context={context} signOut={signOut}>
       {pathname === "/welcome" || /^\/(modules\/[^/]+\/start|recipes\/[^/]+)\/?$/.test(pathname) ? (
         <main className="min-h-svh bg-background">{children}</main>
       ) : (
         <Navigation>{children}</Navigation>
       )}
+    </FamilyReady>
+  );
+}
+
+function FamilyReady({
+  context,
+  signOut,
+  children,
+}: {
+  context: Extract<Context, { status: "ready" }>;
+  signOut: () => void;
+  children: ReactNode;
+}) {
+  const forgetDevice = usePushDevice(context.userId);
+  function leave() {
+    void forgetDevice()
+      .catch(() => undefined)
+      .then(signOut);
+  }
+  return (
+    <FamilyContext.Provider value={{ ...context, signOut: leave }}>
+      {children}
     </FamilyContext.Provider>
   );
 }
@@ -127,7 +155,6 @@ function useNavigation() {
         item("/media", "Medier", ImagesIcon),
       ]
     : [];
-  if (familyLimited) return { main: [journey, recipes], manage: content };
   return {
     main: [
       item("/", "Hjem", HouseIcon),
@@ -211,7 +238,7 @@ function Navigation({ children }: { children: ReactNode }) {
       <Sidebar collapsible="icon">
         <SidebarHeader className="h-16 justify-center">
           <Link
-            href={familyHome}
+            href="/"
             aria-label="SESAM FAMILY, hjem"
             className="flex min-h-11 items-center rounded-lg px-2 outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 focus-visible:ring-3 focus-visible:ring-ring"
           >
@@ -276,23 +303,21 @@ function Navigation({ children }: { children: ReactNode }) {
           </SidebarTrigger>
           <div className="flex flex-1 justify-center md:hidden">
             <Link
-              href={familyHome}
+              href="/"
               aria-label="SESAM FAMILY, hjem"
               className="flex min-h-11 items-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               <FamilyLogo />
             </Link>
           </div>
-          {familyLimited ? null : (
-            <Link
-              href="/profile"
-              className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
-            >
-              <span className="hidden truncate sm:block">{family.employee?.name ?? family.userName}</span>
-              <span className="sr-only sm:hidden">Profil</span>
-              <PixelAvatar config={family.avatar} className="size-12" />
-            </Link>
-          )}
+          <Link
+            href="/profile"
+            className="flex min-h-11 min-w-0 items-center gap-3 rounded-lg text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring md:ml-auto"
+          >
+            <span className="hidden truncate sm:block">{family.employee?.name ?? family.userName}</span>
+            <span className="sr-only sm:hidden">Profil</span>
+            <PixelAvatar config={family.avatar} className="size-12" />
+          </Link>
         </header>
         {family.isTestOrganization ? (
           <div className="px-4 pt-4">
@@ -304,7 +329,7 @@ function Navigation({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         <div className="mx-auto flex w-full max-w-page flex-1 flex-col gap-8 px-5 pt-8 pb-12 sm:px-8 lg:px-12 lg:pt-11">
-          {isAllowed(pathname, family) ? children : <Redirect to={familyHome} />}
+          {isAllowed(pathname, family) ? children : <Redirect to="/" />}
         </div>
       </SidebarInset>
     </SidebarProvider>

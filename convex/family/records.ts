@@ -284,7 +284,7 @@ export const exportData = mutation({
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [location, signoffs, reads, payroll, contact, log, signature, programs] = await Promise.all([
+    const [location, signoffs, reads, payroll, contact, log, signature, programs, devices] = await Promise.all([
       ctx.db.get("locations", employee.locationId),
       ctx.db
         .query("familySignoffs")
@@ -305,6 +305,14 @@ export const exportData = mutation({
       employeeLog(ctx, employee, 500),
       userId ? getSignature(ctx, organizationId, userId) : null,
       loadPrograms(ctx, organizationId),
+      userId
+        ? ctx.db
+            .query("familyPushDevices")
+            .withIndex("by_organizationId_and_userId", (q) =>
+              q.eq("organizationId", organizationId).eq("userId", userId),
+            )
+            .take(100)
+        : [],
     ]);
     const program = employeeProgram(programs, employee);
     await auditEmployee(ctx, auth, employee._id, "exported", "Oplysningerne blev hentet som fil");
@@ -347,6 +355,10 @@ export const exportData = mutation({
         laesteNyheder: reads.map((row) => ({
           nyhed: row.announcementId,
           tidspunkt: date(row.at),
+        })),
+        enhederMedNotifikationer: devices.map((row) => ({
+          adresse: row.endpoint,
+          tilfoejet: date(row._creationTime),
         })),
         log: log.map((row) => ({ ...row, at: date(row.at) })),
       },

@@ -16,6 +16,7 @@ import {
   resolveStoredLocationScope,
 } from "../lib/auth";
 import { createFamilyInvitationEmail } from "../lib/authEmail";
+import { signInvitation } from "../lib/invitationKey";
 import {
   ORGANIZATION_INVITATION_EXPIRES_IN_SECONDS,
   ORGANIZATION_MEMBERSHIP_LIMIT,
@@ -622,7 +623,7 @@ export const sendInvitation = internalAction({
             organizationName: data.organizationName,
             locationName: data.locationName,
             url: data.invitationId
-              ? `${siteUrl}/invitation/${data.invitationId}`
+              ? `${siteUrl}/invitation/${data.invitationId}?key=${await signInvitation(data.invitationId)}`
               : siteUrl,
             existingUser: data.invitationId === null,
           },
