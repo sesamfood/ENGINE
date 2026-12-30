@@ -47,6 +47,9 @@ export function RecipeList({
         categoryPath: recipe.categoryName,
       }))
     : recipes;
+  const categories = [...new Set(matches.map((recipe) => recipe.categoryName))];
+  // Search results keep the category with the best match first.
+  if (!search.trim()) categories.sort((a, b) => a.localeCompare(b, "da"));
   return (
     <div className="@container flex flex-col gap-6">
       <InputGroup className="max-w-md">
@@ -55,58 +58,63 @@ export function RecipeList({
         </InputGroupAddon>
         <InputGroupInput
           type="search"
-          aria-label="Søg efter en opskrift"
-          placeholder="Søg efter en opskrift"
+          aria-label="Søg efter et produkt"
+          placeholder="Søg efter et produkt"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
       </InputGroup>
       {matches.length ? null : (
         <p role="status" className="text-muted-foreground">
-          Ingen opskrifter passer til søgningen.
+          Ingen produkter passer til søgningen.
         </p>
       )}
-      <ul className="grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @4xl:gap-5 @6xl:grid-cols-5 @page:grid-cols-6 @dashboard:grid-cols-8">
-        {matches.map((recipe) => (
-          <li
-            key={recipe.id}
-            className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 transition-colors has-[>a:hover]:bg-muted"
-          >
-            <Link
-              href={`${baseHref}/${recipe.id}`}
-              className="flex flex-1 flex-col rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset"
-            >
-              <RecipeImage recipe={recipe} />
-              <span className="flex flex-col gap-1 p-3">
-                <span className="font-medium wrap-break-word hyphens-auto">
-                  {recipe.name}
-                </span>
-                <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                  {[recipe.categoryName, `${recipe.steps} trin`].filter(Boolean).join(" · ")}
-                  {recipe.archived ? (
-                    <Badge variant="paused">Arkiveret produkt</Badge>
-                  ) : recipe.status === "draft" ? (
-                    <Badge variant="paused">Kladde</Badge>
-                  ) : null}
-                </span>
-              </span>
-            </Link>
-            {canEdit ? (
-              <div className="p-3 pt-0">
-                <LinkButton
-                  href={`${baseHref}/${recipe.id}/edit`}
-                  variant="outline"
-                  className="w-full"
-                  aria-label={`Redigér ${recipe.name}`}
+      {categories.map((category) => (
+        <section key={category} aria-label={category || "Uden kategori"} className="flex flex-col gap-3">
+          <h2 className="text-xl font-semibold">{category || "Uden kategori"}</h2>
+          <ul className="grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-4 @4xl:gap-5 @6xl:grid-cols-5 @page:grid-cols-6 @dashboard:grid-cols-8">
+            {matches.filter((recipe) => recipe.categoryName === category).map((recipe) => (
+              <li
+                key={recipe.id}
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 transition-colors has-[>a:hover]:bg-muted"
+              >
+                <Link
+                  href={`${baseHref}/${recipe.id}`}
+                  className="flex flex-1 flex-col rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset"
                 >
-                  <PencilIcon data-icon="inline-start" />
-                  Redigér
-                </LinkButton>
-              </div>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+                  <RecipeImage recipe={recipe} />
+                  <span className="flex flex-col gap-1 p-3">
+                    <span className="font-medium wrap-break-word hyphens-auto">
+                      {recipe.name}
+                    </span>
+                    <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                      {recipe.steps} trin
+                      {recipe.archived ? (
+                        <Badge variant="paused">Arkiveret produkt</Badge>
+                      ) : recipe.status === "draft" ? (
+                        <Badge variant="paused">Kladde</Badge>
+                      ) : null}
+                    </span>
+                  </span>
+                </Link>
+                {canEdit ? (
+                  <div className="p-3 pt-0">
+                    <LinkButton
+                      href={`${baseHref}/${recipe.id}/edit`}
+                      variant="outline"
+                      className="w-full"
+                      aria-label={`Redigér ${recipe.name}`}
+                    >
+                      <PencilIcon data-icon="inline-start" />
+                      Redigér
+                    </LinkButton>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

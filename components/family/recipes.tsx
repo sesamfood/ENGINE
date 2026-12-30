@@ -53,7 +53,7 @@ export function FamilyRecipes() {
           ) : null
         }
       >
-        Opskrifter
+        Produkter
       </FamilyTitle>
       {products === null ? (
         <p>
@@ -165,7 +165,7 @@ function RecipeEditor({
       saved={recipe}
       name="opskriften"
       blockName="trin"
-      back={{ href: "/recipes", label: "Opskrifter" }}
+      back={{ href: "/recipes", label: "Produkter" }}
       context={recipe.archived ? "Produktet er arkiveret" : recipe.categoryName}
       groups={[{ title: "Hvert trin fylder én skærm", types: ["image", "video", "text"] }]}
       preview={recipeCover(recipe)}
@@ -221,7 +221,7 @@ export function RecipesPanel() {
   if (!recipes?.length) return null;
   const newest = [...recipes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, SHOWN_RECIPES);
   return (
-    <FamilyPanel title="Opskrifter">
+    <FamilyPanel title="Produkter">
       <ul className="grid grid-cols-2 gap-3">
         {newest.map((recipe) => (
           <li key={recipe.id} className="min-w-0">
@@ -238,7 +238,7 @@ export function RecipesPanel() {
         ))}
       </ul>
       <LinkButton href="/recipes" variant="outline">
-        Se alle opskrifter
+        Se alle produkter
         <ArrowRightIcon data-icon="inline-end" />
       </LinkButton>
     </FamilyPanel>

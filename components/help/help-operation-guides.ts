@@ -524,7 +524,7 @@ export const operationFeatures: HelpFeature[] = [
               "Opskrifter skrives i SESAM FAMILY. Det kræver tilladelsen Redigere onboardingplaner, lektioner, kurser og opskrifter og adgang til alle lokationer.",
             ],
             steps: [
-              "Åbn Opskrifter i SESAM FAMILY, og vælg Ny opskrift.",
+              "Åbn Produkter i SESAM FAMILY, og vælg Ny opskrift.",
               "Vælg produktet. Opskriften får produktets navn, billede og ingredienser, og et produkt kan have én opskrift.",
               "Åbn en ingrediens, og vælg Billede, Video eller Tekst. Du kan tilføje flere. Navn og mængde kommer fra produktet.",
               "Tilføj flere trin med Billede, Video eller Tekst, hvis der er brug for det.",

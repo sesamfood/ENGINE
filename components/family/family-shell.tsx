@@ -147,7 +147,7 @@ function useNavigation() {
     icon,
     active: href === "/" ? pathname === href : pathname.startsWith(href),
   });
-  const recipes = item("/recipes", "Opskrifter", BookOpenTextIcon);
+  const recipes = item("/recipes", "Produkter", BookOpenTextIcon);
   const journey = item("/onboarding", "Onboarding", MapIcon);
   const content = family.permissions.content
     ? [
