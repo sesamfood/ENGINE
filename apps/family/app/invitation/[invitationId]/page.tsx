@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { InvitationCard } from "@/components/auth/invitation-card";
 import { FamilyLogo } from "@/components/family/brand";
+import { FamilySignup } from "@/components/family/signup";
 import { buttonVariants } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import { siteUrls } from "@/lib/sites";
@@ -38,21 +39,27 @@ export default async function InvitationPage({
     );
   }
 
+  if (!linkStatus.hasAccount) {
+    return (
+      <FamilySignup
+        invitationId={invitationId}
+        invitationKey={typeof key === "string" ? key : undefined}
+        email={linkStatus.email}
+        redirectTo="/welcome"
+      />
+    );
+  }
+
   return (
     <AuthCard
       logo={<FamilyLogo />}
       title="Velkommen til SESAM FAMILY"
-      description={
-        linkStatus.hasAccount
-          ? `Log ind med ${linkStatus.email} for at komme i gang med din onboarding.`
-          : `Opret en konto med ${linkStatus.email} for at komme i gang med din onboarding.`
-      }
+      description={`Log ind med ${linkStatus.email} for at komme i gang med din onboarding.`}
     >
       <InvitationCard
         invitationId={invitationId}
-        invitationKey={typeof key === "string" ? key : undefined}
         email={linkStatus.email}
-        hasAccount={linkStatus.hasAccount}
+        hasAccount
         redirectTo="/welcome"
       />
     </AuthCard>

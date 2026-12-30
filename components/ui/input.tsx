@@ -12,6 +12,7 @@ const inputAppearance = cva("", {
       swatch: "p-1",
       hex: "font-mono uppercase",
       amount: "text-right tabular-nums",
+      question: "h-14 rounded-xl border-2 px-4 text-xl md:text-xl",
     },
   },
 })

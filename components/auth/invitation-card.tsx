@@ -27,14 +27,11 @@ function isExistingMemberError(error: {
 
 export function InvitationCard({
   invitationId,
-  invitationKey,
   email,
   hasAccount,
   redirectTo,
 }: {
   invitationId: string;
-  /** Proves that the link comes from the invitation e-mail. */
-  invitationKey?: string;
   email: string;
   hasAccount: boolean;
   /** Where to go once the invitation is accepted. */
@@ -143,11 +140,7 @@ export function InvitationCard({
         email={email}
       />
     ) : (
-      <SignupForm
-        redirectTo={redirect}
-        email={email}
-        invitation={invitationKey ? { id: invitationId, key: invitationKey } : undefined}
-      />
+      <SignupForm redirectTo={redirect} email={email} />
     );
   }
 

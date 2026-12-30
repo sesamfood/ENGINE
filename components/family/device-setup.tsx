@@ -12,9 +12,10 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { FamilyPanel, FamilyTitle } from "@/components/family/brand";
+import { FamilyPanel } from "@/components/family/brand";
 import { PageSpinner } from "@/components/family/family-shell";
 import { LinkButton } from "@/components/family/link-button";
+import { QuestionScreen } from "@/components/family/question-screen";
 import { useInstall } from "@/components/family/use-install";
 import { usePush } from "@/components/family/use-push";
 import { useSave } from "@/components/family/use-save";
@@ -65,10 +66,10 @@ export function DeviceSetup({ onDone }: { onDone: () => void }) {
       title="Slå notifikationer til"
       actions={
         <>
+          {push.state === "off" ? <EnablePush enable={push.enable} raised /> : null}
           <Button type="button" size="lg" variant="ghost" onClick={finish}>
             Ikke nu
           </Button>
-          {push.state === "off" ? <EnablePush enable={push.enable} /> : null}
         </>
       }
     >
@@ -92,13 +93,13 @@ function SetupStep({
   actions: ReactNode;
 }) {
   return (
-    <div className="flex w-full max-w-3xl flex-col gap-6">
-      <FamilyTitle>{title}</FamilyTitle>
-      <section className="flex flex-col gap-6 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:p-6">
-        {children}
-        <div className="flex flex-wrap justify-end gap-3">{actions}</div>
-      </section>
-    </div>
+    <QuestionScreen
+      step={title}
+      title={title}
+      footer={<div className="flex w-full flex-col gap-1">{actions}</div>}
+    >
+      {children}
+    </QuestionScreen>
   );
 }
 
@@ -138,7 +139,7 @@ function InstallOnIos({ phone, onNext }: { phone: Phone; onNext: () => void }) {
     <SetupStep
       title={`Hent appen på din ${phone}`}
       actions={
-        <Button type="button" size="lg" variant="outline" onClick={onNext}>
+        <Button type="button" size="lg" variant="outline" appearance="raised" onClick={onNext}>
           Fortsæt i browseren
         </Button>
       }
@@ -182,15 +183,24 @@ function InstallOnAndroid({ onNext }: { onNext: () => void }) {
     <SetupStep
       title="Hent appen på din telefon"
       actions={
-        <Button
-          type="button"
-          size="lg"
-          variant={installed ? "default" : "outline"}
-          onClick={onNext}
-        >
-          {installed ? "Næste" : "Fortsæt uden appen"}
-          <ArrowRightIcon data-icon="inline-end" />
-        </Button>
+        <>
+          {state === "ready" ? (
+            <Button type="button" size="lg" appearance="raised" onClick={() => void install()}>
+              <DownloadIcon data-icon="inline-start" />
+              Installér appen
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="lg"
+            variant={installed ? "default" : state === "ready" ? "ghost" : "outline"}
+            appearance={state === "ready" ? undefined : "raised"}
+            onClick={onNext}
+          >
+            {installed ? "Næste" : "Fortsæt uden appen"}
+            <ArrowRightIcon data-icon="inline-end" />
+          </Button>
+        </>
       }
     >
       {installed ? (
@@ -201,12 +211,6 @@ function InstallOnAndroid({ onNext }: { onNext: () => void }) {
       ) : (
         <p className="text-lg">Det tager under et minut, og du skal ikke bruge Google Play.</p>
       )}
-      {state === "ready" ? (
-        <Button type="button" size="lg" className="w-full sm:w-auto" onClick={() => void install()}>
-          <DownloadIcon data-icon="inline-start" />
-          Installér appen
-        </Button>
-      ) : null}
       {state === "manual" ? (
         <>
           <Steps>
@@ -237,7 +241,7 @@ function ContinueOnPhone({ onNext }: { onNext: () => void }) {
     <SetupStep
       title="Få appen på telefonen"
       actions={
-        <Button type="button" size="lg" onClick={onNext}>
+        <Button type="button" size="lg" appearance="raised" onClick={onNext}>
           Fortsæt
           <ArrowRightIcon data-icon="inline-end" />
         </Button>
@@ -271,12 +275,19 @@ function CopyLink({ children }: { children: ReactNode }) {
   );
 }
 
-function EnablePush({ enable }: { enable: () => Promise<boolean> }) {
+function EnablePush({
+  enable,
+  raised = false,
+}: {
+  enable: () => Promise<boolean>;
+  raised?: boolean;
+}) {
   const { pending, run } = useSave();
   return (
     <Button
       type="button"
       size="lg"
+      appearance={raised ? "raised" : undefined}
       disabled={pending}
       onClick={() =>
         void run(

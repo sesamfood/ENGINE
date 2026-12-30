@@ -209,7 +209,8 @@ export const familyTables = {
     // Legal name of the data controller, shown in the privacy notice.
     controllerName: v.string(),
     privacyContact: v.string(),
-    payrollRetentionMonths: v.number(),
+    // From when payroll data was collected. No longer written.
+    payrollRetentionMonths: v.optional(v.number()),
     recordRetentionMonths: v.number(),
     updatedAt: v.number(),
   }).index("by_organizationId", ["organizationId"]),

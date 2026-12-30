@@ -197,7 +197,6 @@ export const get = query({
     programName: v.union(v.string(), v.null()),
     avatar: v.union(avatarValidator, v.null()),
     canViewContact: v.boolean(),
-    canViewPayroll: v.boolean(),
     canErase: v.boolean(),
   }),
   handler: async (ctx, args) => {
@@ -244,7 +243,6 @@ export const get = query({
         manages &&
         auth.permissions.has("family.contactData") &&
         employee.status !== "ended",
-      canViewPayroll: manages && auth.permissions.has("family.payrollData"),
       canErase: manages && auth.permissions.has("family.settings"),
     };
   },
@@ -912,7 +910,6 @@ export const withdrawApproval = mutation({
 const settingsFields = {
   controllerName: v.string(),
   privacyContact: v.string(),
-  payrollRetentionMonths: v.number(),
   recordRetentionMonths: v.number(),
 };
 
@@ -930,7 +927,6 @@ export const getDataSettings = query({
       settings: row && {
         controllerName: row.controllerName,
         privacyContact: row.privacyContact,
-        payrollRetentionMonths: row.payrollRetentionMonths,
         recordRetentionMonths: row.recordRetentionMonths,
       },
     };
@@ -943,24 +939,14 @@ export const saveDataSettings = mutation({
   handler: async (ctx, args) => {
     const auth = await requireFamily(ctx, "family.settings");
     requireAllLocationAccess(auth);
-    for (const [label, months] of [
-      ["Løn- og CPR-oplysninger", args.payrollRetentionMonths],
-      ["Øvrige oplysninger", args.recordRetentionMonths],
-    ] as const) {
-      if (!Number.isInteger(months) || months < 1 || months > 120) {
-        throw new ConvexError(`${label} skal gemmes mellem 1 og 120 måneder`);
-      }
-    }
-    if (args.payrollRetentionMonths > args.recordRetentionMonths) {
-      throw new ConvexError(
-        "Løn- og CPR-oplysninger kan ikke gemmes længere end de øvrige oplysninger",
-      );
+    const months = args.recordRetentionMonths;
+    if (!Number.isInteger(months) || months < 1 || months > 120) {
+      throw new ConvexError("Oplysninger skal gemmes mellem 1 og 120 måneder");
     }
     const data = {
       controllerName: requireText(args.controllerName, "Dataansvarlig", 200),
       privacyContact: requireText(args.privacyContact, "Kontakt", 200),
-      payrollRetentionMonths: args.payrollRetentionMonths,
-      recordRetentionMonths: args.recordRetentionMonths,
+      recordRetentionMonths: months,
       updatedAt: Date.now(),
     };
     const current = await getSettings(ctx, auth.organizationId);

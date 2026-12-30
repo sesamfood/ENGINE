@@ -1,0 +1,168 @@
+"use client";
+
+import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { useState } from "react";
+import { InvitationCard } from "@/components/auth/invitation-card";
+import { useSignup } from "@/components/auth/use-signup";
+import { FamilyLogo } from "@/components/family/brand";
+import {
+  QuestionInput,
+  QuestionScreen,
+  signupQuestions,
+} from "@/components/family/question-screen";
+import { FullPage } from "@/components/site-shell";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { authClient } from "@/lib/auth-client";
+
+const steps = ["start", "name", "password"] as const;
+
+/** Creates the account of someone invited, one question at a time. /welcome asks the rest. */
+export function FamilySignup({
+  invitationId,
+  invitationKey,
+  email,
+  redirectTo,
+}: {
+  invitationId: string;
+  /** Proves that the link comes from the invitation e-mail. */
+  invitationKey?: string;
+  email: string;
+  redirectTo: string;
+}) {
+  const { data: session, isPending } = authClient.useSession();
+  const { error, pending, signUp } = useSignup({
+    redirectTo: `/invitation/${invitationId}`,
+    invitation: invitationKey ? { id: invitationId, key: invitationKey } : undefined,
+  });
+  const [index, setIndex] = useState(0);
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const step = steps[index];
+
+  if (session || (isPending && !pending)) {
+    return (
+      <FullPage>
+        <div className="w-full max-w-md">
+          <InvitationCard
+            invitationId={invitationId}
+            email={email}
+            hasAccount={false}
+            redirectTo={redirectTo}
+          />
+        </div>
+      </FullPage>
+    );
+  }
+
+  const problem =
+    step === "name" && name.trim().length < 2
+      ? "Skriv dit navn"
+      : step === "password" && password.length < 12
+        ? "Brug mindst 12 tegn"
+        : undefined;
+  const shown = attempted ? problem : undefined;
+
+  function go(to: number) {
+    setAttempted(false);
+    setIndex(to);
+  }
+
+  function next() {
+    if (problem) {
+      setAttempted(true);
+      document.querySelector<HTMLElement>("[data-question-input]")?.focus();
+    } else if (step === "password") void signUp({ name: name.trim(), email, password });
+    else go(index + 1);
+  }
+
+  return (
+    <QuestionScreen
+      step={step}
+      // The same scale as on /welcome, where most of the questions are.
+      progress={step === "start" ? undefined : (index / (signupQuestions + 9)) * 100}
+      exit={step === "start" ? <FamilyLogo /> : undefined}
+      cover={step === "start"}
+      title={
+        step === "start"
+          ? "Velkommen til holdet"
+          : step === "name"
+            ? "Hvad hedder du?"
+            : `Hej ${name.trim().split(" ")[0]}. Vælg en adgangskode`
+      }
+      onSubmit={next}
+      footer={
+        <>
+          {index > 0 ? (
+            <Button
+              type="button"
+              size="icon-lg"
+              variant="outline"
+              appearance="raised"
+              aria-label="Tilbage"
+              disabled={pending}
+              onClick={() => go(index - 1)}
+            >
+              <ArrowLeftIcon />
+            </Button>
+          ) : null}
+          <Button
+            type="submit"
+            size="lg"
+            appearance="raised"
+            className="flex-1"
+            disabled={pending}
+          >
+            {pending ? <Spinner data-icon="inline-start" /> : null}
+            {step === "start" ? "Start" : step === "name" ? "Næste" : "Opret konto"}
+            {pending ? null : <ArrowRightIcon data-icon="inline-end" />}
+          </Button>
+        </>
+      }
+    >
+      {step === "start" ? (
+        <p className="text-lg">
+          Vi stiller dig nogle få spørgsmål, et ad gangen. Det tager cirka 3 minutter. Din konto
+          bliver oprettet med <strong className="wrap-anywhere">{email}</strong>.
+        </p>
+      ) : null}
+      {step === "name" ? (
+        <QuestionInput
+          key={step}
+          value={name}
+          onChange={setName}
+          error={shown}
+          hint="Dit fulde navn."
+          autoComplete="name"
+        />
+      ) : null}
+      {step === "password" ? (
+        <div className="flex flex-col items-start gap-3">
+          {/* Tells password managers which account the password belongs to. */}
+          <input type="email" autoComplete="username" value={email} readOnly hidden />
+          <QuestionInput
+            key={step}
+            type={visible ? "text" : "password"}
+            value={password}
+            onChange={setPassword}
+            error={shown ?? error?.message}
+            hint="Mindst 12 tegn. Du skal bruge den, når du logger ind i appen."
+            autoComplete="new-password"
+            maxLength={256}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            aria-pressed={visible}
+            onClick={() => setVisible(!visible)}
+          >
+            {visible ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
+            {visible ? "Skjul adgangskode" : "Vis adgangskode"}
+          </Button>
+        </div>
+      ) : null}
+    </QuestionScreen>
+  );
+}

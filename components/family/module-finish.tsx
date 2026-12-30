@@ -294,7 +294,7 @@ function Milestone({
 }
 
 /** The avatar lands, the pixels fall, and the rest pops in after it. */
-function Celebration({
+export function Celebration({
   title,
   medal,
   grand = false,

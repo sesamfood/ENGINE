@@ -117,9 +117,12 @@ const groups: { id: string; label: string; parts: Part[] }[] = [
 export function AvatarBuilder({
   value,
   onChange,
+  fullScreen = false,
 }: {
   value: AvatarConfig;
   onChange: (value: AvatarConfig) => void;
+  /** Without the app header above and the panel behind. */
+  fullScreen?: boolean;
 }) {
   const [initial] = useState(value);
   // Redrawing every option picture is slow, so let the big avatar update first.
@@ -127,7 +130,12 @@ export function AvatarBuilder({
   return (
     <div className="@container">
       <div className="grid items-start gap-4 @xl:grid-cols-(--grid-cols-avatar-builder) @xl:gap-6">
-        <div className="sticky top-16 z-10 flex items-center gap-4 bg-card py-2 md:top-18 @xl:flex-col">
+        <div
+          className={cn(
+            "sticky z-10 flex items-center gap-4 py-2 @xl:flex-col",
+            fullScreen ? "top-0 bg-background" : "top-16 bg-card md:top-18",
+          )}
+        >
           <PixelAvatar config={value} view="full" className="h-45 w-18 @xl:h-135 @xl:w-54" />
           <div className="flex flex-col gap-2 @xl:w-54">
             <Button type="button" size="lg" variant="outline" onClick={() => onChange(randomAvatar())}>

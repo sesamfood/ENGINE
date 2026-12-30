@@ -86,7 +86,7 @@ export const acceptInvitation = internalMutation({
   },
 });
 
-/** Ends the employment. The emergency contact is no longer needed, so it goes at once. */
+/** Ends the employment. The contact details are no longer needed, so they go at once. */
 export async function endEmployment(ctx: MutationCtx, employee: Doc<"familyEmployees">) {
   if (employee.status === "ended") return;
   await ctx.db.patch("familyEmployees", employee._id, {
@@ -236,8 +236,6 @@ export const applyRetention = internalMutation({
       const endedAt = employee.endedAt ?? employee.createdAt;
       if (addMonths(endedAt, settings.recordRetentionMonths) <= now) {
         await eraseEmployee(ctx, employee);
-      } else if (addMonths(endedAt, settings.payrollRetentionMonths) <= now) {
-        await deleteRecord(ctx, employee, "payroll");
       }
     }
     if (!page.isDone) {

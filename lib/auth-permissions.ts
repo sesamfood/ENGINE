@@ -192,11 +192,7 @@ export const permissionCatalog = [
       { id: "family.people", label: "Invitere medarbejdere og følge deres onboarding" },
       {
         id: "family.contactData",
-        label: "Se telefon, nærmeste pårørende og værge",
-      },
-      {
-        id: "family.payrollData",
-        label: "Se CPR-nummer, adresse, skattekort og bankkonto",
+        label: "Se fødselsdato, telefon, nærmeste pårørende og værge",
       },
       {
         id: "family.settings",
@@ -255,7 +251,6 @@ export const defaultRolePermissions: Record<
       !id.startsWith("finance.") &&
       !id.startsWith("hq.") &&
       id !== "family.content" &&
-      id !== "family.payrollData" &&
       id !== "integrations.manage" &&
       id !== "apiKeys.manage" &&
       id !== "locations.manage" &&
