@@ -976,6 +976,20 @@ export const operationFeatures: HelpFeature[] = [
             ],
           },
           {
+            id: "aabn-foer-tid",
+            title: "Åbn den planlagte Count før tid",
+            steps: [
+              "Åbn Count, og vælg Lokation.",
+              "Vælg Åbn Count for perioden øverst på siden, og bekræft.",
+            ],
+            bullets: [
+              "Det kræver tilladelsen til at åbne planlagte Counts før tid. Administrator og Manager har den som standard.",
+              "Når du registrerer, gælder Count for den viste periode. Lokationen skal ikke tælle igen i Count-vinduet.",
+              "Er perioden allerede registreret før Count-vinduet, bliver den registrering til en ekstra Count. Mængder og lager bevares.",
+              "En åben ekstra Count skal først registreres eller annulleres.",
+            ],
+          },
+          {
             id: "tael",
             title: "Tæl",
             steps: [
@@ -1013,7 +1027,7 @@ export const operationFeatures: HelpFeature[] = [
           {
             question: "Count-vinduet er lukket",
             answer:
-              "Se nedtællingen. Kontrollér åbningstiderne og Count-indstillingerne, hvis tidspunktet er forkert.",
+              "En Manager eller Administrator kan åbne den planlagte Count før tid. Kontrollér åbningstiderne og Count-indstillingerne, hvis tidspunktet er forkert.",
           },
           {
             question: "Et produkt mangler",
