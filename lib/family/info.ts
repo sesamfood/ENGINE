@@ -41,15 +41,16 @@ export function infoErrors(info: StaffInfo, today: string) {
   const checkPhone = (field: InfoField, value: string) => {
     const digits = value.replace(/\D/g, "").length;
     if (!value || value.startsWith("+45")) {
-      if (digits !== 10) errors[field] = "Skriv et nummer med 8 cifre";
+      if (digits !== 10) errors[field] = "Skriv et nummer på 8 cifre";
     } else if (!value.startsWith("+") || !phonePattern.test(value) || digits < 8) {
       errors[field] = "Skriv hele nummeret med landekode";
     }
   };
-  if (!isDate(info.birthDate)) errors.birthDate = "Skriv en dato, der findes";
-  else {
+  if (!isDate(info.birthDate)) {
+    errors.birthDate = info.birthDate ? "Den dato findes ikke" : "Skriv hele datoen";
+  } else {
     const age = ageOn(info.birthDate, today);
-    if (age < 13 || age > 100) errors.birthDate = "Kontrollér fødselsdatoen";
+    if (age < 13 || age > 100) errors.birthDate = "Tjek lige fødselsdatoen";
   }
   checkPhone("phone", info.phone);
   if (!errors.birthDate && isMinor(info.birthDate, today)) {

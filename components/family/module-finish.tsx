@@ -293,17 +293,19 @@ function Milestone({
   );
 }
 
-/** The avatar lands, the pixels fall, and the rest pops in after it. */
+/** The avatar lands, the pixels fall, and the rest pops in after it. `plain` leaves out the avatar. */
 export function Celebration({
   title,
   medal,
   grand = false,
+  plain = false,
   actions,
   children,
 }: {
   title: string;
   medal?: ReactNode;
   grand?: boolean;
+  plain?: boolean;
   actions: ReactNode;
   children: ReactNode;
 }) {
@@ -324,28 +326,30 @@ export function Celebration({
         )}
       >
         <div className="m-auto flex w-full max-w-2xl flex-col items-center gap-5 px-5 pt-10 pb-6 text-center">
-          <div className="relative flex h-56 w-full shrink-0 items-end justify-center">
-            <span
-              aria-hidden="true"
-              className={cn(
-                "absolute inset-0 flex items-center justify-center",
-                grand ? "text-primary/25" : "text-primary/10",
-              )}
-            >
-              <span className="sunburst size-96 shrink-0 rounded-full" />
-            </span>
-            <span className="leap-in relative flex">
-              <span className="cheer flex">
-                <PixelAvatar config={family.avatar} view="full" cutout className="h-50 w-20" />
+          {plain ? null : (
+            <div className="relative flex h-56 w-full shrink-0 items-end justify-center">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "absolute inset-0 flex items-center justify-center",
+                  grand ? "text-primary/25" : "text-primary/10",
+                )}
+              >
+                <span className="sunburst size-96 shrink-0 rounded-full" />
               </span>
-              {medal ? (
-                <span className="pop-in absolute -right-10 bottom-2 flex size-16 items-center justify-center rounded-full border-4 border-background bg-paused text-2xl font-extrabold text-paused-foreground delay-900">
-                  {medal}
+              <span className="leap-in relative flex">
+                <span className="cheer flex">
+                  <PixelAvatar config={family.avatar} view="full" cutout className="h-50 w-20" />
                 </span>
-              ) : null}
-            </span>
-            <Sparkles />
-          </div>
+                {medal ? (
+                  <span className="pop-in absolute -right-10 bottom-2 flex size-16 items-center justify-center rounded-full border-4 border-background bg-paused text-2xl font-extrabold text-paused-foreground delay-900">
+                    {medal}
+                  </span>
+                ) : null}
+              </span>
+              <Sparkles />
+            </div>
+          )}
           <h1
             ref={heading}
             tabIndex={-1}

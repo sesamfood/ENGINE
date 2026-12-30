@@ -63,7 +63,7 @@ export function DeviceSetup({ onDone }: { onDone: () => void }) {
   }
   return (
     <SetupStep
-      title="Slå notifikationer til"
+      title="Må vi give lyd?"
       actions={
         <>
           {push.state === "off" ? <EnablePush enable={push.enable} raised /> : null}
@@ -74,10 +74,9 @@ export function DeviceSetup({ onDone }: { onDone: () => void }) {
       }
     >
       <p className="text-lg">
-        Så får du besked på telefonen, når der er vigtigt nyt fra din arbejdsplads. Tryk på Tillad,
-        når telefonen spørger.
+        Så får du besked, når der er vigtigt nyt fra arbejdet. Tryk på Tillad, når telefonen spørger.
       </p>
-      <p className="text-muted-foreground">Du kan slå dem fra igen under Profil.</p>
+      <p className="text-muted-foreground">Du kan altid slå notifikationer fra igen under Profil.</p>
       {push.state === "denied" ? <PushDenied /> : null}
     </SetupStep>
   );
@@ -137,14 +136,14 @@ function InstallOnIos({ phone, onNext }: { phone: Phone; onNext: () => void }) {
   const [chrome] = useState(isChromeOnIos);
   return (
     <SetupStep
-      title={`Hent appen på din ${phone}`}
+      title={`Få appen på din ${phone}`}
       actions={
         <Button type="button" size="lg" variant="outline" appearance="raised" onClick={onNext}>
           Fortsæt i browseren
         </Button>
       }
     >
-      <p className="text-lg">Det tager under et minut, og du skal ikke bruge App Store.</p>
+      <p className="text-lg">Så er vi altid lige ved hånden. Du skal ikke bruge App Store.</p>
       <Steps>
         {[
           chrome ? (
@@ -158,7 +157,7 @@ function InstallOnIos({ phone, onNext }: { phone: Phone; onNext: () => void }) {
             </>
           ),
           <>
-            Rul ned, og tryk på{" "}
+            Scroll ned, og tryk på{" "}
             <strong>{chrome ? "Føj til startskærm" : "Føj til hjemmeskærm"}</strong>.
           </>,
           <>
@@ -166,12 +165,12 @@ function InstallOnIos({ phone, onNext }: { phone: Phone; onNext: () => void }) {
             være slået til.
           </>,
           <>
-            Åbn SESAM FAMILY fra din hjemmeskærm, og log ind. Så hjælper vi dig med at slå
-            notifikationer til.
+            Åbn SESAM FAMILY fra din hjemmeskærm, og log ind. Så tager vi notifikationerne
+            derfra.
           </>,
         ]}
       </Steps>
-      <CopyLink>Kan du ikke finde det i menuen? Kopiér linket, og åbn det i Safari.</CopyLink>
+      <CopyLink>Ser menuen anderledes ud? Kopiér linket, og åbn det i Safari.</CopyLink>
     </SetupStep>
   );
 }
@@ -181,7 +180,7 @@ function InstallOnAndroid({ onNext }: { onNext: () => void }) {
   const installed = state === "installed";
   return (
     <SetupStep
-      title="Hent appen på din telefon"
+      title="Få appen på telefonen"
       actions={
         <>
           {state === "ready" ? (
@@ -206,10 +205,10 @@ function InstallOnAndroid({ onNext }: { onNext: () => void }) {
       {installed ? (
         <p className="flex items-start gap-2 text-lg" role="status">
           <CheckIcon className="mt-1 size-5 shrink-0 text-success" aria-hidden="true" />
-          Appen bliver installeret. Du finder SESAM FAMILY sammen med dine andre apps.
+          Sådan. Appen bliver installeret nu, og du finder den blandt dine andre apps.
         </p>
       ) : (
-        <p className="text-lg">Det tager under et minut, og du skal ikke bruge Google Play.</p>
+        <p className="text-lg">Så er vi altid lige ved hånden. Du skal ikke bruge Google Play.</p>
       )}
       {state === "manual" ? (
         <>
@@ -229,7 +228,7 @@ function InstallOnAndroid({ onNext }: { onNext: () => void }) {
               <>Åbn SESAM FAMILY fra din startskærm.</>,
             ]}
           </Steps>
-          <CopyLink>Kan du ikke finde det i menuen? Kopiér linket, og åbn det i Chrome.</CopyLink>
+          <CopyLink>Ser menuen anderledes ud? Kopiér linket, og åbn det i Chrome.</CopyLink>
         </>
       ) : null}
     </SetupStep>
@@ -249,7 +248,7 @@ function ContinueOnPhone({ onNext }: { onNext: () => void }) {
     >
       <p className="text-lg">
         Åbn <strong className="wrap-break-word">{new URL(siteUrls.family).host}</strong> på din
-        telefon, og log ind. Så hjælper vi dig med at hente appen og slå notifikationer til.
+        telefon, og log ind. Så viser vi dig, hvordan du får appen og slår notifikationer til.
       </p>
     </SetupStep>
   );
@@ -294,7 +293,7 @@ function EnablePush({
           async () => {
             if (await enable()) toast.success("Notifikationer er slået til");
           },
-          { failure: "Notifikationer kunne ikke slås til. Prøv igen." },
+          { failure: "Vi kunne ikke slå notifikationer til. Prøv igen." },
         )
       }
     >
@@ -334,9 +333,9 @@ export function InstallCard() {
   return (
     <section className="flex flex-col items-start gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold">Få SESAM FAMILY på din hjemmeskærm</h2>
+        <h2 className="text-lg font-semibold">Få SESAM FAMILY som app</h2>
         <p className="text-muted-foreground">
-          Så er den nem at finde, og du kan få besked om vigtige nyheder.
+          Så er vi altid lige ved hånden, og du kan få besked om vigtigt nyt.
         </p>
       </div>
       <LinkButton href="/welcome" size="lg">
@@ -376,7 +375,7 @@ export function PushPanel() {
             onClick={() =>
               void run(push.disable, {
                 success: "Notifikationer er slået fra",
-                failure: "Notifikationer kunne ikke slås fra. Prøv igen.",
+                failure: "Vi kunne ikke slå notifikationer fra. Prøv igen.",
               })
             }
           >

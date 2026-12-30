@@ -94,9 +94,11 @@ export function FamilySignup({
       cover={step === "start"}
       title={
         step === "start"
-          ? "Velkommen til holdet"
+          ? "Lad os få dig klar"
           : step === "name"
-            ? "Hvad hedder du?"
+            ? invitedName
+              ? "Staver vi rigtigt?"
+              : "Hvad hedder du?"
             : "Vælg en adgangskode"
       }
       onSubmit={next}
@@ -123,7 +125,7 @@ export function FamilySignup({
             disabled={pending}
           >
             {pending ? <Spinner data-icon="inline-start" /> : null}
-            {step === "start" ? "Start" : step === "name" ? "Næste" : "Opret konto"}
+            {step === "start" ? "Kom i gang" : step === "name" ? "Næste" : "Opret konto"}
             {pending ? null : <ArrowRightIcon data-icon="inline-end" />}
           </Button>
         </>
@@ -131,8 +133,8 @@ export function FamilySignup({
     >
       {step === "start" ? (
         <p className="text-lg">
-          Vi stiller dig nogle få spørgsmål, et ad gangen. Det tager kun et øjeblik. Din
-          konto bliver oprettet med <strong className="wrap-anywhere">{email}</strong>.
+          Bare et par hurtige spørgsmål, så er du i gang. Vi opretter din konto med{" "}
+          <strong className="wrap-anywhere">{email}</strong>.
         </p>
       ) : null}
       {step === "name" ? (
@@ -141,7 +143,9 @@ export function FamilySignup({
           value={name}
           onChange={setName}
           error={shown}
-          hint="Dit fulde navn."
+          hint={
+            invitedName ? "Brug dit fulde navn. Ret det, hvis vi har ramt forkert." : "Dit fulde navn."
+          }
           autoComplete="name"
         />
       ) : null}
@@ -154,7 +158,7 @@ export function FamilySignup({
             value={password}
             onChange={setPassword}
             error={shown ?? error?.message}
-            hint="Mindst 12 tegn. Du skal bruge den, når du logger ind i appen."
+            hint="Mindst 12 tegn. Brug gerne et par ord, du nemt kan huske."
             autoComplete="new-password"
             maxLength={256}
             action={

@@ -58,7 +58,7 @@ export function FamilyProfile() {
             <OwnLog />
             <details>
               <summary className="flex min-h-11 w-fit cursor-pointer items-center rounded-lg font-semibold underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring">
-                Sådan bruger vi dine oplysninger
+                Sådan bruger vi dine data
               </summary>
               <div className="pt-3">
                 <PrivacyNotice />

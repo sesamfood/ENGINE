@@ -4,7 +4,6 @@ import { useMutation } from "convex/react";
 import { ArrowLeftIcon, ArrowRightIcon, LockIcon, PencilIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFamily } from "@/components/family/family-shell";
-import { Celebration } from "@/components/family/module-finish";
 import { PrivacyLink } from "@/components/family/privacy-notice";
 import { BirthDateInput, PhoneInput } from "@/components/family/question-fields";
 import {
@@ -28,12 +27,11 @@ import {
 type Answers = Record<InfoField, string>;
 type StepId = InfoField | "review";
 
-
 const labels: Record<InfoField, string> = {
   birthDate: "Fødselsdato",
   phone: "Telefon",
   guardianName: "Forælder eller værge",
-  guardianPhone: "Værges telefon",
+  guardianPhone: "Forælders eller værges telefon",
 };
 
 function toAnswers(info?: StaffInfo): Answers {
@@ -72,7 +70,6 @@ export function InfoWizard({
   // Set while correcting an answer from the overview. Going back undoes the correction.
   const [before, setBefore] = useState<Answers>();
   const [attempted, setAttempted] = useState(false);
-  const [saved, setSaved] = useState(false);
   const done = useRef(false);
   const [today] = useState(() => dateKey(Date.now(), family.timeZone));
 
@@ -137,46 +134,21 @@ export function InfoWizard({
     const ok = await run(
       () => saveInfo({ info: toInfo(answers, minor) }),
       {
-        success: initial && "Dine oplysninger er gemt",
-        failure: "Dine oplysninger kunne ikke gemmes. Prøv igen.",
+        success: initial && "Dine ændringer er gemt",
+        failure: "Vi kunne ikke gemme dine svar. Prøv igen.",
       },
     );
     if (!ok) return;
     done.current = true;
-    if (initial) onDone();
-    else setSaved(true);
-  }
-
-  if (saved) {
-    return (
-      <div className="relative flex h-dvh flex-col overflow-hidden bg-background">
-        <Celebration
-          title="Godt gået"
-          actions={
-            <Button
-              type="button"
-              size="lg"
-              appearance="raised"
-              className="w-full"
-              onClick={onDone}
-            >
-              Videre
-              <ArrowRightIcon data-icon="inline-end" />
-            </Button>
-          }
-        >
-          <p className="text-lg">Tak for dine svar. Vi glæder os til at se dig.</p>
-        </Celebration>
-      </div>
-    );
+    onDone();
   }
 
   const titles: Record<StepId, string> = {
     birthDate: "Hvornår er du født?",
     phone: "Hvad er dit nummer?",
-    guardianName: "Hvem er din værge?",
-    guardianPhone: "Din værges nummer?",
-    review: initial ? "Hvad vil du rette?" : "Passer det hele?",
+    guardianName: "Forælder eller værge?",
+    guardianPhone: "Og telefonnummeret?",
+    review: initial ? "Hvad vil du rette?" : "Ser det rigtigt ud?",
   };
   const canGoBack = before !== undefined || (!initial && index > 0);
   const field = (key: InfoField) => ({
@@ -228,14 +200,14 @@ export function InfoWizard({
       {step === "birthDate" ? (
         <BirthDateInput
           {...field("birthDate")}
-          hint={errors.birthDate ? "Dag, måned og år." : longDayText(answers.birthDate)}
+          hint={errors.birthDate ? undefined : longDayText(answers.birthDate)}
         />
       ) : null}
       {step === "phone" ? (
         <PhoneInput
           key={step}
           {...field("phone")}
-          hint="Så vi kan kontakte dig om arbejdet."
+          hint="Så vi kan få fat i dig om arbejdet."
           autoComplete="tel"
         />
       ) : null}
@@ -243,12 +215,17 @@ export function InfoWizard({
         <QuestionInput
           key={step}
           {...field("guardianName")}
-          hint="Navnet på din forælder eller værge. Vi spørger, fordi du er under 18 år."
+          hint="Vi skal bruge et navn, fordi du er under 18 år."
           autoComplete="off"
         />
       ) : null}
       {step === "guardianPhone" ? (
-        <PhoneInput key={step} {...field("guardianPhone")} autoComplete="off" />
+        <PhoneInput
+          key={step}
+          {...field("guardianPhone")}
+          hint="Til din forælder eller værge."
+          autoComplete="off"
+        />
       ) : null}
       {step === "review" ? (
         <>
@@ -274,7 +251,7 @@ export function InfoWizard({
           </ul>
           <p className="flex items-start gap-2 text-sm text-muted-foreground">
             <LockIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            Dine oplysninger bliver krypteret og først sendt, når du trykker{" "}
+            Dine svar bliver krypteret og først sendt, når du trykker{" "}
             {initial ? "Gem" : "Send"}.
           </p>
         </>

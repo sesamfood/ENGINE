@@ -38,11 +38,11 @@ export function PrivacyLink() {
           <Button type="button" variant="link" appearance="flush" className="self-start" />
         }
       >
-        Sådan bruger vi dine oplysninger
+        Sådan bruger vi dine data
       </DialogTrigger>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Sådan bruger vi dine oplysninger</DialogTitle>
+          <DialogTitle>Sådan bruger vi dine data</DialogTitle>
         </DialogHeader>
         <PrivacyNotice />
       </DialogContent>
