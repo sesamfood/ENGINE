@@ -3,6 +3,8 @@ import { serviceWorkerHeaders, siteConfig, siteUrl } from "../../lib/site-config
 
 const nextConfig: NextConfig = {
   ...siteConfig("engine"),
+  // The signature reads the avatar pictures with readFile, which the build can't follow.
+  outputFileTracingIncludes: { "/signature/*": ["../../assets/avatar/*.png"] },
   async redirects() {
     return [
       {
