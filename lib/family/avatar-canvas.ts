@@ -71,7 +71,7 @@ export async function readSprite(file: Uint8Array<ArrayBuffer>): Promise<Sprite>
 
 // Palette positions: 0 empty, 1-40 the tint, 41-80 skin, 81-104 a second tint, 105-120 the tint
 // from faint to solid, 121-136 shadow from faint to solid, and 137-255 colors that never change.
-const isSkin = (index: number) => index > 40 && index < 81;
+export const isSkin = (index: number) => index > 40 && index < 81;
 const isSoft = (index: number) => index > 104 && index < 137;
 
 export type Paint = { tint?: Rgb; second?: Rgb; skin?: Rgb; hair?: boolean };
@@ -99,14 +99,12 @@ function shadeCloth(color: Rgb, brightness: number): Rgb {
 }
 
 function shadeSkin(color: Rgb, brightness: number): Rgb {
-  // Features on dark skin need stronger highlights and softer shadows. Very pale skin needs
-  // softer shadows too.
-  const dark = Math.max(0, 1 - luminance(color) * 2.6);
+  // Shadows are warm on light skin and neutral on dark skin. Very pale skin has softer ones.
+  const dark = Math.max(0, Math.min(1, (0.5 - luminance(color)) / 0.15));
   const pale = Math.max(0, luminance(color) - 0.8);
-  if (brightness < 1)
-    return power(color, brightness ** (1 - dark * 0.1 - pale * 4), [0.66, 1.12, 1.45 - pale * 3]);
-  const tone = (brightness - 1) * (0.8 + dark * 1.1);
-  return color.map((value, i) => value + (255 - value) * tone * [0.9, 0.7, 0.55][i]) as Rgb;
+  const powers = mix([0.74, 1.06, 1.5], [1, 1, 1.05], dark);
+  if (brightness < 1) return power(color, brightness ** (1 - pale * 4), powers);
+  return power(color, brightness, powers);
 }
 
 /** The hair is drawn dark, which has much stronger highlights than light hair. */
@@ -117,10 +115,17 @@ export function shadeHair(color: Rgb, brightness: number): Rgb {
   const warm = light > 0.4 ? Math.min(1, (Math.max(...color) - Math.min(...color)) / 30) : 1;
   if (tone < 1)
     return power(color, tone, [1 - 0.2 * warm, 1 + 0.05 * warm, 1 + (0.15 + light * 0.4) * warm]);
-  return color.map(
-    (value) => value * (1 + (tone - 1) * 0.75) + (235 - value * 0.6) * (tone - 1) * 0.18,
-  ) as Rgb;
+  // The highlights keep some of the color.
+  const strongest = Math.max(1, ...color);
+  const tinted = Math.min(1, (1 - Math.min(...color) / strongest) * (1.05 - light));
+  return color.map((value) => {
+    const highlight = 235 * (1 - tinted + (tinted * value) / strongest);
+    return value * (1 + (tone - 1) * 0.75) + (highlight - value * 0.6) * (tone - 1) * 0.18;
+  }) as Rgb;
 }
+
+/** Skin has finer steps than cloth, around its own color at 29. */
+const skinTone = (step: number) => 1 + (step - 29) * 0.0275;
 
 function colorTable(
   palette: Uint8Array,
@@ -134,7 +139,7 @@ function colorTable(
   const shadeTint = hair ? shadeHair : shadeCloth;
   for (let i = 0; i < 40; i++) {
     set(1 + i, shadeTint(tint, (i + 0.5) / 20));
-    set(41 + i, shadeSkin(skin, (i + 0.5) / 20));
+    set(41 + i, shadeSkin(skin, skinTone(i)));
   }
   for (let i = 0; i < 24; i++) set(81 + i, shadeCloth(second, (i + 0.5) / 12));
   for (let i = 0; i < 16; i++) {
@@ -160,6 +165,8 @@ export type DrawOptions = Paint & {
   where?: (x: number, y: number) => boolean;
   /** Only draws on bare skin. */
   onSkin?: boolean;
+  /** Its skin is only light and shade on the skin that is already there. */
+  relief?: boolean;
   /** Where bare skin, such as a hand, stays in front. */
   behindSkin?: (x: number, y: number) => boolean;
 };
@@ -184,6 +191,8 @@ function edgeMoves({ pixels, top, bottom }: Sprite, stretch: (y: number) => numb
     const drawn = (index: number) => index > 0 && !isSoft(index);
     if (!row.some(drawn)) continue;
     const scale = stretch(y);
+    // As drawn, so it is on its blocks already.
+    if (scale === 1) continue;
     const [left, right] = [row.findIndex(drawn), row.findLastIndex(drawn) + 1].map((column) =>
       Math.ceil((column - middle) * scale - 0.5),
     );
@@ -305,16 +314,19 @@ export class Picture {
       ]) {
         this.each(sprite, options, dy, (x, y, index) => {
           const at = y * width + x + dx;
-          if (isSoft(index) || x + dx < 0 || x + dx >= width || shaded[at]) return;
+          if (isSoft(index) || x + dx < 0 || x + dx >= width) return;
           if (where && !where(x, y - dy)) return;
           // Skin on skin is one arm or one hand, without an edge between.
-          if (skin[at] && isSkin(index)) return;
-          shaded[at] = 1;
-          // Weaker and warmer on light cloth, where a grey line would look drawn.
-          const light = pixels[at * 4 + 1] / 255;
-          for (let c = 0; c < 3; c++)
-            pixels[at * 4 + c] *= 1 - shadow * (1 - light * (0.65 - c * 0.2));
+          if (!skin[at] || !isSkin(index)) shaded[at] = 1;
         });
+      }
+      const soft = blur(shaded, this.from, this.to);
+      for (let at = this.from * width; at < this.to * width; at++) {
+        if (!soft[at]) continue;
+        // Weaker and warmer on light cloth, where a grey line would look drawn.
+        const light = pixels[at * 4 + 1] / 255;
+        for (let c = 0; c < 3; c++)
+          pixels[at * 4 + c] *= 1 - shadow * soft[at] * (1 - light * (0.65 - c * 0.2));
       }
     }
     const table = colorTable(sprite.palette, options);
@@ -331,6 +343,10 @@ export class Picture {
       if ((onSkin && !skin[at]) || (where && !where(x, y))) return;
       const soft = isSoft(index);
       if (soft && !pixels[at * 4 + 3]) return;
+      if (options.relief && isSkin(index)) {
+        for (let c = 0; c < 3; c++) pixels[at * 4 + c] *= table[index * 4 + c] / table[70 * 4 + c];
+        return;
+      }
       const alpha =
         solid && !soft && pixels[at * 4 + 3] ? edgeCover(solid, at) : table[index * 4 + 3];
       for (let c = 0; c < 3; c++) {

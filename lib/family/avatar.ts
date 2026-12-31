@@ -10,11 +10,11 @@ type Option = {
 };
 
 const colors = [
-  { id: "black", label: "Sort", color: "#242220" },
-  { id: "charcoal", label: "Koksgrå", color: "#43464c" },
+  { id: "black", label: "Sort", color: "#221f1e" },
+  { id: "charcoal", label: "Koksgrå", color: "#3b3c40" },
   { id: "grey", label: "Grå", color: "#9a9da3" },
-  { id: "white", label: "Hvid", color: "#f0e8dc" },
-  { id: "cream", label: "Creme", color: "#e7d2ae" },
+  { id: "white", label: "Hvid", color: "#efe4d4" },
+  { id: "cream", label: "Creme", color: "#e0caa5" },
   { id: "sand", label: "Sand", color: "#c3a37a" },
   { id: "brown", label: "Brun", color: "#8a5f33" },
   { id: "darkBrown", label: "Mørkebrun", color: "#4f3322" },
@@ -22,12 +22,13 @@ const colors = [
   { id: "burgundy", label: "Bordeaux", color: "#6f1f2e" },
   { id: "orange", label: "Orange", color: "#e0752a" },
   { id: "yellow", label: "Gul", color: "#e8b93a" },
-  { id: "olive", label: "Oliven", color: "#5e5a36" },
+  { id: "olive", label: "Oliven", color: "#5a5234" },
   { id: "green", label: "Grøn", color: "#2f7a4a" },
   { id: "teal", label: "Petrol", color: "#23707a" },
   { id: "lightBlue", label: "Lyseblå", color: "#8db8dc" },
-  { id: "denim", label: "Denim", color: "#465668" },
-  { id: "navy", label: "Marineblå", color: "#232833" },
+  { id: "royal", label: "Kongeblå", color: "#161c86" },
+  { id: "denim", label: "Denim", color: "#465361" },
+  { id: "navy", label: "Marineblå", color: "#1f232c" },
   { id: "purple", label: "Lilla", color: "#6c4a9c" },
   { id: "pink", label: "Lyserød", color: "#e59ab0" },
   { id: "brand", label: "Firmafarve", color: "brand" },
@@ -63,13 +64,13 @@ export const avatarOptions = {
     { id: "porcelain", label: "Porcelæn", color: "#f6d9c6" },
     { id: "light", label: "Lys", color: "#efc3a0" },
     { id: "rosy", label: "Rosa", color: "#eab094" },
-    { id: "golden", label: "Gylden", color: "#de9c62" },
+    { id: "golden", label: "Gylden", color: "#e5a367" },
     { id: "sun", label: "Solbrændt", color: "#d7854c" },
     { id: "olive", label: "Oliven", color: "#c49a64" },
-    { id: "tan", label: "Mellem", color: "#bb7c4a" },
+    { id: "tan", label: "Mellem", color: "#be7840" },
     { id: "caramel", label: "Karamel", color: "#a5683a" },
-    { id: "brown", label: "Brun", color: "#8a5533" },
-    { id: "chestnut", label: "Kastanje", color: "#6f4128" },
+    { id: "brown", label: "Brun", color: "#98592f" },
+    { id: "chestnut", label: "Kastanje", color: "#7a4827" },
     { id: "deep", label: "Mørk", color: "#663f27" },
     { id: "ebony", label: "Ibenholt", color: "#523324" },
   ],
@@ -87,10 +88,15 @@ export const avatarOptions = {
   tattoo: [
     { id: "none", label: "Ingen" },
     { id: "sleeves", label: "Begge arme" },
+    { id: "motifs", label: "Motiver på begge arme" },
     { id: "sleeve", label: "Én arm" },
     { id: "bands", label: "Armbånd" },
     { id: "small", label: "Små motiver" },
+    { id: "star", label: "Stjerne" },
+    { id: "flower", label: "Blomst" },
+    { id: "fine", label: "Fine motiver" },
     { id: "neck", label: "Hals" },
+    { id: "neckSleeves", label: "Hals og begge arme" },
   ],
   face: [
     { id: "oval", label: "Oval" },
@@ -113,11 +119,11 @@ export const avatarOptions = {
   ],
   eyeColor: [
     { id: "brown", label: "Brun", color: "#6b4023" },
-    { id: "dark", label: "Mørkebrun", color: "#2e1b12" },
+    { id: "dark", label: "Mørkebrun", color: "#2c2622" },
     { id: "hazel", label: "Nøddebrun", color: "#947036" },
     { id: "amber", label: "Rav", color: "#c08428" },
     { id: "green", label: "Grøn", color: "#4d8250" },
-    { id: "blue", label: "Blå", color: "#4778b8" },
+    { id: "blue", label: "Blå", color: "#34528a" },
     { id: "ice", label: "Isblå", color: "#8ab6d4" },
     { id: "grey", label: "Grå", color: "#7c858e" },
   ],
@@ -135,6 +141,7 @@ export const avatarOptions = {
   nose: [
     { id: "regular", label: "Normal" },
     { id: "small", label: "Lille" },
+    { id: "plain", label: "Enkel" },
     { id: "wide", label: "Bred" },
     { id: "long", label: "Lang" },
     { id: "round", label: "Rund" },
@@ -147,6 +154,7 @@ export const avatarOptions = {
     { id: "laugh", label: "Griner" },
     { id: "smirk", label: "Skævt smil" },
     { id: "calm", label: "Rolig" },
+    { id: "plain", label: "Enkel" },
     { id: "full", label: "Fyldige læber" },
     { id: "pout", label: "Lille mund" },
     { id: "gap", label: "Mellemrum mellem tænderne" },
@@ -219,6 +227,7 @@ export const avatarOptions = {
     { id: "longBangs", label: "Langt med pandehår", group: "long" },
     { id: "wavy", label: "Langt bølget", group: "long" },
     { id: "longCurls", label: "Lange krøller", group: "long" },
+    { id: "sweptWaves", label: "Langt med skilning", group: "long" },
     { id: "boxBraids", label: "Box braids", group: "long" },
     { id: "halfUp", label: "Halvt opsat", group: "long" },
     { id: "ponytail", label: "Hestehale", group: "long" },
@@ -236,13 +245,13 @@ export const avatarOptions = {
   ],
   hairColor: [
     { id: "black", label: "Sort", color: "#25201e" },
-    { id: "darkBrown", label: "Mørkebrun", color: "#432a1c" },
+    { id: "darkBrown", label: "Mørkebrun", color: "#432c1d" },
     { id: "brown", label: "Brun", color: "#6a4327" },
     { id: "lightBrown", label: "Lysebrun", color: "#96683c" },
     { id: "golden", label: "Gyldenblond", color: "#ac723c" },
-    { id: "blonde", label: "Blond", color: "#c4925a" },
+    { id: "blonde", label: "Blond", color: "#c6965e" },
     { id: "platinum", label: "Platin", color: "#ebdfc0" },
-    { id: "copper", label: "Rød", color: "#8a4419" },
+    { id: "copper", label: "Rød", color: "#88481b" },
     { id: "auburn", label: "Kastanje", color: "#76301f" },
     { id: "grey", label: "Grå", color: "#94969a" },
     { id: "silver", label: "Hvid", color: "#d9dadb" },
@@ -267,6 +276,9 @@ export const avatarOptions = {
   // Every top carries the SESAM logo.
   top: [
     { id: "tee", label: "T-shirt" },
+    { id: "tucked", label: "T-shirt i bukserne" },
+    { id: "belted", label: "T-shirt med bælte" },
+    { id: "halfTucked", label: "Halvt i bukserne" },
     { id: "woodbird", label: "SESAM x Woodbird" },
     { id: "crop", label: "Kort T-shirt" },
     { id: "tank", label: "Tanktop" },
@@ -293,7 +305,7 @@ export const avatarOptions = {
   // The three colors the Woodbird t-shirt is sold in.
   woodbirdColor: [
     { id: "white", label: "Hvid", color: "#f1ebe1" },
-    { id: "black", label: "Sort", color: "#242220" },
+    { id: "black", label: "Sort", color: "#221f1e" },
     { id: "blue", label: "Koboltblå", color: "#0b4fc4" },
   ],
   print: [
@@ -467,6 +479,9 @@ export type StoredAvatar = Record<string, string>;
 /** Tops with room for the large logo. The others have a fixed one. */
 export const printableTops = [
   "tee",
+  "tucked",
+  "belted",
+  "halfTucked",
   "crop",
   "tank",
   "jersey",
@@ -482,7 +497,21 @@ export const printableTops = [
 /** Tops that cover tattoos on the arms. */
 export const longSleevedTops = avatarOptions.top
   .map(({ id }) => id)
-  .filter((id) => !["tee", "woodbird", "crop", "tank", "jersey", "polo", "raglan"].includes(id));
+  .filter(
+    (id) =>
+      ![
+        "tee",
+        "tucked",
+        "belted",
+        "halfTucked",
+        "woodbird",
+        "crop",
+        "tank",
+        "jersey",
+        "polo",
+        "raglan",
+      ].includes(id),
+  );
 
 const partNames = Object.keys(avatarOptions) as AvatarPart[];
 

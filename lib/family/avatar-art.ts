@@ -7,6 +7,7 @@ import {
   mix,
   Picture,
   drawnColumn,
+  isSkin,
   shadeHair,
   width,
   type AvatarView,
@@ -39,24 +40,6 @@ const buildFaces: Record<string, [number, number]> = {
   heavy: [1.02, 1.08],
 };
 
-// How wide the cheeks and the jaw are.
-const faces: Record<string, [number, number]> = {
-  oval: [1, 1],
-  round: [1.05, 1.05],
-  square: [1.02, 1.09],
-  narrow: [0.94, 0.92],
-};
-
-// The blocks of rows the drawings of a head are taller than a head: over the hairline, in the forehead
-// and, on a woman, between the eyes and the mouth.
-const block = 4;
-const shorten = (blocks: number[]) => (y: number) =>
-  blocks.some((first) => y >= first && y < first + block)
-    ? null
-    : blocks.filter((first) => y < first).length * block;
-const shorterMan = shorten([138, 144]);
-const shorterWoman = shorten([132, 138, 144, 174]);
-
 const lipsticks: Record<string, Rgb> = {
   red: [184, 34, 44],
   pink: [216, 98, 126],
@@ -78,6 +61,8 @@ const lenses: Record<string, Rgb> = {
   sport: [232, 112, 34],
   clear: [238, 190, 200],
 };
+
+const freckles: Rgb = [164, 80, 44];
 
 const chinBeards = ["stubble", "short", "full", "long", "goatee", "circle", "chinstrap"];
 const jackets = [
@@ -134,19 +119,19 @@ const logoMiddle: Record<string, number> = {
   vest: 156,
   "crop-small": 136,
 };
-/** How far a hat moves down on a man and on a woman, so the brows stay visible. */
-const hatDrops: Record<string, [number, number]> = {
-  bucketHat: [-8, 0],
-  ribbedHat: [-8, -4],
-  cowboyHat: [-8, 0],
-  visor: [-8, 0],
-  strawHat: [-4, 2],
-  snapback: [0, 4],
-  headband: [2, 4],
-  crown: [8, 12],
-  partyHat: [8, 12],
-  flowerCrown: [8, 12],
-  catEars: [8, 12],
+/** Trousers worn lower on the hips. */
+const lowWaists = ["baggy", "cargo", "embroidered", "flared", "straight", "washed", "wide"];
+const waistbandOf = ({ bottom }: AvatarConfig) => (lowWaists.includes(bottom) ? 353 : 340);
+/** Trousers so wide that the feet stand further apart, and how much. */
+const stances: Record<string, number> = {
+  baggy: 1.5,
+  embroidered: 1.5,
+  straight: 1.45,
+  cargo: 1.4,
+  washed: 1.15,
+  slacks: 1.1,
+  flared: 1.1,
+  wide: 1.1,
 };
 const narrowHems = ["slim", "joggers"];
 
@@ -169,7 +154,6 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   const hairColor = colorOf("hairColor");
   const woman = config.body === "woman";
   const who = woman ? "w" : "m";
-  const shorter = woman ? shorterWoman : shorterMan;
   const pose = poseFor(config.hand);
 
   const [wide, waist, hips] = builds[config.build].map((size, i) =>
@@ -194,9 +178,7 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
       ? between(body(400), hips, (y - 400) / 100)
       : between(hips, feet, (y - 500) / 100);
   };
-  const [cheek, jaw] = faces[config.face].map(
-    (size, i) => size * (woman ? 1.07 : 1) * (buildFaces[config.build]?.[i] ?? 1),
-  );
+  const [cheek, jaw] = buildFaces[config.build] ?? [1, 1];
   const head = (y: number) =>
     y < 175 ? between(1, cheek, (y - 150) / 25) : between(cheek, jaw, (y - 175) / 25);
 
@@ -211,37 +193,43 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
       part: "head",
       stretch: head,
       skin,
-      drop: shorter,
       ...options,
     });
   /** Optional parts have "none" as a choice, which draws nothing. */
   const worn = (part: AvatarPart) => config[part] !== "none";
 
+  const stance = stances[config.bottom] ?? 1;
   const bare = bareLegs.includes(config.bottom);
   if (bare) onLegs("legs");
   // The ankles above low shoes.
   else if (narrowHems.includes(config.bottom)) onLegs("legs", { where: (_, y) => y > 584 });
   // The dark inside of a wide trouser leg, between the hem and the shoe.
-  else onLegs("cuffs");
+  else onLegs("cuffs", { stretch: (y) => legs(y) * Math.max(1, stance - 0.1) });
   // Shoes keep their shape and stay under the legs.
-  for (const [foot, where] of [
-    [91, (x: number) => x < middle],
-    [145, (x: number) => x >= middle],
-  ] as const) {
+  for (const [foot, side] of [
+    [91, -1],
+    [145, 1],
+  ]) {
+    const scale = feet * stance;
     onLegs(`shoes-${config.shoes}`, {
       tint: colorOf("shoeColor"),
-      stretch: () => feet,
+      stretch: () => scale,
       rigid: foot,
-      where,
+      // Not the inside of the other shoe.
+      where: (x) => (x + 0.5 - middle) * side > 27 * (scale - 1),
     });
   }
   onLegs(`bottom-${config.bottom}`, {
     tint: colorOf("bottomColor"),
     shadow: bare ? 0.18 : 0.25,
   });
+  // The worn parts of the denim.
+  if (["washed", "flared"].includes(config.bottom)) {
+    onLegs(`fade-${config.bottom}`, { tint: [190, 166, 122] });
+  }
 
   // A lowered hand hangs higher under some tops, and takes what it wears or holds with it.
-  const lift = raisedHands[config.top] ?? 0;
+  const lift = config.top === "crop" && pose === "hang" ? 0 : (raisedHands[config.top] ?? 0);
   const drop = (y: number) => (y > 330 && pose !== "both" ? -lift : 0);
 
   // What is held keeps its shape on every body.
@@ -266,12 +254,33 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   if (!inFront) hand();
   const woodbird = config.top === "woodbird";
   const topColor = colorOf(woodbird ? "woodbirdColor" : "topColor");
+  const waistband = waistbandOf(config);
   onBody(`top-${woodbird ? "tee" : config.top}-${pose}`, {
     tint: topColor,
+    // Goes into the trousers, between the arms.
+    where:
+      config.top === "tucked" ? (x, y) => y < waistband || Math.abs(x - middle) > 44 : undefined,
     second: config.top === "striped" && luminance(topColor) > 0.6 ? [44, 50, 76] : undefined,
     shadow: 0.28,
   });
-  if (worn("tattoo")) onBody(`tattoo-${config.tattoo}-${pose}`, { onSkin: true });
+  // Sun-bleached cloth, yellow where it was white.
+  if (config.top === "halfTucked") {
+    onBody(`fade-halfTucked-${pose}`, {
+      tint: mix(topColor, [244, 200, 104], luminance(topColor) > 0.6 ? 0.7 : 0.08),
+    });
+  }
+  if (config.detail === "freckles") onBody("tattoo-freckles", { onSkin: true, tint: freckles });
+  if (worn("tattoo")) {
+    // The star and the flower are the small motifs on one arm.
+    const arm = { star: -1, flower: 1 }[config.tattoo as string];
+    const motifs =
+      config.tattoo === "neckSleeves" ? ["neck", "sleeves"] : [arm ? "small" : config.tattoo];
+    for (const motif of motifs)
+      onBody(`tattoo-${motif}-${pose}`, {
+        onSkin: true,
+        where: arm ? (x) => (x - middle) * arm > 0 : undefined,
+      });
+  }
   if (worn("wrist"))
     onBody(`wrist-${config.wrist}-${pose}`, {
       where: (x) => x < middle,
@@ -296,7 +305,7 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
       ? "vest"
       : jackets.includes(config.top)
         ? "jacket"
-        : ["crop", "tank"].includes(config.top)
+        : ["crop", "tank", "tucked"].includes(config.top)
           ? `crop-${config.print}`
           : config.top === "chef"
             ? "small"
@@ -309,7 +318,9 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
     onBody(`logo-${logo}`, {
       tint: lettering(fixed[config.top] ?? topColor),
       rigid: logoMiddle[logo] ?? middle,
-      ...(config.top === "tank" && { drop: () => 8 }),
+      ...(["tank", "tucked"].includes(config.top) && { drop: () => 8 }),
+      // Below the seam, where long hair does not cover it.
+      ...(config.top === "vintageLeather" && { drop: () => 34 }),
       // Below the buckle of the strap.
       ...(jackets.includes(config.top) &&
         config.bag === "backpack" && {
@@ -354,36 +365,43 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
     }
   }
 
-  onHead(`head-${who}`, {
+  onHead(`head-${config.face}-${who}`, {
     // The ears and the top of the head are under a hijab.
     where:
       config.headwear === "hijab"
-        ? (x, y) => Math.abs(x - middle) < Math.min(36, (y - (woman ? 133 : 125)) * 1.5)
-        : undefined,
+        ? (x, y) => Math.abs(x - middle) < Math.min(36, (y - 125) * 1.5)
+        : // What closes the gap between the ears and the hair.
+          worn("hair")
+          ? undefined
+          : (x, y) => y >= 164 || Math.abs(x - middle) < 29,
   });
-  onHead(`eyes-${config.eyes}-${who}`, { second: colorOf("eyeColor") });
+  onHead(`eyes-${config.eyes}-${who}`, { second: colorOf("eyeColor"), relief: true });
   if (makeups[config.makeup]) onHead(`makeup-${config.makeup}`, { tint: makeups[config.makeup] });
-  onHead(`nose-${config.nose}-${who}`);
-  if (worn("beard")) onHead(`beard-${config.beard}`, { tint: hairColor, hair: true });
-  const lips = mix(
-    [skin[0] * 0.86, skin[1] * 0.72, skin[2] * 0.68],
-    [176, 72, 66],
-    woman ? 0.28 : 0.06,
-  );
+  onHead(`nose-${config.nose}-${who}`, { relief: true });
+  const lips = mix([skin[0] * 0.87, skin[1] * 0.72, skin[2] * 0.68], [176, 72, 66], 0.06);
   onHead(`mouth-${config.mouth}-${who}`, {
+    relief: true,
     tint: lipsticks[config.makeup] ?? lips,
     where: chinBeards.includes(config.beard) ? (_, y) => y < 198 : undefined,
   });
+  if (worn("beard")) {
+    // Darker than the hair, or it would be lost on the skin.
+    const dark = 0.1 + Math.max(0, luminance(hairColor) - 0.35) * 0.8;
+    onHead(`beard-${config.beard}`, { tint: mix(hairColor, [50, 28, 14], dark), hair: true });
+  }
   if (worn("brows")) {
-    const dark = 0.3 + luminance(hairColor) * 0.4 + Math.max(0, 0.4 - luminance(skin)) * 1.4;
+    // Darker than light hair, and dark enough for dark skin.
+    const dark =
+      Math.max(0.25, Math.min(0.72, (luminance(hairColor) - 0.1) * 1.5)) +
+      Math.max(0, 0.4 - luminance(skin));
     onHead(`brows-${config.brows}-${who}`, {
-      tint: mix(hairColor, [34, 22, 16], woman ? dark * 0.6 : dark),
+      tint: mix(hairColor, [40, 21, 12], dark),
       hair: true,
     });
   }
   if (worn("detail")) {
     const tints: Record<string, Rgb> = {
-      freckles: [140, 66, 36],
+      freckles,
       blush: [222, 72, 66],
       vitiligo: mix(skin, [255, 230, 212], 0.62),
     };
@@ -395,6 +413,8 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
       config.hair === "highPonytail" && worn("headwear") && !openHats.includes(config.headwear);
     onHead(low ? "hair-ponytail" : `hair-${config.hair}`, {
       tint: hairColor,
+      // The lighter ends.
+      second: mix(hairColor, [226, 142, 66], 0.55),
       hair: true,
       shadow: 0.22,
       stretch: (y) => between(1, cheek, (y - 150) / 25),
@@ -403,7 +423,6 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   if (worn("glasses")) {
     onHead(`glasses-${config.glasses}`, {
       tint: lenses[config.glasses],
-      drop: woman ? () => shorter(173) : undefined,
       // Long hair covers the arms of the glasses.
       where: woman ? (x) => Math.abs(x - middle) < 32 : undefined,
     });
@@ -411,12 +430,9 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   if (worn("ears")) onHead(`ears-${config.ears}`);
   if (worn("headwear")) {
     const color = colorOf("headwearColor");
-    const [onMan, onWoman] = hatDrops[config.headwear] ?? [0, 8];
-    const drop = config.headwear === "hijab" ? shorter : () => (woman ? onWoman : onMan);
     const hat = `hat-${config.headwear}`;
     if (![...openHats, ...hatsOverHair].includes(config.headwear)) {
       onHead(hat, {
-        drop,
         hat: config.headwear === "capBack" ? "open at the back" : "closed",
       });
       const short = avatarOptions.hair.find(({ id }) => id === config.hair)?.group === "short";
@@ -428,10 +444,9 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
         });
       }
     }
-    onHead(hat, { tint: color, shadow: 0.28, drop });
+    onHead(hat, { tint: color, shadow: 0.28 });
     if (["cap", "snapback"].includes(config.headwear)) {
       onHead(`logo-${config.headwear}`, {
-        drop,
         tint: config.headwear === "snapback" ? [30, 28, 28] : lettering(color),
       });
     }
@@ -471,7 +486,7 @@ function hiddenBy({ pixels, top, bottom }: Sprite, hat: NonNullable<Layer["hat"]
 /** The highest row where the front of a top ends. */
 function hemOf({ pixels, bottom }: Sprite) {
   let hem = bottom;
-  for (let x = middle - 50; x < middle + 50; x++) {
+  for (let x = middle - 40; x < middle + 40; x++) {
     let row = bottom;
     while (row > 0 && !pixels[row * width + x]) row--;
     hem = Math.min(hem, row);
@@ -504,8 +519,17 @@ export function drawAvatar(
   const topLayer = layers.find(({ sprite }) => sprite.startsWith("top-"));
   const top = topLayer && sprites.get(topLayer.sprite);
   const hem = top ? hemOf(top) : 0;
-  const hemRow = top?.pixels.subarray((hem - 1) * width, hem * width);
-  const [left, right] = [hemRow?.findIndex(Boolean) ?? 0, hemRow?.findLastIndex(Boolean) ?? 0];
+  // How far the top, or the bare waist below it, reaches there without the arms.
+  const hemRow = top?.pixels.subarray((hem - 1) * width, hem * width) ?? new Uint8Array(width);
+  const isTop = (column: number) =>
+    hemRow[column] > 0 && isSkin(hemRow[column]) === isSkin(hemRow[middle]);
+  let [left, right] = [middle, middle];
+  while (isTop(left - 1)) left--;
+  while (isTop(right + 1)) right++;
+  // One side can end in an arm, or in the narrow tip of a shirt that is tucked in.
+  const hemReach = Math.max(44, Math.min(middle - left, right - middle));
+  // A shirt that is tucked in ends at the waistband.
+  const waist = config.top === "tucked" ? waistbandOf(config) : hem - 3;
   const hemScale = topLayer?.stretch?.(hem) ?? 1;
   for (const { sprite: name, hat, ...options } of layers) {
     const sprite = sprites.get(name);
@@ -514,14 +538,14 @@ export function drawAvatar(
     if (name.startsWith("bottom-"))
       options.where = (x, row) => {
         const column = drawnColumn(x, hemScale);
-        return row >= hem + 8 || (row >= hem && column >= left && column <= right);
+        const beside = Math.abs(column - middle) - hemReach;
+        return row >= waist && beside <= Math.max(0, Math.floor((row - waist - 11) / 6) * 3);
       };
     if (hat) {
-      const hidden = hiddenBy(sprite, hat);
-      picture.erase((x, row) => hidden(x, row - (options.drop?.(0) ?? 0)));
+      picture.erase(hiddenBy(sprite, hat));
       continue;
     }
-    picture.draw(sprite, { ...options, settle: /^(top|bottom|apron|hair|head|legs)/.test(name) });
+    picture.draw(sprite, { ...options, settle: /^(top|bottom|apron|hair|legs)/.test(name) });
     // The hair behind the neck shows through the gaps in the hair in front.
     if (options.tint && name === `hair-${config.hair}`)
       picture.fillGaps(
