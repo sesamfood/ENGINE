@@ -47,14 +47,15 @@ const faces: Record<string, [number, number]> = {
   narrow: [0.94, 0.92],
 };
 
-// The blocks of rows a woman's face is shorter than a man's: over the hairline, in the forehead and
-// between the eyes and the mouth.
+// The blocks of rows the drawings of a head are taller than a head: over the hairline, in the forehead
+// and, on a woman, between the eyes and the mouth.
 const block = 4;
-const shorterBlocks = [132, 138, 144, 174];
-const shorter = (y: number) =>
-  shorterBlocks.some((first) => y >= first && y < first + block)
+const shorten = (blocks: number[]) => (y: number) =>
+  blocks.some((first) => y >= first && y < first + block)
     ? null
-    : shorterBlocks.filter((first) => y < first).length * block;
+    : blocks.filter((first) => y < first).length * block;
+const shorterMan = shorten([138, 144]);
+const shorterWoman = shorten([132, 138, 144, 174]);
 
 const lipsticks: Record<string, Rgb> = {
   red: [184, 34, 44],
@@ -141,11 +142,11 @@ const hatDrops: Record<string, [number, number]> = {
   visor: [-8, 0],
   strawHat: [-4, 2],
   snapback: [0, 4],
-  headband: [0, 4],
-  crown: [0, 12],
-  partyHat: [0, 12],
-  flowerCrown: [0, 12],
-  catEars: [0, 12],
+  headband: [2, 4],
+  crown: [8, 12],
+  partyHat: [8, 12],
+  flowerCrown: [8, 12],
+  catEars: [8, 12],
 };
 const narrowHems = ["slim", "joggers"];
 
@@ -168,6 +169,7 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   const hairColor = colorOf("hairColor");
   const woman = config.body === "woman";
   const who = woman ? "w" : "m";
+  const shorter = woman ? shorterWoman : shorterMan;
   const pose = poseFor(config.hand);
 
   const [wide, waist, hips] = builds[config.build].map((size, i) =>
@@ -209,7 +211,7 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
       part: "head",
       stretch: head,
       skin,
-      drop: woman ? shorter : undefined,
+      drop: shorter,
       ...options,
     });
   /** Optional parts have "none" as a choice, which draws nothing. */
@@ -353,8 +355,11 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   }
 
   onHead(`head-${who}`, {
-    // The ears are under a hijab.
-    where: config.headwear === "hijab" ? (x) => Math.abs(x - middle) < 36 : undefined,
+    // The ears and the top of the head are under a hijab.
+    where:
+      config.headwear === "hijab"
+        ? (x, y) => Math.abs(x - middle) < Math.min(36, (y - (woman ? 133 : 125)) * 1.5)
+        : undefined,
   });
   onHead(`eyes-${config.eyes}-${who}`, { second: colorOf("eyeColor") });
   if (makeups[config.makeup]) onHead(`makeup-${config.makeup}`, { tint: makeups[config.makeup] });
@@ -407,7 +412,7 @@ function layersFor(config: AvatarConfig, brand: Rgb): Layer[] {
   if (worn("headwear")) {
     const color = colorOf("headwearColor");
     const [onMan, onWoman] = hatDrops[config.headwear] ?? [0, 8];
-    const drop = config.headwear === "hijab" && woman ? shorter : () => (woman ? onWoman : onMan);
+    const drop = config.headwear === "hijab" ? shorter : () => (woman ? onWoman : onMan);
     const hat = `hat-${config.headwear}`;
     if (![...openHats, ...hatsOverHair].includes(config.headwear)) {
       onHead(hat, {
