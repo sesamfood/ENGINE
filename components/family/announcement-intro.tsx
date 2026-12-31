@@ -97,9 +97,12 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
         </DialogHeader>
 
         <div className="flex flex-col gap-3">
-          <div className="relative overflow-hidden rounded-xl bg-success text-success-foreground ring-1 ring-foreground/10">
+          <div className="relative overflow-hidden rounded-xl ring-1 ring-foreground/10">
             <div
-              className="pointer-events-none absolute inset-y-0 left-0 flex items-center gap-2 px-4 text-sm font-semibold"
+              className={cn(
+                "pointer-events-none absolute inset-px flex items-center gap-2 rounded-xl bg-success px-4 text-sm font-semibold text-success-foreground transition-opacity",
+                triedSwipe && !dragging ? "opacity-0" : "opacity-100",
+              )}
               aria-hidden="true"
             >
               <span
