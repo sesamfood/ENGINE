@@ -15,6 +15,7 @@ import { PixelAvatar } from "@/components/family/avatar";
 import { RecipesPanel } from "@/components/family/recipes";
 import { LinkButton } from "@/components/family/link-button";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { dateKey, dateTimeFormatter, daysBetween } from "@/lib/date";
 import { dayText } from "@/lib/family/format";
 import { useLastDefined } from "@/lib/use-last-defined";
@@ -29,12 +30,14 @@ export function FamilyHome() {
     return () => window.clearInterval(interval);
   }, []);
   const home = useLastDefined(useQuery(api.family.journey.home, { now }), "home");
+  const [justReadIds, setJustReadIds] = useState<Set<Id<"familyAnnouncements">>>(() => new Set());
   const setup = useDeviceSetupOffer();
   const firstName = (family.employee?.name ?? family.userName).split(" ")[0];
 
   if (!home) return <PageSpinner />;
-  const waiting = (item: (typeof home.announcements)[number]) => item.readAt === null;
-  // Unread announcements come first. The rest keeps the newest on top.
+  // Keep cards marked as read during this visit in place so the confirmation animation stays visible.
+  const waiting = (item: (typeof home.announcements)[number]) =>
+    item.readAt === null || justReadIds.has(item.id);
   const announcements = [
     ...home.announcements.filter(waiting),
     ...home.announcements.filter((item) => !waiting(item)),
@@ -46,7 +49,9 @@ export function FamilyHome() {
 
   return (
     <>
-      <AnnouncementReadIntroDialog open={home.showAnnouncementIntro} />
+      <AnnouncementReadIntroDialog
+        open={home.showAnnouncementIntro && announcements.length > 0 && !needsInfo}
+      />
       <FamilyTitle>Great to have you here, {firstName}.</FamilyTitle>
 
       {needsInfo ? (
@@ -131,7 +136,17 @@ export function FamilyHome() {
         <section className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
           <h2 className="text-xl font-semibold">What matters</h2>
           {announcements.map((item) => (
-            <AnnouncementCard key={item.id} announcement={item} />
+            <AnnouncementCard
+              key={item.id}
+              announcement={item}
+              onMarkedRead={(id) =>
+                setJustReadIds((current) => {
+                  const nextIds = new Set(current);
+                  nextIds.add(id);
+                  return nextIds;
+                })
+              }
+            />
           ))}
           {announcements.length ? null : (
             <p className="rounded-xl bg-card p-4 text-muted-foreground ring-1 ring-foreground/10">

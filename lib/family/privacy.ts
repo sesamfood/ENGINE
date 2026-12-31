@@ -3,7 +3,7 @@ export const defaultRetention = {
 };
 
 // Change this when the text below changes, so it is clear which version a person has read.
-export const PRIVACY_NOTICE_VERSION = "2026-12-30-5";
+export const PRIVACY_NOTICE_VERSION = "2027-01-01-1";
 
 export function addMonths(timestamp: number, months: number) {
   const date = new Date(timestamp);
@@ -37,7 +37,7 @@ export function privacyNotice(settings: {
     },
     {
       title: "Hvem kan se det?",
-      body: "Din leder kan se din fødselsdato og dit telefonnummer. Din onboarder kan kun se din oplæring. Din avatar vises både i SESAM FAMILY og i ENGINE. Oplysningerne er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne. Notifikationer sendes krypteret gennem den tjeneste, din telefon eller browser bruger, for eksempel Apple eller Google.",
+      body: "Din leder kan se din fødselsdato og dit telefonnummer. Din onboarder kan kun se din oplæring. Afsenderen af en nyhed og administratorer kan se, hvem der har læst nyheden. Din avatar vises både i SESAM FAMILY og i ENGINE. Oplysningerne er krypteret, og hver visning bliver logget. Du kan selv se loggen under Profil. Vores leverandører af hosting, database og e-mail behandler data på vores vegne. Notifikationer sendes krypteret gennem den tjeneste, din telefon eller browser bruger, for eksempel Apple eller Google.",
     },
     {
       title: "Hvor længe gemmer vi det?",

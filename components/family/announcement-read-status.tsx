@@ -49,6 +49,7 @@ function ReadStatusBody({ announcementId }: { announcementId: Id<"familyAnnounce
           <span className="text-sm text-muted-foreground tabular-nums">{percent} %</span>
         </div>
         <Progress
+          aria-label="Læsestatus"
           value={percent}
           size="lg"
           tone={people.length > 0 && unread.length === 0 ? "success" : "default"}

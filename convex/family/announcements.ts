@@ -39,8 +39,19 @@ function isAdmin(auth: FamilyAuth) {
   return auth.role === "admin" || auth.permissions.has("family.settings");
 }
 
+function coversAnnouncement(auth: FamilyAuth, row: Doc<"familyAnnouncements">) {
+  return (
+    auth.locationScope.all ||
+    (row.locationIds !== null &&
+      row.locationIds.every((id) => auth.locationScope.ids.has(id)))
+  );
+}
+
 function canViewReadStatus(auth: FamilyAuth, row: Doc<"familyAnnouncements">) {
-  return row.createdByUserId === auth.userId || (isAdmin(auth) && reaches(auth, row));
+  return (
+    (row.createdByUserId === auth.userId || isAdmin(auth)) &&
+    coversAnnouncement(auth, row)
+  );
 }
 
 async function withImages(ctx: Ctx, slides: Doc<"familyAnnouncements">["slides"]) {
@@ -182,7 +193,8 @@ export const listManaged = query({
             title: row.title,
             category: row.category,
             slides: row.slides,
-            requireAck: true,
+            // Kept for deployed clients that only query readStatus when canEdit && requireAck.
+            requireAck: canViewReadStatus(auth, row),
             notify: row.notify ?? false,
             notifiedAt: row.notifiedAt ?? null,
             publishAt: row.publishAt,

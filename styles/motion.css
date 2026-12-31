@@ -2,7 +2,9 @@
 
 @utility swipe-card {
   transform: translateX(var(--swipe-x, 0px));
-  will-change: transform;
+  &[data-dragging="true"] {
+    will-change: transform;
+  }
   &[data-dragging="false"] {
     transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -26,7 +28,7 @@
 }
 
 @utility swipe-hint-nudge {
-  animation: swipe-hint-nudge 2.4s ease-in-out infinite;
+  animation: swipe-hint-nudge 2.4s ease-in-out 3;
 }
 
 @utility swipe-demo-card {

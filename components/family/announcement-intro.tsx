@@ -24,6 +24,7 @@ const DEMO_MAX_DRAG = 136;
 export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
   const dismiss = useMutation(api.family.announcements.dismissReadIntro);
   const [closed, setClosed] = useState(false);
+  const [interacted, setInteracted] = useState(false);
   const [triedSwipe, setTriedSwipe] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -31,7 +32,13 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
 
   const isOpen = open && !closed;
 
-  async function handleDismiss() {
+  function resetDrag() {
+    dragRef.current = null;
+    setDragging(false);
+    setOffset(0);
+  }
+
+  async function handleConfirm() {
     setClosed(true);
     try {
       await dismiss({});
@@ -42,6 +49,7 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
   }
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+    resetDrag();
     if (triedSwipe || event.button !== 0) return;
     dragRef.current = {
       pointerId: event.pointerId,
@@ -49,12 +57,17 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
       startY: event.clientY,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+    setInteracted(true);
     setDragging(true);
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) {
+      resetDrag();
+      return;
+    }
     const dx = event.clientX - drag.startX;
     if (dx <= 0) {
       setOffset(0);
@@ -65,18 +78,17 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
     setOffset(clamped);
   }
 
-  function finishDrag(event: PointerEvent<HTMLDivElement>) {
+  function finishDrag(event: PointerEvent<HTMLDivElement>, cancelled: boolean) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
+    const dx = event.clientX - drag.startX;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (offset >= DEMO_THRESHOLD) {
+    resetDrag();
+    if (!cancelled && dx >= DEMO_THRESHOLD) {
       setTriedSwipe(true);
     }
-    setDragging(false);
-    setOffset(0);
   }
 
   const ready = offset >= DEMO_THRESHOLD;
@@ -85,14 +97,14 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
     <Dialog
       open={isOpen}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) void handleDismiss();
+        if (!nextOpen) setClosed(true);
       }}
     >
       <DialogContent className="sm:max-w-md" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>Markér altid nyheder som læst</DialogTitle>
           <DialogDescription>
-            Når du har læst en nyhed på forsiden, skal du altid markere den som læst, så din leder kan se, at alle har fået beskeden.
+            Når du har læst en nyhed på forsiden, skal du altid markere den som læst, så afsenderen og administratorer kan se, hvem der har læst den.
           </DialogDescription>
         </DialogHeader>
 
@@ -119,23 +131,33 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
             <div
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
-              onPointerUp={finishDrag}
-              onPointerCancel={finishDrag}
+              onPointerUp={(event) => finishDrag(event, false)}
+              onPointerCancel={(event) => finishDrag(event, true)}
+              onLostPointerCapture={() => {
+                if (dragRef.current) resetDrag();
+              }}
               data-dragging={dragging ? "true" : "false"}
-              style={dragging || offset !== 0 ? ({ "--swipe-x": `${offset}px` } as CSSProperties) : undefined}
+              style={
+                interacted && !triedSwipe
+                  ? ({ "--swipe-x": `${offset}px` } as CSSProperties)
+                  : undefined
+              }
               className={cn(
                 "relative flex touch-pan-y flex-col gap-2 rounded-xl bg-card p-4 text-card-foreground select-none",
-                dragging || offset !== 0
-                  ? "swipe-card"
-                  : triedSwipe
-                    ? "read-card-pulse"
+                triedSwipe
+                  ? "read-card-pulse"
+                  : interacted
+                    ? "swipe-card cursor-grab"
                     : "swipe-demo-card cursor-grab",
               )}
             >
               <div className="flex items-center justify-between gap-2">
                 <Badge variant="default">Vigtigt</Badge>
                 {triedSwipe ? (
-                  <span className="read-confirm-pop flex items-center gap-1 text-xs font-medium text-success">
+                  <span
+                    role="status"
+                    className="read-confirm-pop flex items-center gap-1 text-xs font-medium text-success"
+                  >
                     <CheckIcon className="size-3.5" aria-hidden="true" />
                     Læst
                   </span>
@@ -161,7 +183,7 @@ export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
         </div>
 
         <DialogFooter>
-          <Button type="button" size="lg" onClick={() => void handleDismiss()}>
+          <Button type="button" size="lg" onClick={() => void handleConfirm()}>
             Forstået
           </Button>
         </DialogFooter>

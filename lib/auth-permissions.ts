@@ -196,7 +196,7 @@ export const permissionCatalog = [
       },
       {
         id: "family.settings",
-        label: "Administrere databeskyttelse og slette medarbejderdata",
+        label: "Administrere databeskyttelse, læsestatus og slette medarbejderdata",
       },
     ],
   },

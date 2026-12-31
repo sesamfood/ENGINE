@@ -98,6 +98,7 @@ export function FamilyAnnouncements() {
 
 export function FamilyAnnouncement({ announcementId }: { announcementId: string }) {
   const data = useQuery(api.family.announcements.listManaged);
+  const [now] = useState(() => Date.now());
   if (!data) return <PageSpinner />;
   const announcement = data.announcements.find((item) => item.id === announcementId);
   if (!announcement && announcementId !== "new") return <Redirect to="/announcements" />;
@@ -129,7 +130,7 @@ export function FamilyAnnouncement({ announcementId }: { announcementId: string 
           />
         </div>
       )}
-      {announcement?.canViewReadStatus ? (
+      {announcement?.canViewReadStatus && announcement.publishAt <= now ? (
         <ReadStatusPanel announcementId={announcement.id} />
       ) : null}
     </>
@@ -392,7 +393,7 @@ function AnnouncementForm({
             <ConfirmButton
               size="lg"
               title="Vil du slette nyheden?"
-              description="Den forsvinder fra medarbejdernes forside, og bekræftelserne bliver slettet."
+              description="Den forsvinder fra medarbejdernes forside, og læsestatus bliver slettet."
               confirm="Slet nyhed"
               onConfirm={() =>
                 run(() => remove({ announcementId: announcement.id }), {
