@@ -401,4 +401,11 @@ export const familyTables = {
   })
     .index("by_organizationId_and_userId", ["organizationId", "userId"])
     .index("by_announcementId_and_userId", ["announcementId", "userId"]),
+
+  // Tracks whether a user has seen the home-page intro for marking announcements as read.
+  familyAnnouncementIntros: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    seenAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
 };

@@ -59,6 +59,7 @@ const skippedTables = new Set<string>([
   "familyRecords",
   "familySignoffs",
   "familyAnnouncementReads",
+  "familyAnnouncementIntros",
   "familyAvatars",
   "familyPushDevices",
   "emailSignatures",

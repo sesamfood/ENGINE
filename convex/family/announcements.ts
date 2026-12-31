@@ -1,8 +1,13 @@
 import { ConvexError, v } from "convex/values";
+import { permissionsForRole } from "../../lib/auth-permissions";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "../_generated/server";
-import { requireAllLocationAccess, requireLocationAccess } from "../lib/auth";
+import {
+  requireAllLocationAccess,
+  requireLocationAccess,
+  resolveStoredLocationScope,
+} from "../lib/auth";
 import { requireOrganizationLocation } from "../lib/locations";
 import { listScopedLocationOptions } from "../locations";
 import { getMembers, requireFamily, requireText, type FamilyAuth } from "./access";
@@ -28,6 +33,14 @@ function canEdit(auth: FamilyAuth, row: Doc<"familyAnnouncements">) {
     (auth.locationScope.all ||
       (row.locationIds?.every((id) => auth.locationScope.ids.has(id)) ?? false))
   );
+}
+
+function isAdmin(auth: FamilyAuth) {
+  return auth.role === "admin" || auth.permissions.has("family.settings");
+}
+
+function canViewReadStatus(auth: FamilyAuth, row: Doc<"familyAnnouncements">) {
+  return row.createdByUserId === auth.userId || (isAdmin(auth) && reaches(auth, row));
 }
 
 async function withImages(ctx: Ctx, slides: Doc<"familyAnnouncements">["slides"]) {
@@ -59,10 +72,11 @@ export async function visibleAnnouncements(ctx: Ctx, auth: FamilyAuth, now: numb
           title: row.title,
           category: row.category,
           slides: await withImages(ctx, row.slides),
-          requireAck: row.requireAck,
+          requireAck: true,
           publishAt: row.publishAt,
           authorName: row.createdByName,
           readAt: read?.at ?? null,
+          canViewReadStatus: canViewReadStatus(auth, row),
         };
       }),
   );
@@ -102,6 +116,31 @@ export const markRead = mutation({
   },
 });
 
+export async function hasSeenReadIntro(ctx: Ctx, auth: FamilyAuth) {
+  const row = await ctx.db
+    .query("familyAnnouncementIntros")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", auth.organizationId).eq("userId", auth.userId),
+    )
+    .unique();
+  return row !== null;
+}
+
+export const dismissReadIntro = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const auth = await requireFamily(ctx);
+    if (await hasSeenReadIntro(ctx, auth)) return null;
+    await ctx.db.insert("familyAnnouncementIntros", {
+      organizationId: auth.organizationId,
+      userId: auth.userId,
+      seenAt: Date.now(),
+    });
+    return null;
+  },
+});
+
 export const listManaged = query({
   args: {},
   returns: v.object({
@@ -115,6 +154,7 @@ export const listManaged = query({
         createdByName: v.string(),
         locationNames: v.array(v.string()),
         canEdit: v.boolean(),
+        canViewReadStatus: v.boolean(),
       }),
     ),
     locations: v.array(v.object({ id: v.id("locations"), name: v.string() })),
@@ -142,7 +182,7 @@ export const listManaged = query({
             title: row.title,
             category: row.category,
             slides: row.slides,
-            requireAck: row.requireAck,
+            requireAck: true,
             notify: row.notify ?? false,
             notifiedAt: row.notifiedAt ?? null,
             publishAt: row.publishAt,
@@ -151,6 +191,7 @@ export const listManaged = query({
             createdByName: row.createdByName,
             locationNames: (row.locationIds ?? []).flatMap((id) => names.get(id) ?? []),
             canEdit: canEdit(auth, row),
+            canViewReadStatus: canViewReadStatus(auth, row),
           })),
       ),
       locations: locations.filter(
@@ -201,6 +242,7 @@ export const save = mutation({
   args: {
     announcementId: v.union(v.id("familyAnnouncements"), v.null()),
     ...announcementFields,
+    requireAck: v.optional(v.boolean()),
   },
   returns: v.id("familyAnnouncements"),
   handler: async (ctx, { announcementId, ...args }) => {
@@ -233,7 +275,7 @@ export const save = mutation({
           Boolean(slide.storageId) && !slide.text.trim(),
         ),
       })),
-      requireAck: args.requireAck,
+      requireAck: true,
       notify: args.notify ?? false,
       publishAt: args.publishAt,
       locationIds: args.locationIds && [...new Set(args.locationIds)],
@@ -280,40 +322,82 @@ export const remove = mutation({
   },
 });
 
-/** Who has confirmed that they read it, among the staff it was sent to. */
+/** Who has read the announcement and who hasn't, among all users it reaches. */
 export const readStatus = query({
   args: { announcementId: v.id("familyAnnouncements") },
   returns: v.array(v.object({ name: v.string(), readAt: v.union(v.number(), v.null()) })),
   handler: async (ctx, args) => {
-    const auth = await requireFamily(ctx, "family.announce");
-    const row = await requireEditable(ctx, auth, args.announcementId);
-    const [employees, reads, members] = await Promise.all([
+    const auth = await requireFamily(ctx);
+    const row = await ctx.db.get("familyAnnouncements", args.announcementId);
+    if (!row || row.organizationId !== auth.organizationId) {
+      throw new ConvexError("Nyheden blev ikke fundet");
+    }
+    if (!canViewReadStatus(auth, row)) {
+      throw new ConvexError("Du har ikke adgang til nyheden");
+    }
+    const { organizationId } = auth;
+    const [employees, reads, members, roles, accesses] = await Promise.all([
       ctx.db
         .query("familyEmployees")
-        .withIndex("by_organizationId", (q) => q.eq("organizationId", auth.organizationId))
+        .withIndex("by_organizationId", (q) => q.eq("organizationId", organizationId))
         .take(1_000),
       ctx.db
         .query("familyAnnouncementReads")
         .withIndex("by_announcementId_and_userId", (q) => q.eq("announcementId", row._id))
         .take(1_000),
-      getMembers(ctx, auth.organizationId),
+      getMembers(ctx, organizationId),
+      ctx.db
+        .query("rolePermissions")
+        .withIndex("by_organizationId_and_role", (q) => q.eq("organizationId", organizationId))
+        .take(500),
+      row.locationIds === null
+        ? null
+        : ctx.db
+            .query("memberLocationAccess")
+            .withIndex("by_organizationId_and_userId", (q) =>
+              q.eq("organizationId", organizationId),
+            )
+            .take(1_000),
     ]);
     const readAt = new Map(reads.map((read) => [read.userId, read.at]));
-    const names = new Map(
+    const configured = new Map(roles.map(({ role, permissions }) => [role, permissions]));
+    const accessByUser = new Map((accesses ?? []).map((access) => [access.userId, access]));
+    const employeeNames = new Map(
       employees.flatMap((employee) =>
-        employee.status === "active" &&
-        employee.userId &&
-        (row.locationIds === null ||
-          employee.locationId === null ||
-          row.locationIds.includes(employee.locationId))
+        employee.status === "active" && employee.userId
           ? [[employee.userId, employee.name] as const]
           : [],
       ),
     );
-    // Managers without an onboarding of their own count once they have confirmed.
+    const operatorScopes = new Map<string, ReturnType<typeof resolveStoredLocationScope>>();
+    async function loadScope(access: Doc<"memberLocationAccess"> | null) {
+      const operatorId = access?.scope === "operator" ? access.operatorId : undefined;
+      const known = operatorId && operatorScopes.get(operatorId);
+      if (known) return await known;
+      const scope = resolveStoredLocationScope(ctx, organizationId, access, null);
+      if (operatorId) operatorScopes.set(operatorId, scope);
+      return await scope;
+    }
+
+    const names = new Map<string, string>();
+    for (const [userId, member] of members) {
+      if (member.isKioskAccount) continue;
+      if (!permissionsForRole(member.role, configured.get(member.role)).includes("family.use")) {
+        continue;
+      }
+      if (row.locationIds !== null) {
+        const scope = await loadScope(accessByUser.get(userId) ?? null);
+        if (!scope.all && !row.locationIds.some((id) => scope.ids.has(id))) {
+          continue;
+        }
+      }
+      names.set(userId, employeeNames.get(userId) ?? member.name);
+    }
+    // Keep people who already marked it read even if their location access changed later.
     for (const userId of readAt.keys()) {
-      const name = members.get(userId)?.name;
-      if (name && !names.has(userId)) names.set(userId, name);
+      if (names.has(userId)) continue;
+      const name = employeeNames.get(userId) ?? members.get(userId)?.name;
+      if (name) names.set(userId, name);
     }
     return [...names]
       .map(([userId, name]) => ({ name, readAt: readAt.get(userId) ?? null }))

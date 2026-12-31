@@ -44,7 +44,7 @@ import {
   setUserAvatar,
   type FamilyAuth,
 } from "./access";
-import { visibleAnnouncements } from "./announcements";
+import { hasSeenReadIntro, visibleAnnouncements } from "./announcements";
 import {
   avatarValidator,
   deadlineValidator,
@@ -687,14 +687,16 @@ export const home = query({
         publishAt: v.number(),
         authorName: v.string(),
         readAt: v.union(v.number(), v.null()),
+        canViewReadStatus: v.boolean(),
       }),
     ),
+    showAnnouncementIntro: v.boolean(),
   }),
   handler: async (ctx, args) => {
     const auth = await requireFamily(ctx);
     const employee = await getEmployeeForUser(ctx, auth.organizationId, auth.userId);
     const programs = employee ? await loadPrograms(ctx, auth.organizationId) : [];
-    const [journey, shift, announcements, timeZone] = await Promise.all([
+    const [journey, shift, announcements, timeZone, seenReadIntro] = await Promise.all([
       employee
         ? buildJourney(ctx, auth.organizationId, employeeProgram(programs, employee), employee)
         : null,
@@ -702,6 +704,7 @@ export const home = query({
       // The browser sends the time, so a later one must not reveal scheduled news.
       visibleAnnouncements(ctx, auth, Math.min(args.now, Date.now())),
       resolveTimeZone(ctx, auth.organizationId),
+      hasSeenReadIntro(ctx, auth),
     ]);
     return {
       journey: journey && {
@@ -724,6 +727,7 @@ export const home = query({
       shiftLinked: Boolean(employee?.scheduleEmployeeId),
       today: dateKey(args.now, timeZone),
       announcements,
+      showAnnouncementIntro: !seenReadIntro,
     };
   },
 });

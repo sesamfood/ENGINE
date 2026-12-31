@@ -5,6 +5,7 @@ import { ArrowRightIcon, CalendarClockIcon, MapPinIcon } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AnnouncementCard } from "@/components/family/announcement-card";
+import { AnnouncementReadIntroDialog } from "@/components/family/announcement-intro";
 import { JourneyProgress, FamilyPanel, FamilyTitle } from "@/components/family/brand";
 import { InstallCard, useDeviceSetupOffer } from "@/components/family/device-setup";
 import { PageSpinner, Redirect, useFamily } from "@/components/family/family-shell";
@@ -32,9 +33,8 @@ export function FamilyHome() {
   const firstName = (family.employee?.name ?? family.userName).split(" ")[0];
 
   if (!home) return <PageSpinner />;
-  const waiting = (item: (typeof home.announcements)[number]) =>
-    item.requireAck && item.readAt === null;
-  // What still needs a confirmation comes first. The rest keeps the newest on top.
+  const waiting = (item: (typeof home.announcements)[number]) => item.readAt === null;
+  // Unread announcements come first. The rest keeps the newest on top.
   const announcements = [
     ...home.announcements.filter(waiting),
     ...home.announcements.filter((item) => !waiting(item)),
@@ -46,6 +46,7 @@ export function FamilyHome() {
 
   return (
     <>
+      <AnnouncementReadIntroDialog open={home.showAnnouncementIntro} />
       <FamilyTitle>Great to have you here, {firstName}.</FamilyTitle>
 
       {needsInfo ? (

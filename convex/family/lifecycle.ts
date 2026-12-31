@@ -224,6 +224,13 @@ export async function eraseEmployee(ctx: MutationCtx, employee: Doc<"familyEmplo
     )
     .take(1_000);
   for (const row of reads) await ctx.db.delete("familyAnnouncementReads", row._id);
+  const intro = await ctx.db
+    .query("familyAnnouncementIntros")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", organizationId).eq("userId", userId),
+    )
+    .unique();
+  if (intro) await ctx.db.delete("familyAnnouncementIntros", intro._id);
   for (const model of ["session", "account"]) {
     await adapter.deleteMany({ model, where: [{ field: "userId", value: userId }] });
   }

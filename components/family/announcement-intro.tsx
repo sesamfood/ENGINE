@@ -1,0 +1,168 @@
+"use client";
+
+import { useMutation } from "convex/react";
+import { CheckIcon, ChevronsRightIcon } from "lucide-react";
+import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { api } from "@/convex/_generated/api";
+import { getUserErrorMessage } from "@/lib/user-errors";
+import { cn } from "@/lib/utils";
+
+const DEMO_THRESHOLD = 72;
+const DEMO_MAX_DRAG = 136;
+
+export function AnnouncementReadIntroDialog({ open }: { open: boolean }) {
+  const dismiss = useMutation(api.family.announcements.dismissReadIntro);
+  const [closed, setClosed] = useState(false);
+  const [triedSwipe, setTriedSwipe] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
+
+  const isOpen = open && !closed;
+
+  async function handleDismiss() {
+    setClosed(true);
+    try {
+      await dismiss({});
+    } catch (error) {
+      setClosed(false);
+      toast.error(getUserErrorMessage(error, "Kunne ikke gemme. Prøv igen."));
+    }
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (triedSwipe || event.button !== 0) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  }
+
+  function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    if (dx <= 0) {
+      setOffset(0);
+      return;
+    }
+    const clamped =
+      dx <= DEMO_MAX_DRAG ? dx : DEMO_MAX_DRAG + (dx - DEMO_MAX_DRAG) * 0.2;
+    setOffset(clamped);
+  }
+
+  function finishDrag(event: PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (offset >= DEMO_THRESHOLD) {
+      setTriedSwipe(true);
+    }
+    setDragging(false);
+    setOffset(0);
+  }
+
+  const ready = offset >= DEMO_THRESHOLD;
+
+  return (
+    <Dialog
+      open={isOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) void handleDismiss();
+      }}
+    >
+      <DialogContent className="sm:max-w-md" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>Markér altid nyheder som læst</DialogTitle>
+          <DialogDescription>
+            Når du har læst en nyhed på forsiden, skal du altid markere den som læst, så din leder kan se, at alle har fået beskeden.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-3">
+          <div className="relative overflow-hidden rounded-xl bg-success text-success-foreground ring-1 ring-foreground/10">
+            <div
+              className="pointer-events-none absolute inset-y-0 left-0 flex items-center gap-2 px-4 text-sm font-semibold"
+              aria-hidden="true"
+            >
+              <span
+                data-ready={ready ? "true" : "false"}
+                className={cn(
+                  "flex size-8 items-center justify-center rounded-full bg-success-foreground/20",
+                  dragging ? "swipe-check-cue" : !triedSwipe && "swipe-demo-badge",
+                )}
+              >
+                <CheckIcon className="size-4" />
+              </span>
+            </div>
+
+            <div
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={finishDrag}
+              onPointerCancel={finishDrag}
+              data-dragging={dragging ? "true" : "false"}
+              style={dragging || offset !== 0 ? ({ "--swipe-x": `${offset}px` } as CSSProperties) : undefined}
+              className={cn(
+                "relative flex touch-pan-y flex-col gap-2 rounded-xl bg-card p-4 text-card-foreground select-none",
+                dragging || offset !== 0
+                  ? "swipe-card"
+                  : triedSwipe
+                    ? "read-card-pulse"
+                    : "swipe-demo-card cursor-grab",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Badge variant="default">Vigtigt</Badge>
+                {triedSwipe ? (
+                  <span className="read-confirm-pop flex items-center gap-1 text-xs font-medium text-success">
+                    <CheckIcon className="size-3.5" aria-hidden="true" />
+                    Læst
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    Swipe til højre
+                    <ChevronsRightIcon className="swipe-hint-nudge size-3.5" aria-hidden="true" />
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-semibold">Ny sommermenu starter fredag</p>
+              <p className="text-xs text-muted-foreground">
+                Husk at gennemgå de nye opskrifter inden din næste vagt.
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            {triedSwipe
+              ? "Sådan! Du kan altid swipe på en nyhed eller trykke på knappen for at markere den som læst."
+              : "Prøv at swipe kortet ovenfor — eller brug knappen \"Markér som læst\" på hver nyhed."}
+          </p>
+        </div>
+
+        <DialogFooter>
+          <Button type="button" size="lg" onClick={() => void handleDismiss()}>
+            Forstået
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
