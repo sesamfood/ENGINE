@@ -492,6 +492,13 @@ export async function deleteMemberLocationAccess(
   await deleteUserDevices(ctx, organizationId, userId);
   const avatar = await getUserAvatar(ctx, organizationId, userId);
   if (avatar) await ctx.db.delete("familyAvatars", avatar._id);
+  const intro = await ctx.db
+    .query("familyAnnouncementIntros")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", organizationId).eq("userId", userId),
+    )
+    .unique();
+  if (intro) await ctx.db.delete("familyAnnouncementIntros", intro._id);
   const signature = await getSignature(ctx, organizationId, userId);
   if (signature) await ctx.db.delete("emailSignatures", signature._id);
 }

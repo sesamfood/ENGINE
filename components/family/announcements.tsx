@@ -3,13 +3,14 @@
 import { useMutation } from "convex/react";
 import { useQuery } from "convex-helpers/react/cache/hooks";
 import type { FunctionReturnType } from "convex/server";
-import { ArrowLeftIcon, CheckIcon, MegaphoneIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, MegaphoneIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DateTimePicker } from "@/components/date-picker";
 import { AnnouncementCard, categoryLabels } from "@/components/family/announcement-card";
-import { FamilyPanel, FamilyTitle } from "@/components/family/brand";
+import { ReadStatusPanel } from "@/components/family/announcement-read-status";
+import { FamilyTitle } from "@/components/family/brand";
 import { ConfirmButton } from "@/components/family/confirm-button";
 import { ImageField } from "@/components/family/image-field";
 import { PageSpinner, Redirect, useFamily } from "@/components/family/family-shell";
@@ -35,7 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toDateTimeLocal } from "@/lib/date";
-import { timestampDayText, timestampText } from "@/lib/family/format";
+import { timestampText } from "@/lib/family/format";
 
 type Managed = FunctionReturnType<typeof api.family.announcements.listManaged>;
 type Announcement = Managed["announcements"][number];
@@ -74,7 +75,6 @@ export function FamilyAnnouncements() {
                     {categoryLabels[item.category]}
                   </Badge>
                   {item.publishAt > now ? <Badge variant="paused">Planlagt</Badge> : null}
-                  {item.requireAck ? <Badge variant="outline">Skal bekræftes</Badge> : null}
                 </span>
                 <span className="text-lg leading-tight font-semibold wrap-break-word">
                   {item.title}
@@ -98,6 +98,7 @@ export function FamilyAnnouncements() {
 
 export function FamilyAnnouncement({ announcementId }: { announcementId: string }) {
   const data = useQuery(api.family.announcements.listManaged);
+  const [now] = useState(() => Date.now());
   if (!data) return <PageSpinner />;
   const announcement = data.announcements.find((item) => item.id === announcementId);
   if (!announcement && announcementId !== "new") return <Redirect to="/announcements" />;
@@ -115,21 +116,22 @@ export function FamilyAnnouncement({ announcementId }: { announcementId: string 
       ) : (
         <div className="max-w-2xl">
           <AnnouncementCard
+            interactive={false}
             announcement={{
               ...announcement,
               slides: announcement.slides.map((slide, index) => ({
                 ...slide,
                 imageUrl: announcement.images[index],
               })),
-              requireAck: false,
               authorName: announcement.createdByName,
               readAt: null,
+              canViewReadStatus: false,
             }}
           />
         </div>
       )}
-      {announcement?.canEdit && announcement.requireAck ? (
-        <ReadStatus announcementId={announcement.id} />
+      {announcement?.canViewReadStatus && announcement.publishAt <= now ? (
+        <ReadStatusPanel announcementId={announcement.id} />
       ) : null}
     </>
   );
@@ -159,7 +161,6 @@ function AnnouncementForm({
       savedUrl: announcement?.images[index] ?? null,
     })),
   );
-  const [requireAck, setRequireAck] = useState(announcement?.requireAck ?? false);
   // Follows the type until the author decides.
   const [notifyChoice, setNotify] = useState<boolean | undefined>(announcement?.notify);
   const notify = notifyChoice ?? category === "important";
@@ -200,7 +201,6 @@ function AnnouncementForm({
           title,
           category,
           slides: slides.map(({ text, storageId, alt }) => ({ text, storageId, alt })),
-          requireAck,
           notify,
           publishAt: publishAt ? new Date(publishAt).getTime() : Date.now(),
           locationIds: everyone ? null : locationIds,
@@ -347,15 +347,6 @@ function AnnouncementForm({
             </div>
           )}
         </FieldSet>
-        <Field orientation="horizontal">
-          <Switch id="news-ack" checked={requireAck} onCheckedChange={setRequireAck} />
-          <FieldContent>
-            <FieldLabel htmlFor="news-ack">Bed om bekræftelse</FieldLabel>
-            <FieldDescription>
-              Medarbejderen skal trykke &quot;Jeg har læst det&quot;. Du kan se, hvem der mangler.
-            </FieldDescription>
-          </FieldContent>
-        </Field>
         <Field orientation="horizontal" data-disabled={notifiedAt !== null}>
           <Switch
             id="news-notify"
@@ -402,7 +393,7 @@ function AnnouncementForm({
             <ConfirmButton
               size="lg"
               title="Vil du slette nyheden?"
-              description="Den forsvinder fra medarbejdernes forside, og bekræftelserne bliver slettet."
+              description="Den forsvinder fra medarbejdernes forside, og læsestatus bliver slettet."
               confirm="Slet nyhed"
               onConfirm={() =>
                 run(() => remove({ announcementId: announcement.id }), {
@@ -420,34 +411,5 @@ function AnnouncementForm({
         </p>
       </div>
     </form>
-  );
-}
-
-function ReadStatus({ announcementId }: { announcementId: Id<"familyAnnouncements"> }) {
-  const { timeZone } = useFamily();
-  const people = useQuery(api.family.announcements.readStatus, { announcementId });
-  if (!people) return <Spinner aria-label="Indlæser" />;
-  const read = people.filter((person) => person.readAt !== null).length;
-  return (
-    <FamilyPanel title="Bekræftelser" className="max-w-3xl">
-      <p className="font-semibold">
-        {read} af {people.length} har læst nyheden
-      </p>
-      <ul className="flex flex-col divide-y">
-        {people.map((person, index) => (
-          <li key={index} className="flex min-h-11 items-center justify-between gap-3">
-            <span>{person.name}</span>
-            {person.readAt ? (
-              <span className="flex items-center gap-1 text-sm text-success">
-                <CheckIcon className="size-4" aria-hidden="true" />
-                {timestampDayText(person.readAt, timeZone)}
-              </span>
-            ) : (
-              <span className="text-sm text-muted-foreground">Mangler</span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </FamilyPanel>
   );
 }

@@ -194,7 +194,7 @@ export const exportData = mutation({
       throw new ConvexError("Du har ikke adgang");
     }
     const { organizationId, userId } = employee;
-    const [locationName, signoffs, reads, info, log, signature, programs, devices] = await Promise.all([
+    const [locationName, signoffs, reads, intro, info, log, signature, programs, devices] = await Promise.all([
       getLocationName(ctx, employee),
       ctx.db
         .query("familySignoffs")
@@ -210,6 +210,14 @@ export const exportData = mutation({
             )
             .take(1_000)
         : [],
+      userId
+        ? ctx.db
+            .query("familyAnnouncementIntros")
+            .withIndex("by_organizationId_and_userId", (q) =>
+              q.eq("organizationId", organizationId).eq("userId", userId),
+            )
+            .unique()
+        : null,
       readInfo(ctx, employee),
       employeeLog(ctx, employee, 500),
       userId ? getSignature(ctx, organizationId, userId) : null,
@@ -264,6 +272,7 @@ export const exportData = mutation({
           nyhed: row.announcementId,
           tidspunkt: date(row.at),
         })),
+        nyhedsintroVist: date(intro?.seenAt),
         enhederMedNotifikationer: devices.map((row) => ({
           adresse: row.endpoint,
           tilfoejet: date(row._creationTime),
