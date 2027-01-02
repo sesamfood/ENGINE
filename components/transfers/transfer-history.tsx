@@ -965,9 +965,11 @@ export function TransferHistory() {
                   <div>
                     <dt className="text-muted-foreground">Godkendelse</dt>
                     <dd className="font-medium">
-                      {transferDetail.approval.approvedAt !== null
-                        ? `Godkendt ${dateTimeFormatter.format(transferDetail.approval.approvedAt)} af ${transferDetail.approval.approvedByName}`
-                        : "Afventer"}
+                      {transferDetail.approval.status === "pending"
+                        ? "Afventer"
+                        : transferDetail.approval.approvedAt !== null
+                          ? `Godkendt ${dateTimeFormatter.format(transferDetail.approval.approvedAt)} af ${transferDetail.approval.approvedByName}`
+                          : "Godkendt"}
                     </dd>
                   </div>
                 ) : null}

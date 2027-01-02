@@ -100,7 +100,7 @@ const transferHeaderValidator = v.object({
 
 const transferDetailValidator = transferHeaderValidator.extend({
   orderId: v.union(v.id("orders"), v.null()),
-  // Null when the receipt is missing or from before approval existed.
+  // Null when the receipt is missing. approvedAt is null on backfilled approvals.
   approval: v.union(
     v.object({
       status: v.union(v.literal("pending"), v.literal("approved")),

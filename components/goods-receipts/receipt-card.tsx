@@ -57,7 +57,8 @@ export function ReceiptCard({
               {receipt.kind === "transfer" ? "Transfer" : "Varemodtagelse"}
             </Badge>
             {receipt.quantityChanged ? <QuantityChangedBadge /> : null}
-            {!receipt.approved ? (
+            {/* The Godkend page lists only pending receipts and passes an action. */}
+            {!receipt.approved && !action ? (
               <Badge variant="outline">Afventer godkendelse</Badge>
             ) : null}
           </div>
