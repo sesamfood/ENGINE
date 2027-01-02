@@ -1,3 +1,5 @@
+import { PackageOpenIcon } from "lucide-react";
+import Image from "next/image";
 import type { ReceiptLine } from "@/convex/lib/receiptLines";
 import { formatTemperature } from "@/lib/temperature";
 import { cn } from "@/lib/utils";
@@ -33,11 +35,18 @@ function Value({
 }
 
 /** Ordered, sent and received quantities with temperatures. Changes are red. */
-export function ReceiptLines({ lines }: { lines: ReceiptLine[] }) {
+export function ReceiptLines({
+  lines,
+  showTemperatures = false,
+}: {
+  lines: ReceiptLine[];
+  /** Shows sent and received temperatures even when they weren't recorded. */
+  showTemperatures?: boolean;
+}) {
   const ordered = lines.some((line) => line.orderedQuantity !== null);
   const sent = lines.some((line) => line.sentQuantity !== null);
   return (
-    <ul className="flex flex-col divide-y">
+    <ul className="@container flex flex-col divide-y">
       {lines.map((line) => {
         const maximum = line.maxTemperatureCelsius;
         const tooWarm = (value: number | null) =>
@@ -47,9 +56,29 @@ export function ReceiptLines({ lines }: { lines: ReceiptLine[] }) {
         const quantity = (value: number | null) =>
           value === null ? null : quantityFormatter.format(value);
         return (
-          <li key={line.key} className="flex flex-col gap-2 py-3 text-sm">
-            <span className="font-medium break-words">{line.productName}</span>
-            <dl className="grid grid-cols-3 gap-x-3 gap-y-2 sm:grid-cols-6">
+          <li
+            key={line.key}
+            className="flex flex-col gap-2 py-3 text-sm @xl:flex-row @xl:items-center @xl:gap-4"
+          >
+            <div className="flex min-w-0 items-center gap-2 @xl:w-56 @xl:shrink-0 @4xl:w-72">
+              <div className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground">
+                {line.imageUrl ? (
+                  <Image
+                    src={line.imageUrl}
+                    alt={`Produktbillede af ${line.productName}`}
+                    fill
+                    sizes="2.25rem"
+                    className="object-cover"
+                  />
+                ) : (
+                  <PackageOpenIcon className="size-4" aria-hidden="true" />
+                )}
+              </div>
+              <span className="min-w-0 font-medium break-words">
+                {line.productName}
+              </span>
+            </div>
+            <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-3 gap-y-2 @md:grid-cols-4 @4xl:grid-cols-6">
               {ordered ? (
                 <Value
                   label="Bestilt"
@@ -82,7 +111,7 @@ export function ReceiptLines({ lines }: { lines: ReceiptLine[] }) {
                     : line.quantityChanged)
                 }
               />
-              {line.sentTemperatureCelsius !== null ? (
+              {showTemperatures || line.sentTemperatureCelsius !== null ? (
                 <Value
                   label="Temp. sendt"
                   value={temperature(line.sentTemperatureCelsius)}
@@ -90,7 +119,7 @@ export function ReceiptLines({ lines }: { lines: ReceiptLine[] }) {
                   alert={tooWarm(line.sentTemperatureCelsius)}
                 />
               ) : null}
-              {line.receivedTemperatureCelsius !== null ? (
+              {showTemperatures || line.receivedTemperatureCelsius !== null ? (
                 <Value
                   label="Temp. modtaget"
                   value={temperature(line.receivedTemperatureCelsius)}

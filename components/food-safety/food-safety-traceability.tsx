@@ -129,7 +129,7 @@ export function FoodSafetyTraceability() {
       ) : (
         <div className="flex flex-col gap-4">
           {results.map((receipt) => (
-            <ReceiptCard key={receipt.id} receipt={receipt} />
+            <ReceiptCard key={receipt.id} receipt={receipt} traceability />
           ))}
           {status !== "Exhausted" ? (
             <Button
