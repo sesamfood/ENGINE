@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { avatarFrom } from "@/lib/family/avatar";
-import { drawAvatar } from "@/lib/family/avatar-art";
-import { avatarViews, hexToRgb } from "@/lib/family/avatar-canvas";
+import { avatarSprites, drawAvatar } from "@/lib/family/avatar-art";
+import { avatarViews, hexToRgb, readSprite, type Sprite } from "@/lib/family/avatar-canvas";
 import {
   canDrawSignatureText,
   signatureBackground,
@@ -30,19 +30,16 @@ function chunk(type: string, data: Uint8Array) {
   return chunk;
 }
 
-/** Encodes RGBA pixels as PNG, enlarged without smoothing. */
+/** Encodes RGBA pixels as PNG. */
 function pixelPng(pixels: Uint8ClampedArray, width: number, height: number) {
-  const row = width * SCALE * 4 + 1;
-  const raw = Buffer.alloc(row * height * SCALE);
-  for (let y = 0; y < height * SCALE; y++) {
-    for (let x = 0; x < width * SCALE; x++) {
-      const from = (Math.floor(y / SCALE) * width + Math.floor(x / SCALE)) * 4;
-      raw.set(pixels.subarray(from, from + 4), y * row + 1 + x * 4);
-    }
+  const row = width * 4;
+  const raw = Buffer.alloc((row + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw.set(pixels.subarray(y * row, (y + 1) * row), y * (row + 1) + 1);
   }
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(width * SCALE, 0);
-  header.writeUInt32BE(height * SCALE, 4);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
   header.set([8, 6], 8);
   return Buffer.concat([
     Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
@@ -120,7 +117,15 @@ export async function GET(request: Request, { params }: RouteContext<"/signature
 
   if (image === "avatar.png") {
     const { width, height } = avatarViews.full;
-    const pixels = drawAvatar(avatarFrom(avatar), "full", hexToRgb(color));
+    const config = avatarFrom(avatar);
+    const sprites = new Map<string, Sprite>();
+    await Promise.all(
+      avatarSprites(config, "full").map(async (name) => {
+        const file = await readFile(join(process.cwd(), "../../assets/avatar", `${name}.png`));
+        sprites.set(name, await readSprite(new Uint8Array(file)));
+      }),
+    );
+    const pixels = drawAvatar(config, "full", hexToRgb(color), sprites);
     return new Response(pixelPng(pixels, width, height), {
       headers: { ...headers, "Content-Type": "image/png" },
     });

@@ -130,7 +130,12 @@ export function AvatarBuilder({
         <div className="sticky top-16 z-10 flex items-center gap-4 bg-card py-2 md:top-18 @xl:flex-col">
           <PixelAvatar config={value} view="full" className="h-45 w-18 @xl:h-135 @xl:w-54" />
           <div className="flex flex-col gap-2 @xl:w-54">
-            <Button type="button" size="lg" variant="outline" onClick={() => onChange(randomAvatar())}>
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              onClick={() => onChange(randomAvatar())}
+            >
               <DicesIcon data-icon="inline-start" />
               Overrask mig
             </Button>
@@ -196,7 +201,12 @@ function PartField({
       {group === "short" && value.headwear === "hijab" ? (
         <FieldDescription>Tørklædet dækker dit hår.</FieldDescription>
       ) : null}
-      {key === "tattoo" && longSleevedTops.includes(value.top) && !["none", "neck"].includes(value.tattoo) ? (
+      {group === "short" && value.headwear === "turban" ? (
+        <FieldDescription>Turbanen dækker dit hår.</FieldDescription>
+      ) : null}
+      {key === "tattoo" &&
+      longSleevedTops.includes(value.top) &&
+      !["none", "neck"].includes(value.tattoo) ? (
         <FieldDescription>De lange ærmer dækker dine tatoveringer.</FieldDescription>
       ) : null}
       <div className="flex flex-wrap gap-2">
