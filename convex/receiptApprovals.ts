@@ -40,6 +40,8 @@ const receiptValidator = v.object({
   sentByName: v.union(v.string(), v.null()),
   sentComment: v.union(v.string(), v.null()),
   quantityChanged: v.boolean(),
+  approved: v.boolean(),
+  // Null for receipts approved by the backfill of pre-approval history.
   approvedAt: v.union(v.number(), v.null()),
   approvedByName: v.union(v.string(), v.null()),
   lines: v.array(receiptLineValidator),
@@ -53,6 +55,7 @@ async function hydrate(ctx: QueryCtx, approval: Doc<"receiptApprovals">) {
   const shared = {
     id: approval._id,
     receivedAt: approval.receivedAt,
+    approved: approval.status === "approved",
     approvedAt: approval.approvedAt ?? null,
     approvedByName: approval.approvedByName ?? null,
   };

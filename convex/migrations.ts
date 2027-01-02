@@ -326,3 +326,47 @@ export const migrateMenuLinks = migrations.define({
   migrateOne: (_ctx, menu) =>
     menu.onlinePosProducts ? undefined : menuLinksPatch(menuLinks(menu)),
 });
+
+// Receipts registered before approvals existed count as approved, without an approver.
+// Run once with `npx convex run migrations:runReceiptApprovalBackfill`.
+export const backfillTransferReceiptApprovals = migrations.define({
+  table: "transfers",
+  migrateOne: async (ctx, transfer) => {
+    if (transfer.receiptStatus !== "registered" || !transfer.receiptRegisteredAt) return;
+    const existing = await ctx.db
+      .query("receiptApprovals")
+      .withIndex("by_transferId", (q) => q.eq("transferId", transfer._id))
+      .first();
+    if (existing) return;
+    await ctx.db.insert("receiptApprovals", {
+      organizationId: transfer.organizationId,
+      locationId: transfer.toLocationId,
+      transferId: transfer._id,
+      receivedAt: transfer.receiptRegisteredAt,
+      status: "approved",
+    });
+  },
+});
+
+export const backfillManualReceiptApprovals = migrations.define({
+  table: "manualGoodsReceipts",
+  migrateOne: async (ctx, receipt) => {
+    const existing = await ctx.db
+      .query("receiptApprovals")
+      .withIndex("by_manualGoodsReceiptId", (q) => q.eq("manualGoodsReceiptId", receipt._id))
+      .first();
+    if (existing) return;
+    await ctx.db.insert("receiptApprovals", {
+      organizationId: receipt.organizationId,
+      locationId: receipt.locationId,
+      manualGoodsReceiptId: receipt._id,
+      receivedAt: receipt.receivedAt,
+      status: "approved",
+    });
+  },
+});
+
+export const runReceiptApprovalBackfill = migrations.runner([
+  internal.migrations.backfillTransferReceiptApprovals,
+  internal.migrations.backfillManualReceiptApprovals,
+]);
