@@ -57,6 +57,9 @@ export function ReceiptCard({
               {receipt.kind === "transfer" ? "Transfer" : "Varemodtagelse"}
             </Badge>
             {receipt.quantityChanged ? <QuantityChangedBadge /> : null}
+            {receipt.approvedAt === null ? (
+              <Badge variant="outline">Afventer godkendelse</Badge>
+            ) : null}
           </div>
         </CardTitle>
       </CardHeader>

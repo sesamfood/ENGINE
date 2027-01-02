@@ -911,7 +911,7 @@ export const operationFeatures: HelpFeature[] = [
               "Godkendelse kræver rettigheden Godkende modtagne transfers og varemodtagelser. Som standard har Administrator og Manager den.",
               "Brugere med rettigheden får en besked, når de logger på, hvis noget afventer godkendelse på deres lokationer.",
               "Lageret opdateres ved modtagelsen, ikke ved godkendelsen.",
-              "Godkendte varemodtagelser vises under Food safety → Sporbarhed.",
+              "Modtagne varer vises under Food safety → Sporbarhed, også før de er godkendt.",
             ],
           },
         ],
@@ -1335,7 +1335,7 @@ export const operationFeatures: HelpFeature[] = [
             id: "om",
             title: "Sådan fungerer Food safety",
             paragraphs: [
-              "En kontrol beskriver opgaven, felterne og grænserne. Tidsplanen bestemmer, hvornår den vises under Opgaver. Afvigelser følges op og godkendes under Oversigt. Sporbarhed viser godkendte transfers og varemodtagelser. Dokumentation samler perioden i PDF eller CSV. Vejledning linker til myndighedernes vejledning om risici og HACCP.",
+              "En kontrol beskriver opgaven, felterne og grænserne. Tidsplanen bestemmer, hvornår den vises under Opgaver. Afvigelser følges op og godkendes under Oversigt. Sporbarhed viser modtagne transfers og varemodtagelser. Dokumentation samler perioden i PDF eller CSV. Vejledning linker til myndighedernes vejledning om risici og HACCP.",
             ],
           },
           {
@@ -1452,7 +1452,7 @@ export const operationFeatures: HelpFeature[] = [
         slug: "sporbarhed",
         label: "Sporbarhed for modtagne varer",
         summary:
-          "Se datoer, temperaturer og produkter for godkendte transfers og varemodtagelser.",
+          "Se datoer, temperaturer og produkter for modtagne transfers og varemodtagelser.",
         appHref: "/food-safety/traceability",
         appLinkLabel: "Åbn Sporbarhed",
         sections: [
@@ -1464,7 +1464,7 @@ export const operationFeatures: HelpFeature[] = [
               "Se, hvornår varerne blev sendt, modtaget og godkendt, og af hvem. Hver produktlinje viser mængder og de målte temperaturer.",
             ],
             bullets: [
-              "En modtagelse vises først, når den er godkendt under Varemodtagelse.",
+              "En modtagelse vises, så snart den er registreret. Indtil den er godkendt under Varemodtagelse, er den markeret Afventer godkendelse.",
               "Manuelle varemodtagelser har ingen temperaturmåling.",
             ],
           },

@@ -226,7 +226,7 @@ export const approve = mutation({
   },
 });
 
-// Food safety: approved receipts with dates, temperatures and Produkter.
+// Food safety: all receipts, approved or not, with dates, temperatures and Produkter.
 export const listTraceability = query({
   args: {
     locationId: v.id("locations"),
@@ -257,15 +257,12 @@ export const listTraceability = query({
     const timeZone = await resolveTimeZone(ctx, auth.organizationId, location);
     const result = await ctx.db
       .query("receiptApprovals")
-      .withIndex(
-        "by_organizationId_and_status_and_locationId_and_receivedAt",
-        (q) =>
-          q
-            .eq("organizationId", auth.organizationId)
-            .eq("status", "approved")
-            .eq("locationId", args.locationId)
-            .gte("receivedAt", zonedStart(args.fromDateKey, timeZone))
-            .lt("receivedAt", zonedStart(addDays(args.toDateKey, 1), timeZone)),
+      .withIndex("by_organizationId_and_locationId_and_receivedAt", (q) =>
+        q
+          .eq("organizationId", auth.organizationId)
+          .eq("locationId", args.locationId)
+          .gte("receivedAt", zonedStart(args.fromDateKey, timeZone))
+          .lt("receivedAt", zonedStart(addDays(args.toDateKey, 1), timeZone)),
       )
       .order("desc")
       .paginate(args.paginationOpts);
