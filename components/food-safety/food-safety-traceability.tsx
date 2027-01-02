@@ -59,7 +59,7 @@ export function FoodSafetyTraceability() {
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold">Sporbarhed</h2>
         <p className="text-sm text-muted-foreground">
-          Godkendte transfers og varemodtagelser med datoer, temperaturer og
+          Modtagne transfers og varemodtagelser med datoer, temperaturer og
           produkter.
         </p>
       </div>
@@ -119,9 +119,9 @@ export function FoodSafetyTraceability() {
             <EmptyMedia variant="icon">
               <TruckIcon />
             </EmptyMedia>
-            <EmptyTitle>Ingen godkendte modtagelser i perioden</EmptyTitle>
+            <EmptyTitle>Ingen modtagelser i perioden</EmptyTitle>
             <EmptyDescription>
-              Transfers og varemodtagelser vises her, når de er godkendt under
+              Transfers og varemodtagelser vises her, når de er modtaget under
               Varemodtagelse.
             </EmptyDescription>
           </EmptyHeader>

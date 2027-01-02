@@ -1676,6 +1676,11 @@ export default defineSchema({
       "locationId",
       "receivedAt",
     ])
+    .index("by_organizationId_and_locationId_and_receivedAt", [
+      "organizationId",
+      "locationId",
+      "receivedAt",
+    ])
     .index("by_transferId", ["transferId"])
     .index("by_manualGoodsReceiptId", ["manualGoodsReceiptId"]),
 

@@ -4618,7 +4618,7 @@ export const OPERATIONS: readonly OperationDefinition[] = [
     group: "foodSafety",
     title: "Hent sporbarhed for modtagne varer (pagineret)",
     description:
-      "Henter godkendte transfers og varemodtagelser på en modtagende lokation med datoer, temperaturer, produkter og mængder. Perioden gælder modtagelsesdatoen.",
+      "Henter modtagne transfers og varemodtagelser på en modtagende lokation, godkendte og ikke-godkendte, med datoer, temperaturer, produkter og mængder. Perioden gælder modtagelsesdatoen.",
     convexKind: "query",
     effect: "read",
     ref: api.receiptApprovals.listTraceability,
