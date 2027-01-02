@@ -9,6 +9,7 @@ const MAX_LINES = 500;
 export const receiptLineValidator = v.object({
   key: v.string(),
   productName: v.string(),
+  imageUrl: v.union(v.string(), v.null()),
   unitName: v.string(),
   // Null without an order to compare with.
   orderedQuantity: v.union(v.number(), v.null()),
@@ -24,6 +25,38 @@ export const receiptLineValidator = v.object({
 });
 
 export type ReceiptLine = Infer<typeof receiptLineValidator>;
+
+type LineWithProduct = Omit<ReceiptLine, "imageUrl"> & {
+  productId: Id<"products">;
+};
+
+// Adds each Produkt's picture, loading every Produkt once.
+async function withImages(
+  ctx: QueryCtx,
+  organizationId: string,
+  lines: LineWithProduct[],
+): Promise<ReceiptLine[]> {
+  const imageUrls = new Map<Id<"products">, Promise<string | null>>();
+  for (const { productId } of lines) {
+    if (imageUrls.has(productId)) continue;
+    imageUrls.set(
+      productId,
+      ctx.db
+        .get("products", productId)
+        .then((product) =>
+          product?.organizationId === organizationId && product.imageStorageId
+            ? ctx.storage.getUrl(product.imageStorageId)
+            : null,
+        ),
+    );
+  }
+  return Promise.all(
+    lines.map(async ({ productId, ...line }) => ({
+      ...line,
+      imageUrl: await imageUrls.get(productId)!,
+    })),
+  );
+}
 
 async function loadOrderLines(
   ctx: QueryCtx,
@@ -106,12 +139,13 @@ async function missingLines(
   items: readonly { productId: Id<"products"> }[],
   sentQuantity: number | null,
   received: boolean,
-): Promise<ReceiptLine[]> {
+): Promise<LineWithProduct[]> {
   const productIds = new Set(items.map((item) => item.productId));
   return (await loadOrderLines(ctx, organizationId, orderId))
     .filter((line) => !productIds.has(line.productId))
     .map((line) => ({
       key: line._id,
+      productId: line.productId,
       productName: line.productName,
       unitName: line.unitName,
       orderedQuantity: line.quantity,
@@ -159,6 +193,7 @@ export async function transferLines(
     .take(MAX_LINES);
   const lines = items.map((item) => ({
     key: item._id as string,
+    productId: item.productId,
     productName: item.productName,
     unitName: item.unitName,
     orderedQuantity:
@@ -175,19 +210,23 @@ export async function transferLines(
       (item.orderedQuantity !== undefined &&
         item.orderedQuantity !== normalizeStock(item.quantity)),
   }));
-  return transfer.orderId && transfer.sentQuantityChanged
-    ? [
-        ...lines,
-        ...(await missingLines(
-          ctx,
-          transfer.organizationId,
-          transfer.orderId,
-          items,
-          0,
-          transfer.receiptStatus === "registered",
-        )),
-      ]
-    : lines;
+  return withImages(
+    ctx,
+    transfer.organizationId,
+    transfer.orderId && transfer.sentQuantityChanged
+      ? [
+          ...lines,
+          ...(await missingLines(
+            ctx,
+            transfer.organizationId,
+            transfer.orderId,
+            items,
+            0,
+            transfer.receiptStatus === "registered",
+          )),
+        ]
+      : lines,
+  );
 }
 
 export async function manualReceiptLines(
@@ -204,6 +243,7 @@ export async function manualReceiptLines(
     .take(MAX_LINES);
   const lines = items.map((item) => ({
     key: item._id as string,
+    productId: item.productId,
     productName: item.productName,
     unitName: item.unitName,
     orderedQuantity: item.orderedQuantity ?? null,
@@ -217,17 +257,21 @@ export async function manualReceiptLines(
       item.orderedQuantity !== undefined &&
       item.orderedQuantity !== item.quantity,
   }));
-  return receipt.orderId && receipt.quantityChanged
-    ? [
-        ...lines,
-        ...(await missingLines(
-          ctx,
-          receipt.organizationId,
-          receipt.orderId,
-          items,
-          null,
-          true,
-        )),
-      ]
-    : lines;
+  return withImages(
+    ctx,
+    receipt.organizationId,
+    receipt.orderId && receipt.quantityChanged
+      ? [
+          ...lines,
+          ...(await missingLines(
+            ctx,
+            receipt.organizationId,
+            receipt.orderId,
+            items,
+            null,
+            true,
+          )),
+        ]
+      : lines,
+  );
 }
